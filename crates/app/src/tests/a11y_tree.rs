@@ -1245,6 +1245,11 @@ fn tab_stays_in_the_remove_dialog(cx: &mut TestAppContext) {
         gpui::AccessibleAction::Click,
     );
     let t = tree(cx);
+    if cfg!(feature = "standalone") {
+        assert!(nodes(&t).all(|node| label(node) != "Remove…"));
+        assert!(nodes(&t).any(|node| label(node) == t!("settings.source_code")));
+        return;
+    }
     cx.simulate_a11y_action(node_id(&t, "Remove…"), gpui::AccessibleAction::Click);
     let t = tree(cx);
     let dialog = nodes(&t)
@@ -1532,8 +1537,13 @@ fn win_e_shows_off_while_folders_dont_open_in_arke(cx: &mut TestAppContext) {
     assert_eq!(win_e(cx), Value::String("False".into()));
     press(cx, &t!("settings.page_integration"), "win-e");
     let s = settings(cx);
-    assert!(s.keep_running && s.open_folders_in_arke && s.win_e_opens_arke);
-    assert_eq!(win_e(cx), Value::String("True".into()));
+    if cfg!(feature = "standalone") {
+        assert!(!s.keep_running && !s.open_folders_in_arke);
+        assert_eq!(win_e(cx), Value::String("False".into()));
+    } else {
+        assert!(s.keep_running && s.open_folders_in_arke && s.win_e_opens_arke);
+        assert_eq!(win_e(cx), Value::String("True".into()));
+    }
 }
 
 /// The node with role `role` named `name`.

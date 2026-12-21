@@ -7,3 +7,9 @@ See LICENSE for the full text.
 
 If you distribute a modified version, keep this notice and state that you changed it, as section 5
 of the license requires.
+
+DirWeave — modified by Mr.聽風 on 2026-12-21
+Copyright (C) 2026 Mr.聽風 (modifications)
+This fork adds Classic layout profiles, independent tab strips, inline search, hover previews,
+compact settings and onboarding, standalone storage and isolated PDF rendering.
+DirWeave is distributed under the GNU AGPL version 3 only. See LICENSE.

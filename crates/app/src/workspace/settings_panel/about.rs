@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use gpui::{AnyElement, ClickEvent, Context, Entity, Focusable as _, Window, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{card, icon_col, set, sub_row_with, switch, text_button};
+use super::rows::{card, set, sub_row_with, switch, text_button, title_inset};
 use super::{Page, SettingsEvent, SettingsPanel};
 use crate::assets::Icon;
 use crate::text_input::{InputEvent, TextInput};
@@ -82,7 +82,7 @@ pub(super) fn whats_new(_: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEle
     let title = t!("whats_new.link");
     let lit = super::search::note(&title, None);
     let line = div()
-        .pl(theme::s_16() + icon_col() + theme::s_16())
+        .pl(title_inset())
         .pr(theme::s_16())
         .pb(theme::s_12())
         .flex()
@@ -172,7 +172,21 @@ fn about_header() -> AnyElement {
                     div()
                         .text_size(theme::fs_20())
                         .font_weight(theme::FW_STRONG)
-                        .child("Arke"),
+                        .child(crate::build_info::NAME),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "about-author".into())
+                        .text_size(theme::fs_13())
+                        .child(t!("brand.author", name = crate::build_info::AUTHOR).into_owned()),
+                )
+                .child(
+                    div()
+                        .text_size(theme::fs_12())
+                        .text_color(theme::text_muted())
+                        .child(
+                            t!("brand.upstream", credit = crate::build_info::CREDIT).into_owned(),
+                        ),
                 )
                 .child(
                     div()

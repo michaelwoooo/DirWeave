@@ -4,7 +4,7 @@
 //! copy the values through it (`reset.rs`), and it says which rows hold the user's own data
 //! (favorites, the context menu, shortcuts, search exclusions), which "Reset all" leaves alone.
 //!
-//! The defaults are one `Settings::default()`, made once per thread ([`with_defaults`]); comparing
+//! The defaults for each layout are made once per thread ([`with_defaults`]); comparing
 //! a row is one field compare, so drawing a page costs microseconds more than before.
 
 use std::borrow::Cow;
@@ -446,7 +446,7 @@ impl Row {
     /// Whether its setting in `s` differs from the default.
     pub(super) fn modified(&self, s: &Settings) -> bool {
         self.value()
-            .is_some_and(|v| with_defaults(|d| (v.differs)(s, d)))
+            .is_some_and(|v| with_defaults(s.classic(), |d| (v.differs)(s, d)))
     }
 }
 
@@ -1549,13 +1549,12 @@ pub(super) static ROWS: &[Row] = &[
 ];
 
 thread_local! {
-    /// `Settings::default()`, made once: every row compares with it and resets to it.
-    static DEFAULTS: Settings = Settings::default();
+    static DEFAULTS: (Settings, Settings) = (Settings::default(), Settings::fresh_profile());
 }
 
-/// Runs `f` with the default settings.
-pub(super) fn with_defaults<R>(f: impl FnOnce(&Settings) -> R) -> R {
-    DEFAULTS.with(f)
+/// Use the same baseline for modified indicators, menu labels and reset actions.
+pub(super) fn with_defaults<R>(classic: bool, f: impl FnOnce(&Settings) -> R) -> R {
+    DEFAULTS.with(|(modern, traditional)| f(if classic { traditional } else { modern }))
 }
 
 /// The row named `key`.
@@ -1566,7 +1565,7 @@ pub(super) fn find(key: &str) -> Option<&'static Row> {
 /// The rows whose setting in `s` differs from the default: on `page`, or on every page but
 /// those that change Windows itself ("Reset all" leaves them, [`Row::windows`]).
 pub(super) fn changed(s: &Settings, page: Option<PageId>) -> Vec<&'static Row> {
-    with_defaults(|d| {
+    with_defaults(s.classic(), |d| {
         ROWS.iter()
             .filter(|r| page.map_or(!r.windows, |p| r.page == p))
             .filter(|r| r.value().is_some_and(|v| (v.differs)(s, d)))
@@ -1897,10 +1896,22 @@ mod tests {
         assert_eq!(s.nav_hidden, before.nav_hidden);
     }
 
+    #[test]
+    fn classic_reset_preserves_the_default_layout() {
+        let mut s = Settings::fresh_profile();
+        assert!(changed(&s, None).is_empty());
+        s.tab_layout = Settings::default().tab_layout;
+        let rows = changed(&s, None);
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].modified(&s));
+        with_defaults(s.classic(), |d| copy_rows(&rows, &mut s, d));
+        assert_eq!(s, Settings::fresh_profile());
+    }
+
     /// Every value says its words, so "Reset to default" names the default.
     #[test]
     fn every_default_has_words() {
-        with_defaults(|d| {
+        with_defaults(false, |d| {
             for row in ROWS {
                 if let Some(value) = row.value() {
                     let words = (value.words)(d);

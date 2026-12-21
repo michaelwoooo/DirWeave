@@ -307,11 +307,13 @@ impl Browse {
 fn nav_compact_below() -> gpui::Pixels {
     crate::theme::scaled_px(1040.)
 }
-fn nav_w() -> gpui::Pixels {
-    crate::theme::scaled_px(208.)
-}
-fn nav_w_compact() -> gpui::Pixels {
-    crate::theme::scaled_px(56.)
+fn nav_w(compact: bool) -> gpui::Pixels {
+    theme::scaled_px(match (theme::classic(), compact) {
+        (true, true) => 38.,
+        (true, false) => 176.,
+        (false, true) => 56.,
+        (false, false) => 208.,
+    })
 }
 
 /// The line that sets the last category, about Arke itself, apart from the settings.
@@ -357,17 +359,19 @@ enum NavLook {
 /// The categories' column: the list, or its flyout over the page laid out the same way, so each
 /// name's row is where its icon is.
 fn nav_column(column: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
-    column
-        .h_full()
-        .p(theme::s_8())
-        .flex()
-        .flex_col()
-        .gap(theme::s_2())
+    let column = column.h_full().flex().flex_col();
+    if theme::classic() {
+        column
+            .p(theme::s_4())
+            .bg(theme::list_paper(true))
+            .text_size(theme::fs_list())
+    } else {
+        column.p(theme::s_8()).gap(theme::s_2())
+    }
 }
 
-/// One category's row: its icon, and its name unless the list is icons only. As tall as the
-/// sidebar's rows, with the same gap between icon and name and the same plain selection, so the
-/// two lists read as one design (#772).
+/// One category's row: its icon, and its name unless the list is icons only. Classic uses
+/// compact list metrics even if the user chooses a roomier folder density.
 fn nav_category(
     ix: usize,
     def: &PageDef,
@@ -375,6 +379,7 @@ fn nav_category(
     look: NavLook,
     cx: &mut Context<SettingsPanel>,
 ) -> AnyElement {
+    let classic = theme::classic();
     let title = page_title(def);
     let (compact, flyout, held, ring) = match look {
         NavLook::List {
@@ -407,18 +412,21 @@ fn nav_category(
         })
         .when(on && ring, |d| d.shadow(theme::focus_ring()))
         .relative()
-        .h(theme::h_row_side())
-        .px(theme::s_12())
+        .when(classic, |d| {
+            d.h(theme::h_row_compact()).px(theme::s_6()).gap(theme::s_6())
+                .text_color(theme::list_ink())
+                .when(on, |d| d.bg(theme::list_selection(true)))
+        })
+        .when(!classic, |d| {
+            d.h(theme::h_row_side()).px(theme::s_12()).gap(theme::s_8())
+                .rounded(theme::r_8())
+                .when(on, |d| d.bg(theme::selection()).text_color(theme::text()))
+                .when(!on, |d| d.text_color(theme::text_muted()))
+        })
         .flex()
         .items_center()
-        .gap(theme::s_8())
-        .rounded(theme::r_8())
         .cursor_pointer()
-        .when(on, |d| d.bg(theme::selection()).text_color(theme::text()))
-        .when(!on, |d| {
-            d.text_color(theme::text_muted())
-                .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
-        })
+        .when(!on, |d| d.hover(|s| s.bg(theme::wash()).text_color(theme::text())))
         .when(compact, |d| d.tooltip(super::tooltip(title.clone())))
         .child(
             svg()
@@ -715,9 +723,8 @@ impl Workspace {
     }
 
     /// The Settings view for the content area, or `None` when the active tab doesn't show it.
-    /// With the tabs on top, the window's tab strip sits under the page's title row, as on the
-    /// other pages: the workspace draws it there, over the room the page leaves for it (see
-    /// `SettingsPanel::strip_room`), so the page draws from its own state only.
+    /// Classic lays the strip above the panel, below the window's own caption. In the native
+    /// layout the strip sits between the panel's title and its content (`SettingsPanel::strip_room`).
     pub(super) fn render_settings_page(
         &self,
         window: &Window,
@@ -730,25 +737,21 @@ impl Workspace {
             .filter(|p| self.shows(&p.owner))?
             .panel
             .clone();
-        let strip = self.tab_strip_under_bar(window, cx).map(|strip| {
-            div()
-                .absolute()
-                .top(theme::h_bar())
-                .left_0()
-                .right_0()
-                .child(strip)
-        });
-        Some(
-            div()
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .child(panel)
-                .children(strip)
-                .into_any_element(),
-        )
+        let strip = self.tab_strip_under_bar(window, cx);
+        let host = div().relative().flex_1().min_w_0().h_full().flex();
+        let page = if theme::classic() && !Self::tabs_in_title(cx) {
+            host.flex_col().children(strip).child(panel)
+        } else {
+            host.child(panel).children(strip.map(|strip| {
+                div()
+                    .absolute()
+                    .top(theme::h_bar())
+                    .left_0()
+                    .right_0()
+                    .child(strip)
+            }))
+        };
+        Some(page.into_any_element())
     }
 }
 
@@ -1212,7 +1215,58 @@ impl SettingsPanel {
     /// workspace draws the strip over it (`Workspace::render_settings_page`), as tall as the
     /// title row.
     fn strip_room(cx: &App) -> Option<gpui::Div> {
-        Workspace::strip_own_row(cx).then(|| div().h(theme::h_bar()).flex_none())
+        (!theme::classic() && Workspace::strip_own_row(cx))
+            .then(|| div().h(theme::h_bar()).flex_none())
+    }
+
+    /// In Classic the window owns the caption. This row is part of the page, not a drag region.
+    fn classic_toolbar(
+        search_box: AnyElement,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let back =
+            crate::components::IconButton::new("settings-back", Icon::ArrowLeft, t!("nav.back"))
+                .tooltip(super::tooltip(t!("nav.back")))
+                .key_stop()
+                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                    if this.search.input.read(cx).text().is_empty() {
+                        this.close(&CloseSettings, window, cx);
+                    } else {
+                        this.show_category(this.category, cx);
+                        window.focus(&this.focus, cx);
+                    }
+                }));
+        div()
+            .debug_selector(|| "classic-settings-toolbar".to_owned())
+            .flex_none()
+            .flex()
+            .items_center()
+            .py(theme::s_4())
+            .bg(theme::list_paper(false))
+            .border_b_1()
+            .border_color(theme::line_strong())
+            .child(
+                div()
+                    .w(nav_w(compact))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .px(theme::s_6())
+                    .gap(theme::s_6())
+                    .child(back)
+                    .when(!compact, |d| {
+                        d.child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_weight(theme::FW_STRONG)
+                                .child(t!("settings.title").into_owned()),
+                        )
+                    }),
+            )
+            .child(div().flex_1().min_w_0().px(theme::s_8()).child(search_box))
+            .into_any_element()
     }
 
     /// Settings top bar: title, the search box between drag areas, caption buttons. With the tabs
@@ -1270,10 +1324,14 @@ impl SettingsPanel {
                 }
             }))
             .flex_none()
-            .w(if compact { nav_w_compact() } else { nav_w() })
+            .w(nav_w(compact))
             .relative()
             .border_r_1()
-            .border_color(theme::line())
+            .border_color(if theme::classic() {
+                theme::line_strong()
+            } else {
+                theme::line()
+            })
             .when(compact, |d| {
                 // Leaving cancels a rest under way; each move starts it over.
                 d.on_hover(cx.listener(|this, hovered: &bool, _, cx| {
@@ -1303,14 +1361,13 @@ impl SettingsPanel {
                 .absolute()
                 .top_0()
                 .left_0()
-                .w(nav_w())
+                .w(nav_w(false))
                 .occlude()
-                // On the paper's own color, solid: the page under it doesn't show through.
+                // A solid surface so the page under it doesn't show through.
                 .bg(theme::surface())
-                .rounded(theme::r_paper())
                 .border_r_1()
-                .border_color(theme::line())
-                .shadow(theme::elev_float())
+                .when(theme::classic(), |d| d.border_color(theme::line_strong()))
+                .when(!theme::classic(), |d| d.rounded(theme::r_paper()).border_color(theme::line()).shadow(theme::elev_float()))
                 .child(Self::flyout_watch(cx))
                 .children(self.nav_categories(look, cx)),
         )
@@ -1444,7 +1501,7 @@ impl SettingsPanel {
         let selected = self.category.min(PAGES.len() - 1);
         let query = self.search.query(cx);
         self.search.begin(&query, selected);
-        let row_menu = self.row_menu_list(&ui);
+        let row_menu = self.row_menu_list(&ui, s);
         if query.is_empty() {
             let def = &PAGES[selected];
             if let Some(editor) = &self.menu_editor
@@ -1458,13 +1515,15 @@ impl SettingsPanel {
             let title = page_title(def);
             let reset = self.page_reset(def.id, s, cx);
             let note = self.reset_note_line(cx);
+            let classic = theme::classic();
             return vec![
                 div()
-                    .pb(theme::s_4())
+                    .when(classic, |d| d.min_h(theme::h_ctl()))
+                    .when(!classic, |d| d.pb(theme::s_4()))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap(theme::s_16())
+                    .gap(rows::row_pad())
                     .child(
                         div()
                             .id("settings-page-title")
@@ -1472,7 +1531,8 @@ impl SettingsPanel {
                             .a11y(gpui::Role::Heading, title.clone())
                             .aria_level(1)
                             .min_w_0()
-                            .map(theme::type_page_title)
+                            .when(classic, theme::type_page_section)
+                            .when(!classic, theme::type_page_title)
                             .child(title),
                     )
                     .children(reset)
@@ -1480,7 +1540,7 @@ impl SettingsPanel {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(theme::s_8())
+                    .gap(if classic { theme::s_6() } else { theme::s_8() })
                     .children(note)
                     .children(cards)
                     .children(row_menu)
@@ -1515,12 +1575,13 @@ impl Render for SettingsPanel {
         crate::redraw::drawing(cx.entity_id());
         self.sync_dropdown_popup(window, cx);
         let s = SettingsStore::global(cx).read(cx).settings.clone();
-        let tabs_in_title = Workspace::tabs_in_title(cx);
+        let classic = theme::classic();
+        let compact = window.viewport_size().width < nav_compact_below();
         let search_box = search::search_box(&self.search, window, cx);
-        // Tabs in the title bar: no title row of the page's own (the window's has the tabs and
-        // the window buttons); the search box heads the settings' own column, as wide as the
-        // cards under it, and the categories run the paper's full height beside it.
-        let (top_bar, search_row) = if tabs_in_title {
+        let (top_bar, search_row) = if classic {
+            (Some(Self::classic_toolbar(search_box, compact, cx)), None)
+        } else if Workspace::tabs_in_title(cx) {
+            // The window has the caption; search heads the native card column.
             let row = div()
                 .flex_none()
                 .w_full()
@@ -1539,7 +1600,13 @@ impl Render for SettingsPanel {
                 );
             (None, Some(row))
         } else {
-            (Some(self.render_top_bar(search_box, window, cx)), None)
+            (
+                Some(
+                    self.render_top_bar(search_box, window, cx)
+                        .into_any_element(),
+                ),
+                None,
+            )
         };
         let strip_room = Self::strip_room(cx);
         #[cfg(windows)]
@@ -1547,7 +1614,6 @@ impl Render for SettingsPanel {
         #[cfg(not(windows))]
         let uninstall_dialog: Option<AnyElement> = None;
         let reset_dialog = self.reset_dialog(cx);
-        let compact = window.viewport_size().width < nav_compact_below();
         // The window grew past the icons: the names are in the list again.
         if !compact {
             self.nav_flyout.open = false;
@@ -1564,33 +1630,38 @@ impl Render for SettingsPanel {
         }
         crate::keynav::set_view(Some(self.scroll.clone()));
         let nav = self.render_nav(compact, window, cx);
-        let content = self.render_content(&s, window, cx);
+        let column = div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(theme::s_4())
+            .children(self.render_content(&s, window, cx));
+        let content = if classic {
+            column
+                .flex_none()
+                .px(theme::s_8())
+                .pt(theme::s_4())
+                .pb(theme::s_8())
+        } else {
+            // The native layout centers its cards on wide windows.
+            div()
+                .w_full()
+                .px(theme::s_32())
+                .pt(theme::s_24())
+                .pb(theme::s_32())
+                .flex()
+                .justify_center()
+                .child(column.max_w(page_max_w()))
+        };
         let body = div()
             .id("settings-scroll")
+            .debug_selector(|| "settings-scroll".to_owned())
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .flex()
             .flex_col()
-            .child(
-                // Centered column with symmetric padding.
-                div()
-                    .w_full()
-                    .px(theme::s_32())
-                    .pt(theme::s_24())
-                    .pb(theme::s_32())
-                    .flex()
-                    .justify_center()
-                    .child(
-                        div()
-                            .w_full()
-                            .max_w(page_max_w())
-                            .flex()
-                            .flex_col()
-                            .gap(theme::s_4())
-                            .children(content),
-                    ),
-            );
+            .child(content);
         div()
             .id("settings-page")
             .a11y(gpui::Role::Group, t!("settings.title"))
@@ -1606,6 +1677,7 @@ impl Render for SettingsPanel {
             .on_action(cx.listener(Self::focus_settings_search))
             .flex_1()
             .min_w_0()
+            .when(classic, |d| d.min_h_0().text_color(theme::list_ink()))
             .h_full()
             .flex()
             .flex_col()
@@ -1619,11 +1691,14 @@ impl Render for SettingsPanel {
                     .flex_col()
                     .flex_1()
                     .min_h_0()
-                    .mr(theme::paper_gap())
-                    .mb(theme::paper_gap())
-                    .rounded(theme::r_paper())
-                    .bg(theme::paper())
-                    .shadow(theme::elev_2())
+                    .when(classic, |d| d.bg(theme::list_paper(false)))
+                    .when(!classic, |d| {
+                        d.mr(theme::paper_gap())
+                            .mb(theme::paper_gap())
+                            .rounded(theme::r_paper())
+                            .bg(theme::paper())
+                            .shadow(theme::elev_2())
+                    })
                     .overflow_hidden()
                     .child(
                         div().w_full().flex_1().min_h_0().flex().child(nav).child(

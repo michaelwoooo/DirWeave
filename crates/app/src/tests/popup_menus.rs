@@ -356,9 +356,15 @@ fn a_settings_dropdown_closes_on_a_press_beside_it(cx: &mut TestAppContext) {
     cx.simulate_resize(size(px(1400.), px(3000.)));
     cx.dispatch_action(crate::workspace::OpenSettings);
     cx.run_until_parked();
-    settings_category(cx, &t!("settings.about"));
+    let controls: &[&str] = if cfg!(feature = "standalone") {
+        settings_category(cx, &t!("settings.page_tabs_windows"));
+        &["start"]
+    } else {
+        settings_category(cx, &t!("settings.about"));
+        &["update", "update-channel"]
+    };
     cx.run_until_parked();
-    for id in ["update", "update-channel"] {
+    for &id in controls {
         let at = cx.debug_bounds(id).expect(id).center();
         cx.simulate_click(at, Modifiers::none());
         cx.run_until_parked();

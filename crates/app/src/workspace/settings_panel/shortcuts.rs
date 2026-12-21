@@ -20,7 +20,7 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::SettingsPanel;
+use super::{SettingsPanel, rows};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::commands::{self, COMMANDS, Command, Overrides};
@@ -288,18 +288,12 @@ pub(super) fn section(
     let list = div()
         .id("shortcuts-list")
         .a11y(Role::List, t!("settings.shortcuts").into_owned())
-        .flex()
-        .flex_col()
-        .rounded(theme::r_8())
-        .bg(theme::card())
-        .border_1()
-        .border_color(theme::line())
-        .overflow_hidden()
+        .map(rows::list_frame)
         .when(rows.is_empty(), |d| {
             d.child(
                 div()
-                    .h(theme::s_32() + theme::s_12())
-                    .px(theme::s_16())
+                    .h(rows::list_row_h())
+                    .px(rows::row_pad())
                     .flex()
                     .items_center()
                     .text_color(theme::text_subtle())
@@ -575,12 +569,15 @@ fn command_row(
         .on_key_down(on_keys)
         .relative()
         .group(group)
-        .min_h(theme::s_32() + theme::s_16())
-        .px(theme::s_16())
-        .py(theme::s_8())
-        .flex()
-        .items_center()
-        .gap(theme::s_12())
+        .when(theme::classic(), rows::row_layout)
+        .when(!theme::classic(), |d| {
+            d.min_h(theme::s_32() + theme::s_16())
+                .px(theme::s_16())
+                .py(theme::s_8())
+                .flex()
+                .items_center()
+                .gap(theme::s_12())
+        })
         .when(row > 0, |d| d.border_t_1().border_color(theme::line()))
         .when(changed, |d| {
             d.child(

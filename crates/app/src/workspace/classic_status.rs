@@ -9,6 +9,30 @@ use crate::theme;
 impl Workspace {
     /// Called below the sidebar and panes, not inside either pane's scrollable area.
     pub(super) fn render_classic_status(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.classic_page(cx) && self.active_view().read(cx).display.status_chip {
+            return Some(
+                div()
+                    .debug_selector(|| "classic-page-status".into())
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(theme::s_24())
+                    .gap(theme::s_8())
+                    .px(theme::s_8())
+                    .border_t_1()
+                    .border_color(theme::line_strong())
+                    .bg(theme::frame_solid())
+                    .text_size(theme::fs_12())
+                    .child(crate::build_info::NAME)
+                    .child(crate::build_info::DISPLAY_VERSION)
+                    .child(div().flex_1())
+                    .child(
+                        rust_i18n::t!("brand.author", name = crate::build_info::AUTHOR)
+                            .into_owned(),
+                    )
+                    .into_any_element(),
+            );
+        }
         if self.page_shown() {
             return None;
         }

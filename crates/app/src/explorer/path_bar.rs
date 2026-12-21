@@ -70,7 +70,7 @@ fn path_blank_tight() -> gpui::Pixels {
 /// buttons around it; while `editing`, the surface inside the accent's line, as the search box
 /// being typed in.
 fn path_field(editing: bool, active: bool, right: bool) -> (gpui::Rgba, gpui::Rgba) {
-    if theme::classic() && !editing && !crate::layout::marks::on() {
+    if theme::classic() && !editing {
         let fill = crate::prefs::classic_pane_color(active, right).into();
         return (fill, fill);
     }
@@ -91,7 +91,7 @@ fn crumb_size(current: bool) -> Pixels {
 
 /// The neutral field's subtle arrows need stronger ink on the tinted strip.
 fn crumb_icon_ink() -> gpui::Rgba {
-    if theme::classic() && !crate::layout::marks::on() {
+    if theme::classic() {
         crate::prefs::classic_pane_ink()
     } else {
         theme::text_subtle()
@@ -1976,7 +1976,7 @@ fn crumb_piece(
                 .text_color(theme::text())
         })
         .when(!is_last && !theme::classic(), |d| d.text_color(theme::text_muted()))
-        .when(theme::classic() && !crate::layout::marks::on(), |d| {
+        .when(theme::classic(), |d| {
             d.font_weight(theme::FW_STRONG).text_color(crate::prefs::classic_pane_ink())
         })
         .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))

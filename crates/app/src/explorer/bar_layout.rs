@@ -59,14 +59,14 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // Classic has a window toolbar. Keep the real pane buttons for arranging them, and
-        // while F6 (or one of the flyouts opened from it) has the keyboard.
+        // Classic arranges its window toolbar directly. Only F6 or an open
+        // pane flyout needs the secondary toolbar while browsing.
         let strip = theme::classic()
             && !self.display.search_in_path
-            && !marks::on()
-            && !self.toolbar.focus.is_focused(window)
-            && !self.sort_options.is_open()
-            && !self.view_options.is_open();
+            && (marks::on()
+                || (!self.toolbar.focus.is_focused(window)
+                    && !self.sort_options.is_open()
+                    && !self.view_options.is_open()));
         let bar = if strip {
             self.render_classic_strip(window, cx)
         } else if self.display.bar.nav_in_pane(marks::on()) {
@@ -100,6 +100,9 @@ impl Explorer {
             };
             // As tall as the editor's bar over it, which wraps in a narrow pane, with the margin
             // it keeps above and below (`edit_layout.rs`, `bar_area`).
+            if strip {
+                return marks::mark(wrap().children(measured).child(bar), mark).into_any_element();
+            }
             let room = marks::bar_room() + theme::s_8();
             marks::mark(wrap().min_h(room).children(measured).child(bar), mark).into_any_element()
         } else if let Some(measured) = measured {

@@ -153,7 +153,11 @@ pub(crate) fn autostart_shortcut(appdata: &std::path::Path) -> PathBuf {
 
 /// Path of Arke's Start menu shortcut.
 pub(crate) fn start_menu_shortcut(appdata: &std::path::Path) -> PathBuf {
-    start_menu_programs(appdata).join("Arke.lnk")
+    start_menu_programs(appdata).join(if cfg!(feature = "standalone") {
+        "DirWeave.lnk"
+    } else {
+        "Arke.lnk"
+    })
 }
 
 fn appdata() -> Result<PathBuf, ShellError> {

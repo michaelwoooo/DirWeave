@@ -206,18 +206,97 @@ pub(crate) fn setup_install_at(exe: &Path) -> bool {
         .is_some_and(|dir| dir.join(SETUP_UNINSTALLER).is_file())
 }
 
-/// The uninstaller Inno Setup leaves next to the exe.
-pub(crate) const SETUP_UNINSTALLER: &str = "unins000.exe";
+/// The uninstaller beside the program is also the install marker.
+pub(crate) const SETUP_UNINSTALLER: &str = if cfg!(feature = "standalone") {
+    crate::paths::DIRWEAVE_UNINSTALLER
+} else {
+    "unins000.exe"
+};
 
 /// Whether a downloaded update is the installer rather than the exe itself.
 pub(crate) fn is_setup(path: &Path) -> bool {
-    path.file_stem()
-        .is_some_and(|stem| stem.to_string_lossy().ends_with(SETUP_SUFFIX))
+    path.file_stem().is_some_and(|stem| {
+        stem.to_string_lossy()
+            .to_ascii_lowercase()
+            .ends_with(SETUP_SUFFIX)
+    })
+}
+
+const DIRWEAVE_SETUP: &str = "-x64-Setup.exe";
+const DIRWEAVE_PORTABLE: &str = "-x64-Portable.exe";
+
+fn dirweave_suffix(suffix: &str) -> bool {
+    matches!(suffix, DIRWEAVE_SETUP | DIRWEAVE_PORTABLE)
+}
+
+// The numeric version becomes part of a local filename and a release URL.
+fn stable_number(number: &str) -> bool {
+    let mut parts = number.split('.');
+    (0..3).all(|_| {
+        parts
+            .next()
+            .is_some_and(|v| v.parse::<u16>().is_ok_and(|n| n.to_string() == v))
+    }) && parts.next().is_none()
+}
+
+fn dirweave_release(
+    item: &serde_json::Value,
+    suffix: &str,
+    current: &Version,
+) -> Option<(Version, Release)> {
+    if item["draft"].as_bool()? || item["prerelease"].as_bool()? {
+        return None;
+    }
+    let number = item["tag_name"].as_str()?.strip_prefix('v')?;
+    if !stable_number(number) {
+        return None;
+    }
+    let version = Version::parse(number)?;
+    if version <= *current {
+        return None;
+    }
+    let exe_name = format!("DirWeave-{number}{suffix}");
+    let assets = item["assets"].as_array()?;
+    let published = |name: &str| {
+        assets
+            .iter()
+            .find(|a| a["name"] == name && a["state"] == "uploaded")
+    };
+    let size = published(&exe_name)?["size"].as_u64()?;
+    if size == 0 || size > 256 * 1024 * 1024 {
+        return None;
+    }
+    published(&format!("{exe_name}.minisig"))?;
+    published(&format!("{exe_name}.sha256"))?;
+    // Never take a download host or a page URL from an untrusted mirror.
+    let root = format!("https://github.com/{}/releases", build_info::DIRWEAVE_REPO);
+    let exe_url = format!("{root}/download/v{number}/{exe_name}");
+    Some((
+        version,
+        Release {
+            version: number.to_owned(),
+            sig_url: format!("{exe_url}.minisig"),
+            sha_url: Some(format!("{exe_url}.sha256")),
+            exe_url,
+            exe_name,
+            size,
+            notes: String::new(),
+            page: format!("{root}/tag/v{number}"),
+        },
+    ))
 }
 
 /// [`pick`] for the architecture whose assets end in `suffix`.
 fn pick_for(json: &str, channel: Channel, current: &Version, suffix: &str) -> Option<Release> {
     let list: serde_json::Value = serde_json::from_str(json).ok()?;
+    if dirweave_suffix(suffix) {
+        return list
+            .as_array()?
+            .iter()
+            .filter_map(|item| dirweave_release(item, suffix, current))
+            .max_by(|a, b| a.0.cmp(&b.0))
+            .map(|(_, release)| release);
+    }
     let mut best: Option<(Version, Release)> = None;
     for item in list.as_array()? {
         if item["draft"].as_bool() == Some(true) {
@@ -283,10 +362,23 @@ pub(crate) fn check(channel: Channel) -> Result<Option<Release>, UpdateError> {
         &format!("https://api.github.com/repos/{repo}/releases?per_page=30"),
         &["Accept: application/vnd.github+json"],
     ) {
-        Ok(json) => pick(&json, channel, &current),
+        Ok(json) => {
+            if repo == build_info::DIRWEAVE_REPO
+                && !serde_json::from_str::<serde_json::Value>(&json).is_ok_and(|v| v.is_array())
+            {
+                return Err(UpdateError::Io(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Invalid GitHub release list",
+                )));
+            }
+            pick(&json, channel, &current)
+        }
         // The API allows 60 requests an hour per address without signing in, soon used up
         // where many people share one (a school, an office, a café) (#183).
-        Err(crate::platform::http::HttpError::Status(403 | 429)) => {
+        // Atom does not distinguish GitHub prereleases or incomplete uploads.
+        Err(crate::platform::http::HttpError::Status(403 | 429))
+            if repo != build_info::DIRWEAVE_REPO =>
+        {
             log::info!("update check: GitHub API limit reached, reading the releases feed");
             let feed = routed_text(&format!("https://github.com/{repo}/releases.atom"), &[])?;
             pick_from_feed(&feed, repo, channel, &current)
@@ -298,7 +390,7 @@ pub(crate) fn check(channel: Channel) -> Result<Option<Release>, UpdateError> {
 
 /// Release asset name of the notes Arke shows about `version` (`cargo xtask publish` signs it).
 fn notes_asset(version: &str) -> String {
-    format!("arke-{version}-notes.md")
+    format!("DirWeave-{version}-notes.md")
 }
 
 /// `release` with the notes from the signed notes file instead of the release's text, which
@@ -615,7 +707,18 @@ pub(crate) struct Checked {
 /// version its name says. A file that doesn't pass is deleted. Reads the whole file: background
 /// thread.
 pub(crate) fn check_download(file: &Path) -> Result<Checked, UpdateError> {
-    check_download_with(file, &asset_suffix(), &crate::update_sig::verify)
+    let suffix = asset_suffix();
+    if dirweave_suffix(&suffix) {
+        let requested = file
+            .file_name()
+            .and_then(|n| n.to_str())
+            .and_then(|n| downloaded_version(n, &suffix));
+        let current = Version::parse(build_info::VERSION).ok_or(UpdateError::BadVersion)?;
+        if requested.is_none_or(|version| version <= current) {
+            return Err(UpdateError::BadVersion);
+        }
+    }
+    check_download_with(file, &suffix, &crate::update_sig::verify)
 }
 
 /// What [`crate::update_sig::verify`] does: whether a signature is for these bytes, asset and
@@ -863,6 +966,14 @@ fn failed_setups(dir: &Path, current: &Version, suffix: &str) -> Vec<String> {
 /// exe (`.exe`, `-arm64.exe`), or the installer's (`-setup.exe`) when the installer put it here;
 /// elsewhere the tarball for this system and processor (`-linux-x86_64.tar.gz`).
 pub(crate) fn asset_suffix() -> String {
+    if cfg!(all(windows, feature = "standalone")) {
+        return if installed_by_setup() {
+            DIRWEAVE_SETUP
+        } else {
+            DIRWEAVE_PORTABLE
+        }
+        .to_owned();
+    }
     if !cfg!(windows) {
         let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
         format!("-{os}-{arch}{TARBALL_EXTENSION}")
@@ -881,6 +992,10 @@ pub(crate) fn downloaded_version(name: &str, suffix: &str) -> Option<Version> {
 
 /// [`downloaded_version`] as written in the name (`0.4.0-rc.2`).
 pub(crate) fn downloaded_number<'a>(name: &'a str, suffix: &str) -> Option<&'a str> {
+    if dirweave_suffix(suffix) {
+        let version = name.strip_prefix("DirWeave-")?.strip_suffix(suffix)?;
+        return stable_number(version).then_some(version);
+    }
     let version = name.strip_prefix("arke-")?.strip_suffix(suffix)?;
     // `arke-0.4.0-setup.exe` is no single exe of a version `0.4.0-setup`.
     if version.ends_with(SETUP_SUFFIX) || version.ends_with("-arm64") {
@@ -1433,6 +1548,9 @@ fn run_setup(exe: &Path, cx: &mut App) {
             return;
         };
         cx.update(|cx| match started {
+            Ok((_child, _checked)) if cfg!(feature = "standalone") => {
+                crate::update_quiet::quit(crate::update_quiet::QuitReason::Update, cx);
+            }
             Ok((child, checked)) => watch_setup(child, Some(checked), cx),
             Err(e) => {
                 SETUP_RUNNING.store(false, Ordering::SeqCst);
@@ -1455,6 +1573,9 @@ pub(crate) const SETUP_NO_REDIRECTION_GUARD: &str = "/NOREDIRECTIONGUARD";
 /// What [`run_setup`] and a background update pass the installer: [`SETUP_SILENT`], and
 /// [`SETUP_NO_REDIRECTION_GUARD`] when Arke is installed for this user (`per_user`).
 pub(crate) fn setup_flags(per_user: bool) -> Vec<&'static str> {
+    if cfg!(feature = "standalone") {
+        return vec!["/S", "/UPDATE"];
+    }
     let mut flags = SETUP_SILENT.to_vec();
     if per_user {
         flags.push(SETUP_NO_REDIRECTION_GUARD);
@@ -1589,10 +1710,13 @@ pub(crate) fn auto_changed(cx: &mut App) {
         .read(cx)
         .settings
         .clone();
-    if !settings.update_auto || !crate::update_quiet::host(cx).can_update() {
+    if !settings.update_auto {
+        crate::update_quiet::stop_automatic(cx);
         return;
     }
-    start_check(settings.update_channel(), cx);
+    if crate::update_quiet::host(cx).can_update() {
+        start_check(settings.update_channel(), cx);
+    }
 }
 
 /// The version a pre-release will become (`0.12.0` for `0.12.0-rc.2`), when `current` is a
@@ -1716,6 +1840,10 @@ mod tests {
 
     #[test]
     fn per_user_updates_turn_redirection_guard_off() {
+        if cfg!(feature = "standalone") {
+            assert_eq!(setup_flags(true), ["/S", "/UPDATE"]);
+            return;
+        }
         assert_eq!(
             setup_flags(true),
             [
@@ -1744,6 +1872,85 @@ mod tests {
         assert_eq!(v("0.2.0").channel(), Channel::Stable);
         assert_eq!(v("0.2.0-nightly.1").channel(), Channel::Nightly);
         assert!(Version::parse("garbage").is_none());
+    }
+
+    #[test]
+    fn dirweave_staged_update_rechecks_edition_and_bytes_before_swap() {
+        let key = crate::update_sig::tests::TestKey::new();
+        let pk = key.public();
+        let verify = |data: &[u8], sig: &str, asset: &str, version: &str| {
+            crate::update_sig::verify_with(&[&pk], data, sig, asset, version)
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path();
+        let exe = path.join("DirWeave.exe");
+        std::fs::write(&exe, b"old").unwrap();
+        let name = "DirWeave-1.0.1-x64-Portable.exe";
+        let file = path.join(name);
+        let sig = key.sign(b"candidate", name, "1.0.1");
+        for (suffix, bytes) in [
+            (DIRWEAVE_SETUP, "candidate"),
+            (DIRWEAVE_PORTABLE, "altered"),
+        ] {
+            std::fs::write(&file, bytes).unwrap();
+            std::fs::write(signature_path(&file), &sig).unwrap();
+            assert!(check_download_with(&file, suffix, &verify).is_err());
+            assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+        }
+        std::fs::write(&file, b"candidate").unwrap();
+        std::fs::write(signature_path(&file), &sig).unwrap();
+        let held = check_download_with(&file, DIRWEAVE_PORTABLE, &verify).unwrap();
+        swap_in(&file, &exe).unwrap();
+        drop(held);
+        assert_eq!(std::fs::read(&exe).unwrap(), b"candidate");
+        roll_back(&exe).unwrap();
+        assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+    }
+
+    #[test]
+    fn dirweave_only_accepts_complete_newer_releases_of_the_right_edition() {
+        let asset = |name: String| serde_json::json!({"name":name, "state":"uploaded", "size":100, "browser_download_url":"https://example.invalid/file"});
+        let release = |tag: &str, suffix: &str| {
+            let name = format!("DirWeave-{tag}{suffix}");
+            serde_json::json!({"tag_name":format!("v{tag}"),"draft":false,"prerelease":false,
+                "assets":[asset(name.clone()),asset(format!("{name}.minisig")),asset(format!("{name}.sha256"))]})
+        };
+        for suffix in [DIRWEAVE_SETUP, DIRWEAVE_PORTABLE] {
+            let mut draft = release("1.2.0", suffix);
+            draft["draft"] = true.into();
+            let mut pre = release("1.3.0", suffix);
+            pre["prerelease"] = true.into();
+            let mut missing = release("1.4.0", suffix);
+            missing["assets"][1]["state"] = "starter".into();
+            let all = serde_json::json!([
+                draft,
+                pre,
+                missing,
+                release("1.5.0-rc.1", suffix),
+                release("2.0.1/other", suffix),
+                release("2.0.0.1", suffix),
+                release("1.0.2", suffix),
+                release("1.0.10", suffix),
+                release("1.1.0", ".exe")
+            ])
+            .to_string();
+            let found = pick_for(&all, Channel::Stable, &v("1.0.0"), suffix).unwrap();
+            assert_eq!(found.version, "1.0.10");
+            assert_eq!(
+                found.exe_url,
+                format!(
+                    "https://github.com/michaelwoooo/DirWeave/releases/download/v1.0.10/DirWeave-1.0.10{suffix}"
+                )
+            );
+            assert_eq!(found.sig_url, format!("{}.minisig", found.exe_url));
+            assert_eq!(downloaded_number(&found.exe_name, suffix), Some("1.0.10"));
+            assert_eq!(
+                is_setup(Path::new(&found.exe_name)),
+                suffix == DIRWEAVE_SETUP
+            );
+            assert!(pick_for(&all, Channel::Stable, &v("1.0.10"), suffix).is_none());
+            assert!(downloaded_number(&format!("arke-2.0.0{suffix}"), suffix).is_none());
+        }
     }
 
     #[test]

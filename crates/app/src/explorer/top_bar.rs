@@ -490,13 +490,22 @@ impl Explorer {
     pub(crate) fn render_classic_title(
         &self,
         title: &TitleLayout,
+        page: Option<String>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let label = self.display_path().map_or_else(
-            || "Arke".to_owned(),
-            |path| format!("{} - Arke", arke_core::path::shown_text(path)),
-        );
+        let label = page.unwrap_or_else(|| {
+            self.display_path().map_or_else(
+                || crate::build_info::NAME.to_owned(),
+                |path| {
+                    format!(
+                        "{} - {}",
+                        arke_core::path::shown_text(path),
+                        crate::build_info::NAME
+                    )
+                },
+            )
+        });
         let middle = Self::title_drag("classic-caption", cx)
             .debug_selector(|| "classic-caption".to_owned())
             .flex_1()

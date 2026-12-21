@@ -1,0 +1,65 @@
+_version: 2
+brand.modern:
+  en: Modern
+  zh-TW: 現代
+  zh-CN: 现代
+  de: Modern
+  es: Moderno
+  pt-BR: Moderno
+  ja: モダン
+  ru: Современный
+  fr: Moderne
+  ko: 모던
+  th: ทันสมัย
+  vi: Hiện đại
+  it: Moderno
+  pl: Nowoczesny
+  uk: Сучасний
+brand.author:
+  en: "Author: %{name}"
+  zh-TW: "作者：%{name}"
+  zh-CN: "作者：%{name}"
+  de: "Autor: %{name}"
+  es: "Autor: %{name}"
+  pt-BR: "Autor: %{name}"
+  ja: "作者：%{name}"
+  ru: "Автор: %{name}"
+  fr: "Auteur : %{name}"
+  ko: "제작자: %{name}"
+  th: "ผู้พัฒนา: %{name}"
+  vi: "Tác giả: %{name}"
+  it: "Autore: %{name}"
+  pl: "Autor: %{name}"
+  uk: "Автор: %{name}"
+brand.upstream:
+  en: "Modified from %{credit}"
+  zh-TW: "修改自 %{credit}"
+  zh-CN: "修改自 %{credit}"
+  de: "Geändert auf Basis von %{credit}"
+  es: "Modificado a partir de %{credit}"
+  pt-BR: "Modificado a partir de %{credit}"
+  ja: "%{credit} を改変"
+  ru: "Модификация %{credit}"
+  fr: "Version modifiée de %{credit}"
+  ko: "%{credit} 기반 수정 버전"
+  th: "ดัดแปลงจาก %{credit}"
+  vi: "Chỉnh sửa từ %{credit}"
+  it: "Modificato da %{credit}"
+  pl: "Zmodyfikowano na podstawie %{credit}"
+  uk: "Модифікація %{credit}"
+brand.installed:
+  en: "Installed for this account. Settings are in %LOCALAPPDATA%\\DirWeave. Windows integration is disabled."
+  zh-TW: "僅安裝於目前帳戶。設定保存在 %LOCALAPPDATA%\\DirWeave，此版本不接管系統資料夾或安裝搜尋服務。"
+  zh-CN: "仅为当前用户安装。配置保存在 %LOCALAPPDATA%\\DirWeave，此版本不接管系统文件夹或安装搜索服务。"
+  de: "Für dieses Konto installiert. Einstellungen: %LOCALAPPDATA%\\DirWeave. Windows-Integration deaktiviert."
+  es: "Instalación por usuario. Configuración: %LOCALAPPDATA%\\DirWeave. Integración con Windows desactivada."
+  pt-BR: "Instalação por usuário. Configurações: %LOCALAPPDATA%\\DirWeave. Integração com o Windows desativada."
+  ja: "現在のユーザー専用です。設定は %LOCALAPPDATA%\\DirWeave に保存されます。Windows 連携は無効です。"
+  ru: "Установлено для текущего пользователя. Настройки: %LOCALAPPDATA%\\DirWeave. Интеграция с Windows отключена."
+  fr: "Installation par utilisateur. Paramètres : %LOCALAPPDATA%\\DirWeave. Intégration Windows désactivée."
+  ko: "현재 사용자용 설치입니다. 설정: %LOCALAPPDATA%\\DirWeave. Windows 통합은 비활성화되어 있습니다."
+  th: "ติดตั้งสำหรับผู้ใช้ปัจจุบัน การตั้งค่า: %LOCALAPPDATA%\\DirWeave ปิดการรวมกับ Windows"
+  vi: "Cài cho người dùng hiện tại. Cài đặt: %LOCALAPPDATA%\\DirWeave. Đã tắt tích hợp Windows."
+  it: "Installazione per utente. Impostazioni: %LOCALAPPDATA%\\DirWeave. Integrazione Windows disattivata."
+  pl: "Instalacja dla tego użytkownika. Ustawienia: %LOCALAPPDATA%\\DirWeave. Integracja z Windows jest wyłączona."
+  uk: "Для поточного користувача. Налаштування: %LOCALAPPDATA%\\DirWeave. Інтеграцію з Windows вимкнено."

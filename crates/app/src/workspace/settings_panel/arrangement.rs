@@ -7,7 +7,7 @@
 use gpui::{AnyElement, ClickEvent, Context, SharedString, Window, div, prelude::*};
 use rust_i18n::t;
 
-use super::rows::{icon_col, set, sub_row, sub_row_with, two_controls};
+use super::rows::{set, sub_row, sub_row_with, title_inset, two_controls};
 use super::{Page, SettingsEvent, SettingsPanel};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
@@ -18,7 +18,7 @@ use crate::theme;
 
 pub(super) fn profile(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     let options = [
-        (LayoutProfile::Arke, std::borrow::Cow::Borrowed("Arke")),
+        (LayoutProfile::Arke, t!("brand.modern")),
         (LayoutProfile::Classic, t!("settings.profile_classic")),
         (LayoutProfile::Custom, t!("settings.custom")),
     ];
@@ -208,7 +208,7 @@ pub(super) fn layout_row(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEl
 
 /// Where a line under the row's title starts: lined up with the title.
 fn indent() -> gpui::Pixels {
-    theme::s_16() + icon_col() + theme::s_16()
+    title_inset()
 }
 
 /// "Layout reset" with its "Undo".

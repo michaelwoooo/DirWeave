@@ -43,11 +43,20 @@ pub(super) fn language(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEleme
 /// A portable copy writes nothing outside its folder: this says why what would is off (#345).
 /// Only drawn in a portable copy (`registry.rs`).
 pub(super) fn portable_note(_: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let folder = crate::platform::paths::portable_dir()
+        .and_then(|p| p.file_name()?.to_str())
+        .unwrap_or("data");
     div()
         .px(theme::s_4())
         .text_size(theme::fs_12())
         .text_color(theme::text_subtle())
-        .child(t!("settings.portable").to_string())
+        .child(
+            if cfg!(feature = "standalone") && crate::update::installed_by_setup() {
+                t!("brand.installed").into_owned()
+            } else {
+                t!("settings.portable", folder = folder).into_owned()
+            },
+        )
         .into_any_element()
 }
 

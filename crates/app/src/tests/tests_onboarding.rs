@@ -161,6 +161,24 @@ fn a_first_run_starts_on_the_welcome_page_and_enter_gets_started(cx: &mut TestAp
 }
 
 #[gpui::test]
+fn fresh_dirweave_starts_classic_without_picking_a_layout(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    let (_ws, cx) = start(cx);
+    change(cx, |s| *s = Settings::fresh_profile());
+    first_run(cx);
+    assert_eq!(settings(cx).layout_profiles.active, LayoutProfile::Classic);
+    assert!(cx.debug_bounds("classic-welcome-heading").is_some());
+    assert!(cx.debug_bounds("classic-caption").is_some());
+    click(cx, "welcome-start");
+    assert!(cx.debug_bounds("tab-strip-right").is_some());
+    assert_eq!(
+        settings(cx).start_location,
+        crate::settings::StartLocation::LastSession
+    );
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[gpui::test]
 fn first_run_classic_is_visible_without_customize_and_opens_both_lists(cx: &mut TestAppContext) {
     use crate::settings::LayoutProfile;
 

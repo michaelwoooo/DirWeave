@@ -2324,10 +2324,10 @@ fn read_at_start(path: &Path) -> (Settings, bool) {
         return (settings, false);
     }
     if !path.exists() {
-        return (Settings::default(), true);
+        return (Settings::fresh_profile(), true);
     }
     keep_unreadable(path);
-    (Settings::default(), false)
+    (Settings::fresh_profile(), false)
 }
 
 /// Copies a settings file this version can't read (broken JSON, not an object, a field of a type
@@ -2772,6 +2772,9 @@ impl Settings {
     }
 
     pub(crate) fn update_channel(&self) -> crate::build_info::Channel {
+        if cfg!(feature = "standalone") {
+            return crate::build_info::Channel::Stable;
+        }
         self.update_channel_choice
             .or_else(crate::build_info::built_channel)
             .unwrap_or_default()
@@ -4612,7 +4615,7 @@ mod tests {
             std::fs::write(&path, bytes).unwrap();
             let (settings, first_run) = read_at_start(&path);
             assert!(!first_run, "a broken file is not a first run");
-            assert_eq!(settings, Settings::default());
+            assert_eq!(settings, Settings::fresh_profile());
             let copies = copies();
             assert_eq!(copies.len(), 1, "one copy");
             assert_eq!(std::fs::read(&copies[0]).unwrap(), bytes);
@@ -4630,7 +4633,7 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let (settings, first_run) = read_at_start(&path);
         assert!(first_run, "no file: a first run");
-        assert_eq!(settings, Settings::default());
+        assert_eq!(settings, Settings::fresh_profile());
         std::fs::write(&path, br#"{"show_hidden": true, "material": "glass"}"#).unwrap();
         let (settings, first_run) = read_at_start(&path);
         assert!(settings.show_hidden && !first_run);

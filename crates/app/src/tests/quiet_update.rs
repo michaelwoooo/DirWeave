@@ -123,7 +123,13 @@ fn release(version: &str) -> Release {
 }
 
 fn downloaded(version: &str) -> PathBuf {
-    PathBuf::from(format!(r"C:\fake\updates\arke-{version}.exe"))
+    let prefix = if cfg!(all(windows, feature = "standalone")) {
+        "DirWeave"
+    } else {
+        "arke"
+    };
+    let suffix = crate::update::asset_suffix();
+    PathBuf::from(format!(r"C:\fake\updates\{prefix}-{version}{suffix}"))
 }
 
 fn fake_host(cx: &mut VisualTestContext) -> Arc<FakeHost> {
@@ -824,6 +830,38 @@ fn a_found_update_is_never_available_with_automatic_updates_on(cx: &mut TestAppC
     assert!(at("checking") < at("found"), "{steps:?}");
     assert!(at("found") < at("43%"), "{steps:?}");
     assert!(at("43%") < at("ready"), "{steps:?}");
+}
+
+#[gpui::test]
+fn disabling_auto_updates_stops_downloads_and_pending_retries(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let host = fake_host(cx);
+    let disable = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.update_auto = false, cx));
+            crate::update::auto_changed(cx);
+        })
+    };
+    check_finds(cx, "99.0.0");
+    disable(cx);
+    assert!(host.downloads.lock()[0].stop.load(Ordering::Relaxed));
+    assert_eq!(state(cx), UpdateState::Idle);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.update_auto = true, cx))
+    });
+    let previous = download_ready(&host, cx, "99.0.1");
+    check_finds(cx, "99.0.2");
+    host.report(Report::Done(Err(UpdateError::BadHash)));
+    cx.run_until_parked();
+    disable(cx);
+    cx.executor().advance_clock(Duration::from_hours(2));
+    cx.run_until_parked();
+    assert_eq!(host.downloads.lock().len(), 3);
+    assert!(matches!(state(cx), UpdateState::Ready(_, file) if file == previous));
+    quit_as(cx, Some(QuitReason::User));
+    assert!(host.applied().is_empty());
 }
 
 /// Turning automatic updates on checks right away, on the channel in use; turning them off

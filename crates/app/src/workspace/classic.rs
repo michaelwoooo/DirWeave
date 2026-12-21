@@ -43,11 +43,20 @@ impl Default for Decks {
 
 impl Workspace {
     pub(super) fn classic_window(&self, cx: &App) -> bool {
-        theme::classic() && self.edit.is_none() && !self.page_shown() && !Self::tabs_in_title(cx)
+        theme::classic() && !self.page_shown() && !Self::tabs_in_title(cx)
+    }
+
+    pub(super) fn classic_page(&self, cx: &App) -> bool {
+        theme::classic()
+            && !Self::tabs_in_title(cx)
+            && (self.settings_open() || self.welcome_open())
     }
 
     pub(super) fn classic_can_split(&self, cx: &App) -> bool {
-        self.classic_window(cx) && Self::strip_own_row(cx) && !self.tabs[self.active].is_split()
+        self.edit.is_none()
+            && self.classic_window(cx)
+            && Self::strip_own_row(cx)
+            && !self.tabs[self.active].is_split()
     }
 
     fn deck_folder(&self, right: bool) -> Option<usize> {
@@ -65,11 +74,7 @@ impl Workspace {
     }
 
     pub(super) fn classic_pair(&self) -> Option<[usize; 2]> {
-        if !theme::classic()
-            || self.decks.enabled != Some(true)
-            || self.edit.is_some()
-            || self.page_shown()
-        {
+        if !theme::classic() || self.decks.enabled != Some(true) || self.page_shown() {
             return None;
         }
         let tab = self.tabs.get(self.active)?;
@@ -200,7 +205,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.classic_window(cx) || self.palette.open.is_some() || self.menu.is_some() {
+        if self.edit.is_some()
+            || !(self.classic_window(cx) || self.classic_page(cx))
+            || self.palette.open.is_some()
+            || self.menu.is_some()
+        {
             return false;
         }
         let ks = &event.keystroke;
@@ -210,7 +219,7 @@ impl Workspace {
         }
         match (ks.key.as_str(), m.control, m.alt) {
             ("f10", false, false) if self.classic_can_split(cx) => self.toggle_decks(window, cx),
-            ("j", true, false) => self.focus_classic_filter(window, cx),
+            ("j", true, false) if !self.page_shown() => self.focus_classic_filter(window, cx),
             ("f", false, true)
                 if crate::settings::SettingsStore::global(cx)
                     .read(cx)

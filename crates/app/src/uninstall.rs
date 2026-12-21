@@ -711,6 +711,10 @@ fn message_box(text: &str, ask: bool, warning: bool) -> bool {
 /// `arke --uninstall ...`: runs everything and returns the exit code (1 if a step failed).
 pub(crate) fn run_cli(args: &[String]) -> std::process::ExitCode {
     use crate::bench_index::console;
+    // The standalone distribution never owns Arke's services, shortcuts or profile.
+    if cfg!(feature = "standalone") {
+        return std::process::ExitCode::FAILURE;
+    }
     let options = Options::parse(args);
     let attached = console::attach();
     let lead = if attached { "\n" } else { "" };

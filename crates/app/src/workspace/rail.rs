@@ -462,6 +462,15 @@ impl Sidebar {
         if editing { here } else { Self::fitting(here) }
     }
 
+    fn window_has_nav(&self, cx: &App) -> bool {
+        theme::classic()
+            && !Workspace::tabs_in_title(cx)
+            && (!self.props.page_shown() || self.props.settings_open || self.props.welcome_open)
+            && (marks::on()
+                || SettingsStore::try_global(cx)
+                    .is_some_and(|s| s.read(cx).settings.classic_toolbar))
+    }
+
     /// Vertical tabs: the sidebar top row has the Arke mark, then back, forward and refresh for the
     /// active pane (like Arc); the rest is window drag area. The mark sits on the sidebar's icon
     /// column; no name, since the taskbar and Alt+Tab already show it.
@@ -480,7 +489,11 @@ impl Sidebar {
         let props = &self.props;
         let (back_tip, forward_tip) = props.nav_tips.clone();
         let editing = marks::on();
-        let here = Self::brand_row_items(editing, cx);
+        let here = if self.window_has_nav(cx) {
+            Vec::new()
+        } else {
+            Self::brand_row_items(editing, cx)
+        };
         // Where the layout editor finds the group's buttons and the row (`layout/marks.rs`).
         let mark = |item| marks::mark(div(), Mark::Item(item));
         let mut buttons: Vec<AnyElement> = Vec::new();
@@ -1250,6 +1263,9 @@ impl Sidebar {
 
     /// Back and forward for the active tab, dimmed when there is nowhere to go.
     fn rail_nav(&self, cx: &App) -> Option<gpui::Div> {
+        if self.window_has_nav(cx) {
+            return None;
+        }
         use crate::explorer::{GoBack, GoForward};
         // Each where it was put in the sidebar's top row (#707), not where it is in the panes'
         // bars, and not when it was hidden (#948).

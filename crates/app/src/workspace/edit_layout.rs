@@ -15,7 +15,9 @@
 //!   editor doesn't arrange (the file list) is faded, and each region has a faint accent wash
 //!   and edge with its name on a label at a corner clear of the other names. As the editor
 //!   opens the regions fade in lit and settle (not with animations off). Tooltips stay hidden.
-//! - The pane bar is the editor's own, over the pane's from after Up: a faded stand-in for the
+//! - Classic keeps its live window toolbar, address fields and both pane path strips. Its
+//!   handles sit on the real commands (the View and Peer groups each move as a unit).
+//! - Otherwise the pane bar is the editor's own, over the pane's from after Up: a faded stand-in for the
 //!   path box, then every one of its buttons in the order arranged, the actions, a divider, the
 //!   view tools, whether the bar draws them now or not. One the bar draws only in some state
 //!   has that state's badge; "Preview" in the dock shows the bar as it is with nothing
@@ -150,6 +152,14 @@ impl Scene {
     }
 }
 
+/// Which controls are actually arranged: Classic's window toolbar has a single navigation
+/// group. Pages and tabs in the title bar use the normal layout even in the Classic theme.
+#[derive(Clone, Copy, Default)]
+struct Preview {
+    scene: Scene,
+    classic_bar: bool,
+}
+
 /// Where the keyboard is in the editor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stop {
@@ -227,6 +237,7 @@ struct DraggedPiece {
 /// row of the sidebar.
 struct PieceGhost {
     item: Item,
+    classic_icons: Vec<Icon>,
 }
 
 impl Render for PieceGhost {
@@ -240,7 +251,7 @@ impl Render for PieceGhost {
             .bg(theme::overlay())
             .border_1()
             .border_color(theme::signal_line())
-            .shadow(theme::elev_float())
+            .when(!theme::classic(), |d| d.shadow(theme::elev_float()))
             .ui_font();
         if self.item.region() == Region::Sidebar {
             lifted
@@ -255,6 +266,18 @@ impl Render for PieceGhost {
                 .text_color(theme::text())
                 .child(icon)
                 .child(self.item.name())
+        } else if !self.classic_icons.is_empty() {
+            lifted
+                .flex()
+                .items_center()
+                .children(self.classic_icons.iter().map(|icon| {
+                    div()
+                        .size(theme::h_ctl_xs())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(crate::assets::tinted(*icon, theme::icon(), theme::text()))
+                }))
         } else {
             lifted
                 .size(theme::h_ctl())
@@ -306,6 +329,11 @@ impl Drop for Editor {
 }
 
 impl Editor {
+    /// The Classic toolbar draws this same preview, including the hidden slots.
+    pub(super) const fn shows(&self, item: Item) -> bool {
+        self.scene.shows(item)
+    }
+
     /// Where the keyboard is: where it was put, or the first stop when that one isn't drawn
     /// (#1690). `None` until the window has been drawn once with the editor open, which is when
     /// it is known what is (`drawn`).
@@ -325,6 +353,7 @@ type Drawn = HashMap<Mark, Bounds<Pixels>>;
 
 /// What the editor draws, worked out from the settings.
 struct Arrangement {
+    classic_bar: bool,
     /// The navigation group's buttons in the sidebar's top row, in their order, hidden ones too.
     nav_top: Vec<Item>,
     /// The navigation group's buttons at the start of the panes' bars.
@@ -341,23 +370,32 @@ struct Arrangement {
     hidden: Vec<Item>,
 }
 
-/// The items `item` moves among where it is drawn (hidden ones too): the navigation group's
-/// at its place, the pane bar's in `scene`, the sidebar's sections (the tabs only while they
-/// are in the sidebar).
-fn drawn_among(item: Item, s: &Settings, scene: Scene) -> Vec<Item> {
+/// Both stored placements share the same row in Classic. Keep the order the live toolbar uses.
+pub(super) fn classic_nav(s: &Settings) -> Vec<Item> {
+    let mut nav = layout::nav_order(NavPlace::PaneBar, s);
+    nav.extend(layout::nav_order(NavPlace::SidebarTop, s));
+    nav
+}
+
+/// The items `item` moves among where it is drawn (hidden ones too).
+fn drawn_among(item: Item, s: &Settings, preview: Preview) -> Vec<Item> {
     let region = item.region();
     if region == Region::Nav {
-        return layout::nav_order(layout::nav_item_place(item, s), s);
+        return if preview.classic_bar {
+            classic_nav(s)
+        } else {
+            layout::nav_order(layout::nav_item_place(item, s), s)
+        };
     }
     let vertical = s.tab_layout == TabLayout::Vertical;
     layout::order(region, s)
         .into_iter()
-        .filter(|i| scene.shows(*i) && (*i != Item::Tabs || vertical))
+        .filter(|i| preview.scene.shows(*i) && (*i != Item::Tabs || vertical))
         .collect()
 }
 
 impl Arrangement {
-    fn of(s: &Settings, scene: Scene) -> Self {
+    fn of(s: &Settings, preview: Preview) -> Self {
         let horizontal = s.tab_layout == TabLayout::Horizontal;
         let mut sections = Vec::new();
         for item in layout::order(Region::Sidebar, s) {
@@ -369,12 +407,21 @@ impl Arrangement {
         let bar = |region| {
             layout::order(region, s)
                 .into_iter()
-                .filter(|i| scene.shows(*i))
+                .filter(|i| preview.scene.shows(*i))
                 .collect()
         };
+        let (nav_top, nav_pane) = if preview.classic_bar {
+            (classic_nav(s), Vec::new())
+        } else {
+            (
+                layout::nav_order(NavPlace::SidebarTop, s),
+                layout::nav_order(NavPlace::PaneBar, s),
+            )
+        };
         Self {
-            nav_top: layout::nav_order(NavPlace::SidebarTop, s),
-            nav_pane: layout::nav_order(NavPlace::PaneBar, s),
+            classic_bar: preview.classic_bar,
+            nav_top,
+            nav_pane,
             tabs: TabsAt::of(s),
             sections,
             actions: bar(Region::PaneActions),
@@ -390,21 +437,19 @@ impl Arrangement {
         self.hidden.contains(&item)
     }
 
-    /// Where Tab takes the keyboard, in order: the sidebar's column (its top row, its sections),
-    /// the pane bar, the preview's states, where the tabs go, Reset, Cancel and Done.
+    /// Follow the window from the top down, then continue in the dock.
     fn stops(&self) -> Vec<Stop> {
-        let mut stops: Vec<Stop> = self.nav_top.iter().map(|i| Stop::Piece(*i)).collect();
-        stops.extend(self.sections.iter().map(|i| Stop::Piece(*i)));
-        // The sidebar's button (#948), which only hides: after the sections, so they keep
-        // their places after the navigation group's.
-        stops.push(Stop::Piece(Item::SidebarToggle));
-        stops.extend(self.nav_pane.iter().map(|i| Stop::Piece(*i)));
-        stops.extend(
-            self.actions
-                .iter()
-                .chain(&self.tools)
-                .map(|i| Stop::Piece(*i)),
-        );
+        let mut stops: Vec<Stop> = self.window_pieces().map(Stop::Piece).collect();
+        if !self.classic_bar {
+            stops.extend(
+                self.nav_pane
+                    .iter()
+                    .chain(&self.actions)
+                    .chain(&self.tools)
+                    .copied()
+                    .map(Stop::Piece),
+            );
+        }
         stops.extend(Scene::ALL.map(Stop::Scene));
         stops.extend(TabsAt::ALL.map(Stop::Tabs));
         stops.extend([Stop::Reset, Stop::Cancel, Stop::Done]);
@@ -427,22 +472,27 @@ impl Arrangement {
         stops
     }
 
-    /// The items the window draws itself, which the editor puts its handles over: the
-    /// navigation group's and the sidebar's sections (the pane bar's are the editor's own).
+    /// Real controls with handles. Only the native pane bar needs stand-in tiles.
     fn window_pieces(&self) -> impl Iterator<Item = Item> + '_ {
         self.nav_top
             .iter()
+            .chain(
+                self.actions
+                    .iter()
+                    .chain(&self.tools)
+                    .filter(|_| self.classic_bar),
+            )
             .chain(&self.sections)
             .copied()
             .chain(std::iter::once(Item::SidebarToggle))
     }
 }
 
-/// The arrangement in the settings now, the pane bar as `scene` shows it.
-fn arrangement(scene: Scene, cx: &App) -> Arrangement {
+/// The arrangement in the settings now, as the editor shows it.
+fn arrangement(preview: Preview, cx: &App) -> Arrangement {
     SettingsStore::try_global(cx).map_or_else(
-        || Arrangement::of(&Settings::default(), scene),
-        |store| Arrangement::of(&store.read(cx).settings, scene),
+        || Arrangement::of(&Settings::default(), preview),
+        |store| Arrangement::of(&store.read(cx).settings, preview),
     )
 }
 
@@ -500,15 +550,37 @@ fn place_tabs(s: &mut Settings, at: TabsAt) -> Option<String> {
     Some(placed_text(&t!("sidebar.tabs"), t!(at.name())))
 }
 
+/// With both navigation placements in the same toolbar a move can cross the stored
+/// partition. Move just that button to the side of the neighbour it passed.
+fn move_piece(s: &mut Settings, item: Item, shown: &[Item], to: usize) -> Option<(usize, usize)> {
+    let passed = *shown.get(to)?;
+    if item.region() == Region::Nav
+        && layout::nav_item_place(item, s) != layout::nav_item_place(passed, s)
+    {
+        let place = layout::nav_item_place(passed, s);
+        let from = shown.iter().position(|i| *i == item)?;
+        let before = if to < from {
+            Some(passed)
+        } else {
+            shown.get(to + 1).copied()
+        };
+        return layout::move_nav(s, item, place, before).then_some((to, shown.len()));
+    }
+    layout::move_to(s, item, shown, to)
+}
+
 /// Shift+Alt with an arrow, Home or End on `item`: it moves among the items drawn beside it; a
 /// button of the navigation group past an end goes on to the other place (the sidebar's top row
 /// is before the panes' bars). What screen readers are told.
-fn shift(s: &mut Settings, item: Item, to: KeyMove, scene: Scene) -> Option<String> {
-    let shown = drawn_among(item, s, scene);
-    if let Some((place, count)) = layout::move_among(s, item, &shown, to) {
+fn shift(s: &mut Settings, item: Item, to: KeyMove, preview: Preview) -> Option<String> {
+    let shown = drawn_among(item, s, preview);
+    let at = shown.iter().position(|i| *i == item)?;
+    if let Some(target) = crate::key_reorder::target(at, shown.len(), to)
+        && let Some((place, count)) = move_piece(s, item, &shown, target)
+    {
         return Some(layout::moved_text(item, place, count));
     }
-    if item.region() != Region::Nav {
+    if preview.classic_bar || item.region() != Region::Nav {
         return None;
     }
     let earlier = matches!(to, KeyMove::Earlier | KeyMove::Above | KeyMove::First);
@@ -570,8 +642,10 @@ fn takes(target: Target, item: Item) -> bool {
 /// to the place it was let go on (before the button it was let go on); an item dragged in its
 /// region is where the drag left it. What screen readers are told, or `None` when nothing
 /// changed.
-fn land(s: &mut Settings, target: Target, item: Item, scene: Scene) -> Option<String> {
-    let nav = item.region() == Region::Nav && item.orderable();
+fn land(s: &mut Settings, target: Target, item: Item, preview: Preview) -> Option<String> {
+    // Only the native bar accepts navigation items from another place. In Classic any
+    // movement inside the combined navigation group already happened under the pointer.
+    let nav = !preview.classic_bar && item.region() == Region::Nav && item.orderable();
     if nav && on_pane_bar(target) {
         return place_nav(s, item, NavPlace::PaneBar, None);
     }
@@ -596,7 +670,7 @@ fn land(s: &mut Settings, target: Target, item: Item, scene: Scene) -> Option<St
             if item.orderable() && target_region(target) == Some(item.region()) =>
         {
             // Moved as it was dragged: say where it is now.
-            let shown = drawn_among(item, s, scene);
+            let shown = drawn_among(item, s, preview);
             let at = shown.iter().position(|i| *i == item)?;
             Some(layout::moved_text(item, at, shown.len()))
         }
@@ -613,7 +687,7 @@ type SectionsFlip = crate::motion::Flip<(Item, usize)>;
 fn over_slot(
     (target, bounds): (Item, Bounds<Pixels>),
     e: &DragMoveEvent<DraggedPiece>,
-    (reorder, rows, scene, last): (&Reorder<Item>, &SectionsFlip, Scene, &LastSwap),
+    (reorder, rows, preview, last): (&Reorder<Item>, &SectionsFlip, Preview, &LastSwap),
     cx: &mut App,
 ) {
     let item = e.drag(cx).item;
@@ -636,7 +710,7 @@ fn over_slot(
     let Some(store) = SettingsStore::try_global(cx) else {
         return;
     };
-    let shown = drawn_among(item, &store.read(cx).settings, scene);
+    let shown = drawn_among(item, &store.read(cx).settings, preview);
     let (Some(from), Some(to)) = (
         shown.iter().position(|i| *i == item),
         shown.iter().position(|i| *i == target),
@@ -662,7 +736,7 @@ fn over_slot(
     store.update(cx, |store, cx| {
         store.update(
             |s| {
-                layout::move_to(s, item, &shown, to);
+                move_piece(s, item, &shown, to);
             },
             cx,
         );
@@ -733,11 +807,15 @@ fn badge(tag: &str) -> Div {
         .absolute()
         .top(-theme::s_2())
         .right(-theme::s_2())
-        .size(theme::s_16())
+        .size(if theme::classic() {
+            theme::s_12()
+        } else {
+            theme::s_16()
+        })
         .flex()
         .items_center()
         .justify_center()
-        .rounded(theme::R_FULL)
+        .when(!theme::classic(), |d| d.rounded(theme::R_FULL))
         .bg(theme::signal_tint())
         .child(
             svg()
@@ -846,7 +924,7 @@ fn region_tag(id: &'static str, label: SharedString, at: TagAt) -> Div {
         .px(theme::s_6())
         .flex()
         .items_center()
-        .rounded(theme::R_FULL)
+        .when(!theme::classic(), |d| d.rounded(theme::R_FULL))
         .bg(theme::signal())
         .text_color(theme::on_signal())
         .text_size(theme::fs_11())
@@ -861,14 +939,22 @@ fn region_tag(id: &'static str, label: SharedString, at: TagAt) -> Div {
     }
 }
 
-/// A group of the dock: its name (`label`) over what it holds.
+/// A group of the dock: in Classic the label and controls share a line.
 fn dock_group(label: SharedString, body: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(theme::s_6())
-        .child(theme::type_panel_label(div()).child(label))
-        .child(body)
+    let group = div().flex().gap(theme::s_6());
+    if theme::classic() {
+        group.min_w_0().flex_wrap().items_center().child(
+            div()
+                .flex_none()
+                .text_color(theme::heading_ink())
+                .child(label),
+        )
+    } else {
+        group
+            .flex_col()
+            .child(theme::type_panel_label(div()).child(label))
+    }
+    .child(body)
 }
 
 /// A small choice of the dock, lit when chosen (`here`).
@@ -880,10 +966,17 @@ fn chip(id: SharedString, label: SharedString, here: bool) -> Stateful<Div> {
         .a11y(gpui::Role::RadioButton, label.clone())
         .aria_toggled(crate::a11y::toggled(here))
         .h(theme::h_ctl_sm())
-        .px(theme::s_12())
+        .px(if theme::classic() {
+            theme::s_6()
+        } else {
+            theme::s_12()
+        })
         .flex()
         .items_center()
-        .rounded(theme::R_FULL)
+        .when(theme::classic(), |d| {
+            d.flex_none().whitespace_nowrap().bg(theme::surface())
+        })
+        .when(!theme::classic(), |d| d.rounded(theme::R_FULL))
         .border_1()
         .border_color(if here { theme::signal() } else { theme::line() })
         .when(here, |d| d.bg(theme::signal_tint()))
@@ -903,7 +996,11 @@ fn scene_choices(paint: &Paint, now: Scene, cx: &Context<Workspace>) -> Div {
     div()
         .flex()
         .flex_wrap()
-        .gap(theme::s_6())
+        .gap(if theme::classic() {
+            theme::s_2()
+        } else {
+            theme::s_6()
+        })
         .children(Scene::ALL.map(|scene| {
             let el = chip(
                 format!("layout-scene-{}", scene.key()).into(),
@@ -986,50 +1083,54 @@ fn tabs_picture(place: TabsAt, here: bool) -> Div {
 fn tabs_choices(paint: &Paint, now: TabsAt, cx: &Context<Workspace>) -> Div {
     let choice = |place: TabsAt| {
         let here = place == now;
-        let picture = tabs_picture(place, here);
         let id = place.id();
         let label: SharedString = t!(place.name()).into();
-        let el = div()
-            .id(id)
-            .debug_selector(move || id.to_owned())
-            .a11y(gpui::Role::RadioButton, label.clone())
-            .aria_toggled(crate::a11y::toggled(here))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(theme::s_4())
-            .p(theme::s_6())
-            .rounded(theme::r_8())
-            .border_1()
-            .border_color(if here {
-                theme::signal()
-            } else {
-                theme::clear()
-            })
-            .when(here, |d| d.bg(theme::signal_tint()))
-            .cursor_pointer()
-            .hover(|s| s.bg(theme::wash_strong()))
-            .child(picture)
-            .child(
-                div()
-                    .text_size(theme::fs_11())
-                    .text_color(if here {
-                        theme::text()
-                    } else {
-                        theme::text_muted()
-                    })
-                    .child(label),
-            )
-            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-                this.point_layout_cursor(Stop::Tabs(place), cx);
-                let said = change(cx, |s| place_tabs(s, place)).flatten();
-                this.layout_said(said, cx);
-            }));
+        let el = if theme::classic() {
+            chip(id.into(), label, here)
+        } else {
+            div()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .a11y(gpui::Role::RadioButton, label.clone())
+                .aria_toggled(crate::a11y::toggled(here))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(theme::s_4())
+                .p(theme::s_6())
+                .rounded(theme::r_8())
+                .border_1()
+                .border_color(if here {
+                    theme::signal()
+                } else {
+                    theme::clear()
+                })
+                .when(here, |d| d.bg(theme::signal_tint()))
+                .cursor_pointer()
+                .hover(|s| s.bg(theme::wash_strong()))
+                .child(tabs_picture(place, here))
+                .child(
+                    div()
+                        .text_size(theme::fs_11())
+                        .text_color(if here {
+                            theme::text()
+                        } else {
+                            theme::text_muted()
+                        })
+                        .child(label),
+                )
+        }
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.point_layout_cursor(Stop::Tabs(place), cx);
+            let said = change(cx, |s| place_tabs(s, place)).flatten();
+            this.layout_said(said, cx);
+        }));
         paint.mark(el, Stop::Tabs(place))
     };
     div()
         .flex()
         .gap(theme::s_8())
+        .when(theme::classic(), |d| d.flex_wrap().gap(theme::s_2()))
         .children(TabsAt::ALL.map(choice))
 }
 
@@ -1044,14 +1145,19 @@ fn layout_bin(dragging: Option<Item>, cx: &Context<Workspace>) -> Stateful<Div> 
         .a11y(gpui::Role::Group, t!("layout.tray_empty"))
         .flex_none()
         .w(theme::scaled_px(132.))
-        .h(theme::scaled_px(86.))
         .flex()
-        .flex_col()
         .items_center()
         .justify_center()
         .gap(theme::s_6())
-        .p(theme::s_8())
-        .rounded(theme::r_8())
+        .when(theme::classic(), |d| {
+            d.min_h(theme::h_bar()).px(theme::s_4()).py(theme::s_2())
+        })
+        .when(!theme::classic(), |d| {
+            d.h(theme::scaled_px(86.))
+                .flex_col()
+                .p(theme::s_8())
+                .rounded(theme::r_8())
+        })
         .border_1()
         .border_dashed()
         .border_color(theme::danger_line())
@@ -1060,7 +1166,11 @@ fn layout_bin(dragging: Option<Item>, cx: &Context<Workspace>) -> Stateful<Div> 
             svg()
                 .path(Icon::Trash.path())
                 .flex_none()
-                .size(theme::scaled_px(24.))
+                .size(if theme::classic() {
+                    theme::icon()
+                } else {
+                    theme::scaled_px(24.)
+                })
                 .text_color(theme::danger()),
         )
         .child(
@@ -1179,8 +1289,8 @@ struct Paint {
     rows: Rc<SectionsFlip>,
     /// The last pass of the dragged item over another ([`over_slot`]).
     last_swap: Rc<LastSwap>,
-    /// The state the pane bar is shown in.
-    scene: Scene,
+    /// The state and location of the toolbar being arranged.
+    preview: Preview,
 }
 
 impl Paint {
@@ -1289,15 +1399,16 @@ impl Paint {
                     let origin = SettingsStore::try_global(cx)
                         .map(|store| Snapshot::of(&store.read(cx).settings));
                     let item = dragged.item;
-                    let _ = ws.update(cx, |this, cx| {
+                    let classic_icons = ws.update(cx, |this, cx| {
                         if let Some(editor) = this.edit.as_mut() {
                             editor.drag_origin = origin;
                             editor.cursor = Some(stop);
                             editor.dragging.set(Some(item));
                         }
                         cx.notify();
-                    });
-                    cx.new(|_| PieceGhost { item })
+                        if this.classic_window(cx) { this.classic_drag_icons(item) } else { Vec::new() }
+                    }).unwrap_or_default();
+                    cx.new(|_| PieceGhost { item, classic_icons })
                 },
             ));
         self.mark(el, stop)
@@ -1315,14 +1426,14 @@ impl Paint {
         let reorder = Rc::clone(&self.reorder);
         let rows = Rc::clone(&self.rows);
         let last = Rc::clone(&self.last_swap);
-        let scene = self.scene;
+        let preview = self.preview;
         el.on_drop(
             cx.listener(move |this, dragged: &DraggedPiece, window, cx| {
                 this.drop_layout_piece(target, dragged.item, window, cx);
             }),
         )
         .on_drag_move(move |e: &DragMoveEvent<DraggedPiece>, _, cx| {
-            over_slot((item, e.bounds), e, (&reorder, &rows, scene, &last), cx);
+            over_slot((item, e.bounds), e, (&reorder, &rows, preview, &last), cx);
         })
         .into_any_element()
     }
@@ -1355,11 +1466,11 @@ impl Paint {
         let reorder = Rc::clone(&self.reorder);
         let rows = Rc::clone(&self.rows);
         let last = Rc::clone(&self.last_swap);
-        let scene = self.scene;
+        let preview = self.preview;
         el.on_drag_move(move |e: &DragMoveEvent<DraggedPiece>, _, cx| {
             let at = e.event.position;
             if let Some(span) = spans.iter().find(|(_, b)| b.contains(&at)) {
-                over_slot(*span, e, (&reorder, &rows, scene, &last), cx);
+                over_slot(*span, e, (&reorder, &rows, preview, &last), cx);
             }
         })
     }
@@ -1383,7 +1494,7 @@ impl Paint {
                 div(),
                 item,
                 hidden,
-                Self::label(item, hidden, self.scene),
+                Self::label(item, hidden, self.preview.scene),
                 cx,
             ),
             bounds,
@@ -1392,9 +1503,14 @@ impl Paint {
         .border_1()
         .border_color(theme::clear())
         .hover(|s| {
-            s.bg(theme::wash_strong())
-                .border_color(theme::signal_line())
-                .shadow(theme::elev_1())
+            let s = s
+                .bg(theme::wash_strong())
+                .border_color(theme::signal_line());
+            if theme::classic() {
+                s
+            } else {
+                s.shadow(theme::elev_1())
+            }
         })
         .when(hidden, |d| {
             d.border_dashed()
@@ -1418,7 +1534,7 @@ impl Paint {
         let lifted = self.reorder.is_lifted(&item);
         let tag = if hidden {
             Some("hidden")
-        } else if self.scene == Scene::All {
+        } else if self.preview.scene == Scene::All {
             context(item)
         } else {
             None
@@ -1429,7 +1545,7 @@ impl Paint {
                 base,
                 item,
                 hidden,
-                Self::label(item, hidden, self.scene),
+                Self::label(item, hidden, self.preview.scene),
                 cx,
             )
             .hover(|s| {
@@ -1490,7 +1606,9 @@ impl Paint {
                 "layout-region-nav",
                 t!("layout.nav_group"),
                 Target::Nav(NavPlace::SidebarTop),
-                self.around(arrangement.nav_top.iter().copied()),
+                (!arrangement.classic_bar)
+                    .then(|| self.around(arrangement.nav_top.iter().copied()))
+                    .flatten(),
             ),
             (
                 "layout-region-sidebar",
@@ -1511,7 +1629,9 @@ impl Paint {
             // Named at a corner clear of the other names.
             let at = self.tag_at(&label, bounds);
             let el = region(over(target_box(id, label.clone(), target, cx), bounds))
-                .child(region_tag(id, label, at));
+                .when(!arrangement.classic_bar, |el| {
+                    el.child(region_tag(id, label, at))
+                });
             let el = if target == Target::Region(Region::Sidebar) {
                 self.over_sections(el, arrangement)
             } else {
@@ -1522,10 +1642,50 @@ impl Paint {
         .collect()
     }
 
+    /// The compact menu and address rows are immediately adjacent to the toolbar. Keep
+    /// their text clear: name each real group for screen readers, and its items on hover.
+    fn classic_regions(&self, arrangement: &Arrangement) -> Vec<AnyElement> {
+        [
+            (
+                "layout-region-nav",
+                t!("layout.nav_group"),
+                &arrangement.nav_top,
+            ),
+            (
+                "layout-region-actions",
+                t!("layout.region_actions"),
+                &arrangement.actions,
+            ),
+            (
+                "layout-region-tools",
+                t!("layout.region_tools"),
+                &arrangement.tools,
+            ),
+        ]
+        .into_iter()
+        .filter_map(|(id, name, items)| {
+            let bounds = items
+                .iter()
+                .filter_map(|item| self.bounds(*item))
+                .reduce(|a, b| a.union(&b))?;
+            let group = div()
+                .id(id)
+                .debug_selector(move || id.to_owned())
+                .a11y(gpui::Role::Group, name);
+            Some(region(over(group, bounds)).into_any_element())
+        })
+        .collect()
+    }
+
     /// The window's content the editor doesn't arrange (the file list, the status row), dimmed:
     /// from under the pane bar down to the dock, so what can be arranged stands out.
     fn scrim(&self) -> Option<AnyElement> {
-        let bar = self.drawn.get(&Mark::PaneBar)?;
+        let mut bar = *self.drawn.get(&Mark::PaneBar)?;
+        if self.preview.classic_bar
+            && let Some(other) = self.drawn.get(&Mark::OtherPaneBar)
+        {
+            bar = bar.union(other);
+        }
         let dock = self.drawn.get(&Mark::Dock)?;
         let top = bar.bottom();
         let height = dock.top() - top;
@@ -1541,6 +1701,7 @@ impl Paint {
                 .debug_selector(|| "layout-scrim".to_owned())
                 .rounded(theme::r_paper())
                 .bg(theme::fade())
+                .when(self.preview.classic_bar, |d| d.opacity(0.5))
                 .into_any_element(),
         )
     }
@@ -1583,7 +1744,7 @@ impl Paint {
             .bg(theme::overlay())
             .border_1()
             .border_color(theme::line_strong())
-            .shadow(theme::elev_float())
+            .when(!theme::classic(), |d| d.shadow(theme::elev_float()))
             .whitespace_nowrap()
             .text_size(theme::fs_12())
             .text_color(theme::text())
@@ -1699,7 +1860,7 @@ impl Paint {
                 .p(theme::s_2())
                 .children(items.iter().map(|item| {
                     let hidden = arrangement.is_hidden(*item);
-                    let tag = (!hidden && self.scene == Scene::All)
+                    let tag = (!hidden && self.preview.scene == Scene::All)
                         .then(|| context(*item))
                         .flatten();
                     bar_button(*item, hidden, tag.is_some())
@@ -1870,22 +2031,29 @@ impl Workspace {
         let Some(store) = SettingsStore::try_global(cx) else {
             return;
         };
-        // What's new, whose card offers the editor, has no pane bar to arrange: over a folder's
-        // tab instead, when there is one.
-        if self.whats_new_open()
-            && let Some(folder) = self.tabs.iter().position(|tab| {
+        // What's New has no bar to arrange. The Classic commands on Settings and Welcome
+        // are only a subset: show the full folder toolbar, as the Settings row itself does.
+        if self.whats_new_open() || self.classic_page(cx) {
+            if let Some(folder) = self.tabs.iter().position(|tab| {
                 self.page_title(tab.panes[tab.active_pane].view.entity_id())
                     .is_none()
-            })
-        {
-            self.activate(folder, window, cx);
+            }) {
+                self.activate(folder, window, cx);
+            } else if self.welcome_open() {
+                self.close_welcome(window, cx);
+            } else if self.settings_open() {
+                self.close_settings(&super::settings_panel::CloseSettings, window, cx);
+            }
         }
         let (before, tip, first) = {
             let s = &store.read(cx).settings;
             (
                 Snapshot::of(s),
                 !s.layout_tip_seen,
-                Arrangement::of(s, Scene::All).stops().first().copied(),
+                Arrangement::of(s, self.layout_preview(cx))
+                    .stops()
+                    .first()
+                    .copied(),
             )
         };
         if tip {
@@ -1918,9 +2086,13 @@ impl Workspace {
     /// The views that draw what the editor arranges draw again, noting where it is (or no
     /// longer, once the editor closed).
     fn redraw_marked(&self, cx: &mut Context<Self>) {
-        // Both panes of a split tab: the other one draws the editor's bar too.
+        // Both sides must report where their path strips end. In Classic the peer can
+        // belong to a different tab, not the active tab's own split.
         for pane in &self.tabs[self.active].panes {
             pane.view.update(cx, |_, cx| cx.notify());
+        }
+        if let Some(peer) = self.classic_peer(self.active) {
+            self.tabs[peer].view().update(cx, |_, cx| cx.notify());
         }
         self.sidebar.update(cx, |_, cx| cx.notify());
         cx.notify();
@@ -2028,8 +2200,11 @@ impl Workspace {
     }
 
     /// The state the editor's pane bar is shown in.
-    fn layout_scene(&self) -> Scene {
-        self.edit.as_ref().map_or(Scene::All, |e| e.scene)
+    fn layout_preview(&self, cx: &App) -> Preview {
+        Preview {
+            scene: self.edit.as_ref().map_or(Scene::All, |e| e.scene),
+            classic_bar: self.classic_window(cx),
+        }
     }
 
     /// Shows the pane bar in `scene`.
@@ -2045,7 +2220,10 @@ impl Workspace {
     /// The stop the keyboard is on ([`Editor::cursor_in`]).
     fn layout_cursor(&self, cx: &App) -> Option<Stop> {
         let editor = self.edit.as_ref()?;
-        editor.cursor_in(&arrangement(editor.scene, cx), &editor.marks.seen())
+        editor.cursor_in(
+            &arrangement(self.layout_preview(cx), cx),
+            &editor.marks.seen(),
+        )
     }
 
     /// Tab, Right or Down (or `back`, Shift+Tab, Left or Up): the next stop, round from the last
@@ -2069,12 +2247,14 @@ impl Workspace {
         pick: impl FnOnce(Option<usize>, usize) -> usize,
         cx: &mut Context<Self>,
     ) {
-        let now = self.layout_cursor(cx);
+        let preview = self.layout_preview(cx);
         let Some(editor) = self.edit.as_mut() else {
             return;
         };
         let drawn = editor.marks.seen();
-        let stops = arrangement(editor.scene, cx).drawn_stops(&drawn);
+        let arrangement = arrangement(preview, cx);
+        let now = editor.cursor_in(&arrangement, &drawn);
+        let stops = arrangement.drawn_stops(&drawn);
         // Never empty: the dock's are always there.
         let at = now.and_then(|now| stops.iter().position(|s| *s == now));
         editor.cursor = stops.get(pick(at, stops.len())).copied();
@@ -2103,8 +2283,8 @@ impl Workspace {
         if item.region() == Region::Sidebar {
             self.sidebar.read(cx).sections_flip.moved();
         }
-        let scene = self.layout_scene();
-        let said = change(cx, |s| shift(s, item, to, scene)).flatten();
+        let preview = self.layout_preview(cx);
+        let said = change(cx, |s| shift(s, item, to, preview)).flatten();
         self.layout_said(said, cx);
     }
 
@@ -2174,8 +2354,8 @@ impl Workspace {
             editor.drag_origin = None;
             editor.cursor = Some(Stop::Piece(item));
         }
-        let scene = self.layout_scene();
-        let said = change(cx, |s| land(s, target, item, scene)).flatten();
+        let preview = self.layout_preview(cx);
+        let said = change(cx, |s| land(s, target, item, preview)).flatten();
         // Let go on the bin, what can't be hidden says why.
         let said = said.or_else(|| {
             (target == Target::Tray && !takes(target, item)).then(|| cant_hide_text(item))
@@ -2226,8 +2406,25 @@ impl Workspace {
     /// What the editor's layer and its dock are drawn with this frame.
     fn layout_paint(&self, window: &Window, cx: &Context<Self>) -> Option<(Paint, Arrangement)> {
         let editor = self.edit.as_ref()?;
-        let arrangement = arrangement(editor.scene, cx);
-        let drawn = editor.marks.seen();
+        let preview = self.layout_preview(cx);
+        let arrangement = arrangement(preview, cx);
+        let mut drawn = editor.marks.seen();
+        // The overlay is outside the sidebar's scroll clip. With tabs on top all
+        // headings share one viewport; offscreen handles must not cover the status bar.
+        if arrangement.classic_bar
+            && arrangement.tabs != TabsAt::Sidebar
+            && let Some(places) = drawn.get(&Mark::SidebarPlaces).copied()
+        {
+            for item in &arrangement.sections {
+                let key = Mark::Item(*item);
+                if let Some(bounds) = drawn.get_mut(&key) {
+                    *bounds = bounds.intersect(&places);
+                    if bounds.size.height <= px(0.) {
+                        drawn.remove(&key);
+                    }
+                }
+            }
+        }
         let paint = Paint {
             cursor: editor.cursor_in(&arrangement, &drawn),
             ring: editor.focus.is_focused(window) && window.last_input_was_keyboard(),
@@ -2239,7 +2436,7 @@ impl Workspace {
             dragging: editor.dragging.get(),
             rows: Rc::clone(&self.sidebar.read(cx).sections_flip),
             last_swap: Rc::clone(&editor.last_swap),
-            scene: editor.scene,
+            preview,
         };
         Some((paint, arrangement))
     }
@@ -2260,10 +2457,17 @@ impl Workspace {
         let said = editor.said.clone();
         let scrim = paint.scrim();
         // The regions' names first: the places' go where those leave room.
-        let outlines = paint.outlines(&arrangement, cx);
-        let bar = paint.pane_bar(&arrangement, cx);
-        let other = paint.other_pane_bar(&arrangement);
-        let places = paint.places(&arrangement, cx);
+        let mut outlines = paint.outlines(&arrangement, cx);
+        let (bar, other, places) = if arrangement.classic_bar {
+            outlines.extend(paint.classic_regions(&arrangement));
+            (None, None, Vec::new())
+        } else {
+            (
+                paint.pane_bar(&arrangement, cx),
+                paint.other_pane_bar(&arrangement),
+                paint.places(&arrangement, cx),
+            )
+        };
         let real = paint.pieces(&arrangement, cx);
         let label = paint.hover_label(editor.hovered, &arrangement);
         Some(
@@ -2293,9 +2497,10 @@ impl Workspace {
                         .debug_selector(|| "layout-edge".to_owned())
                         .absolute()
                         .inset_0()
-                        .border_2()
+                        .when(theme::classic(), |d| d.border_1())
+                        .when(!theme::classic(), |d| d.border_2())
                         .border_color(theme::signal_line())
-                        .when(!window.is_maximized(), |d| d.rounded(theme::r_8())),
+                        .when(!theme::classic() && !window.is_maximized(), |d| d.rounded(theme::r_8())),
                 )
                 .into_any_element(),
         )
@@ -2324,17 +2529,19 @@ impl Workspace {
             t!("layout.strip_place").into(),
             tabs_choices(&paint, arrangement.tabs, cx),
         );
+        let classic = theme::classic();
         let body = div()
             .flex()
             .items_start()
-            .gap(theme::s_12())
+            .gap(if classic { theme::s_6() } else { theme::s_12() })
+            .when(classic, |d| d.items_center().flex_none())
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_wrap()
-                    .gap(theme::s_16())
+                    .gap(if classic { theme::s_6() } else { theme::s_16() })
                     .child(preview)
                     .child(tabs),
             )
@@ -2351,13 +2558,26 @@ impl Workspace {
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(theme::s_12())
-            .px(theme::s_16())
-            .py(theme::s_12())
-            .rounded(theme::r_paper())
-            .bg(theme::surface())
-            .shadow(theme::elev_2())
-            .text_size(theme::fs_13())
+            .when(classic, |d| {
+                d.ui_font()
+                    .line_height(gpui::relative(theme::LH_TIGHT))
+                    .text_size(theme::fs_12())
+                    .gap(theme::s_4())
+                    .px(theme::s_8())
+                    .py(theme::s_4())
+                    .bg(theme::list_paper(false))
+                    .border_t_1()
+                    .border_color(theme::line_strong())
+            })
+            .when(!classic, |d| {
+                d.gap(theme::s_12())
+                    .px(theme::s_16())
+                    .py(theme::s_12())
+                    .rounded(theme::r_paper())
+                    .bg(theme::surface())
+                    .shadow(theme::elev_2())
+                    .text_size(theme::fs_13())
+            })
             .text_color(theme::text())
             .child(Self::layout_head(&paint, editor.tip, builtin, cx))
             .child(body);
@@ -2382,8 +2602,14 @@ impl Workspace {
                 .text_ellipsis()
                 .child(t!("layout.tip"))
         };
+        let classic = theme::classic();
+        let size = if classic {
+            crate::components::ButtonSize::Small
+        } else {
+            crate::components::ButtonSize::Regular
+        };
         let reset = crate::components::Button::new("layout-reset", t!("layout.reset_all"))
-            .size(crate::components::ButtonSize::Regular)
+            .size(size)
             .variant(crate::components::ButtonVariant::Subtle)
             .icon(Icon::Undo)
             .disabled(builtin)
@@ -2392,14 +2618,14 @@ impl Workspace {
             }))
             .into_div();
         let cancel = crate::components::Button::new("layout-cancel", t!("confirm.cancel"))
-            .size(crate::components::ButtonSize::Regular)
+            .size(size)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.end_layout_edit(false, window, cx);
             }))
             .into_div();
         let done = crate::components::Button::new("layout-done", t!("layout.done"))
             .variant(crate::components::ButtonVariant::Primary)
-            .size(crate::components::ButtonSize::Regular)
+            .size(size)
             .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.end_layout_edit(true, window, cx);
             }))
@@ -2408,21 +2634,31 @@ impl Workspace {
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(theme::s_8())
+            .gap(if classic { theme::s_4() } else { theme::s_8() })
+            .when(classic, |d| d.flex_none())
             .child(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
-                    .gap(theme::s_8())
+                    .gap(if classic { theme::s_4() } else { theme::s_8() })
                     .child(
                         svg()
-                            .path(Icon::Rename.path())
+                            .path(if classic { Icon::Grip } else { Icon::Rename }.path())
                             .flex_none()
                             .size(theme::icon())
                             .text_color(theme::signal()),
                     )
-                    .child(theme::type_dialog_title(div()).child(t!("layout.edit"))),
+                    .child(
+                        if classic {
+                            div()
+                                .text_size(theme::fs_13())
+                                .font_weight(theme::FW_STRONG)
+                        } else {
+                            theme::type_dialog_title(div())
+                        }
+                        .child(t!("layout.edit")),
+                    ),
             )
             .child(hint.flex_1().min_w(theme::scaled_px(160.)))
             .child(
@@ -2488,7 +2724,7 @@ mod tests {
     #[test]
     fn items_land_where_the_model_allows() {
         let mut s = Settings::default();
-        let all = Scene::All;
+        let all = Preview::default();
         assert_eq!(
             land(&mut s, Target::Tray, Item::Cut, all),
             Some(layout::hidden_text(Item::Cut, true))
@@ -2570,7 +2806,7 @@ mod tests {
     #[test]
     fn shift_alt_moves_items_and_places() {
         let mut s = Settings::default();
-        let all = Scene::All;
+        let all = Preview::default();
         assert_eq!(
             shift(&mut s, Item::Cut, KeyMove::Earlier, all),
             Some(layout::moved_text(Item::Cut, 3, 8))
@@ -2593,9 +2829,18 @@ mod tests {
     #[test]
     fn a_scene_shows_the_bar_of_its_state() {
         let s = Settings::default();
-        let plain = Arrangement::of(&s, Scene::Plain);
+        let show = |scene| {
+            Arrangement::of(
+                &s,
+                Preview {
+                    scene,
+                    classic_bar: false,
+                },
+            )
+        };
+        let plain = show(Scene::Plain);
         assert_eq!(plain.actions, [Item::Paste, Item::NewFolder]);
-        let selected = Arrangement::of(&s, Scene::Selected);
+        let selected = show(Scene::Selected);
         assert_eq!(
             selected.actions,
             [
@@ -2607,9 +2852,9 @@ mod tests {
             ]
         );
         assert!(!selected.tools.contains(&Item::Sync));
-        let split = Arrangement::of(&s, Scene::Split);
+        let split = show(Scene::Split);
         assert!(split.actions.contains(&Item::Peer) && split.tools.contains(&Item::Compare));
-        assert_eq!(Arrangement::of(&s, Scene::All).actions.len(), 8);
+        assert_eq!(show(Scene::All).actions.len(), 8);
     }
 
     /// Tab walks the sidebar's column first (its top row, its sections), the pane bar, the
@@ -2619,7 +2864,7 @@ mod tests {
     fn the_keyboard_walks_the_window_in_reading_order() {
         let mut s = Settings::default();
         layout::set_hidden(&mut s, Item::Network, true);
-        let stops = Arrangement::of(&s, Scene::All).stops();
+        let stops = Arrangement::of(&s, Preview::default()).stops();
         assert_eq!(stops[0], Stop::Piece(Item::Back));
         assert_eq!(stops[4], Stop::Piece(Item::Home));
         assert!(stops.contains(&Stop::Piece(Item::Shelf)));
@@ -2634,7 +2879,7 @@ mod tests {
         );
         layout::put_nav_at(&mut s, NavPlace::PaneBar);
         s.tab_layout = TabLayout::Horizontal;
-        let stops = Arrangement::of(&s, Scene::All).stops();
+        let stops = Arrangement::of(&s, Preview::default()).stops();
         assert_eq!(stops[0], Stop::Piece(Item::Home));
         assert!(!stops.contains(&Stop::Piece(Item::Tabs)));
         let back = stops.iter().position(|s| *s == Stop::Piece(Item::Back));

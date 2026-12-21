@@ -31,6 +31,50 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) 
 }
 
 #[gpui::test]
+fn classic_settings_and_welcome_share_the_chrome_without_folder_actions(cx: &mut TestAppContext) {
+    let (_ws, cx) = open(cx);
+    let check_page = |cx: &mut VisualTestContext, body: &'static str| {
+        cx.run_until_parked();
+        let mut bottom = px(0.);
+        for name in [
+            "classic-caption",
+            "classic-menu",
+            "classic-toolbar",
+            "tab-strip",
+            "classic-page-path",
+            body,
+        ] {
+            let bounds = cx
+                .debug_bounds(name)
+                .unwrap_or_else(|| panic!("missing {name}"));
+            assert!(
+                bounds.top() + px(0.01) >= bottom,
+                "{name} overlaps: {bounds:?} vs {bottom:?}"
+            );
+            bottom = bounds.bottom();
+        }
+        assert!(cx.debug_bounds("classic-page-status").is_some());
+        for hidden in ["classic-tool-delete", "classic-address", "classic-filter"] {
+            assert!(
+                cx.debug_bounds(hidden).is_none(),
+                "hidden folder command: {hidden}"
+            );
+        }
+    };
+    click_drawn(cx, "classic-tool-open_settings");
+    check_page(cx, "classic-settings-toolbar");
+    assert!(cx.debug_bounds("settings-search").is_some());
+    click_drawn(cx, "classic-tool-go_back");
+    assert!(cx.debug_bounds("tab-strip-right").is_some());
+    cx.dispatch_action(crate::workspace::OpenSetupGuide);
+    check_page(cx, "classic-welcome-heading");
+    click_drawn(cx, "classic-tool-go_back");
+    assert!(cx.debug_bounds("classic-address").is_some());
+    assert!(cx.debug_bounds("tab-strip-right").is_some());
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[gpui::test]
 fn classic_active_color_depends_on_the_visible_side(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     let sides = ws.update(cx, |w, _| w.tab_views().cloned().collect::<Vec<_>>());

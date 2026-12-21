@@ -22,7 +22,7 @@ use gpui::{
 };
 use rust_i18n::t;
 
-use super::SettingsPanel;
+use super::{SettingsPanel, rows};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::text_input::{InputEvent, TextInput};
@@ -389,18 +389,12 @@ fn results_list(
         .aria_label(t!("a11y.results"))
         .aria_size_of_set(rows.len())
         .a11y_announce(|| announce)
-        .flex()
-        .flex_col()
-        .rounded(theme::r_8())
-        .bg(theme::card())
-        .border_1()
-        .border_color(theme::line())
-        .overflow_hidden()
+        .map(rows::list_frame)
         .when(empty, |d| {
             d.child(
                 div()
-                    .min_h(theme::s_32() + theme::s_12())
-                    .px(theme::s_16())
+                    .min_h(rows::list_row_h())
+                    .px(rows::row_pad())
                     .flex()
                     .items_center()
                     .text_color(theme::text_subtle())
@@ -431,12 +425,16 @@ fn hit_row(
         .aria_selected(on)
         .aria_position_in_set(ix)
         .when(ix > 0, |d| d.border_t_1().border_color(theme::line()))
-        .min_h(theme::s_32() + theme::s_12())
-        .px(theme::s_16())
-        .py(theme::s_8())
+        .min_h(rows::list_row_h())
+        .px(rows::row_pad())
+        .py(if theme::classic() {
+            theme::s_2()
+        } else {
+            theme::s_8()
+        })
         .flex()
         .items_center()
-        .gap(theme::s_16())
+        .gap(rows::row_pad())
         .cursor_pointer()
         .when(on, |d| d.bg(theme::list_selection(true)))
         .when(!on, |d| d.hover(|s| s.bg(theme::wash())))
@@ -495,12 +493,17 @@ pub(super) fn search_box(
     let typed = !search.input.read(cx).text().is_empty();
     crate::components::search_frame(focused, typed)
         .debug_selector(|| "settings-search".to_owned())
-        // In the window's title row (the tabs not in the title bar), dragging the box moves the
-        // window, as a folder's does there. Whether it was being typed in is read before the
-        // press reaches the text box, which takes the keyboard on it.
+        .when(theme::classic(), |d| {
+            d.pl(theme::s_6())
+                .rounded(px(0.))
+                .bg(theme::list_paper(true))
+                .when(!focused, |d| d.border_color(theme::line_strong()))
+        })
+        // Only the native title row is draggable. Whether it was being typed in is read before
+        // the press reaches the text box, which takes the keyboard on it.
         .capture_any_mouse_down(cx.listener(|this, e: &gpui::MouseDownEvent, window, cx| {
             if e.button == gpui::MouseButton::Left {
-                let in_title_row = !crate::explorer::tabs_in_title_bar(cx);
+                let in_title_row = !theme::classic() && !crate::explorer::tabs_in_title_bar(cx);
                 let typing = this.search.input.focus_handle(cx).is_focused(window);
                 this.search.press = (in_title_row && !typing).then_some(e.position);
             }

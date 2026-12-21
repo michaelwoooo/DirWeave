@@ -22,14 +22,74 @@ use crate::settings::{Settings, SettingsStore};
 use crate::text_input::TextInput;
 use crate::theme;
 
-/// Minimum row height on every settings page (one or two lines of text), matching Windows 11
-/// Settings.
+/// Classic fits a single control with a small margin; descriptions and wrapped text grow the row.
 pub(in crate::workspace) fn card_min_h() -> gpui::Pixels {
-    crate::theme::scaled_px(64.)
+    if theme::classic() {
+        theme::h_ctl() + row_py() * 2.
+    } else {
+        theme::scaled_px(64.)
+    }
 }
+
 /// Width of the icon column at the start of each row, so titles line up whatever the icon.
 pub(in crate::workspace) fn icon_col() -> gpui::Pixels {
-    crate::theme::scaled_px(20.)
+    if theme::classic() {
+        theme::icon()
+    } else {
+        theme::s_20()
+    }
+}
+
+/// Horizontal inset and gap between columns, also used by custom settings rows.
+pub(super) fn row_pad() -> gpui::Pixels {
+    if theme::classic() {
+        theme::s_8()
+    } else {
+        theme::s_16()
+    }
+}
+
+pub(super) fn row_py() -> gpui::Pixels {
+    if theme::classic() {
+        theme::s_4()
+    } else {
+        theme::s_12()
+    }
+}
+
+pub(super) fn title_inset() -> gpui::Pixels {
+    row_pad() * 2. + icon_col()
+}
+
+pub(super) fn row_layout<E: Styled>(el: E) -> E {
+    el.min_h(card_min_h())
+        .px(row_pad())
+        .py(row_py())
+        .flex()
+        .items_center()
+        .gap(row_pad())
+}
+
+/// Single-line list entries without an embedded control.
+pub(super) fn list_row_h() -> gpui::Pixels {
+    if theme::classic() {
+        theme::h_row_tight()
+    } else {
+        theme::s_32() + theme::s_12()
+    }
+}
+
+/// The box around a settings group, the search results or the shortcuts list.
+pub(super) fn list_frame<E: Styled>(el: E) -> E {
+    let el = el.flex().flex_col().border_1().overflow_hidden();
+    if theme::classic() {
+        el.bg(theme::list_paper(true))
+            .border_color(theme::line_strong())
+    } else {
+        el.rounded(theme::r_8())
+            .bg(theme::card())
+            .border_color(theme::line())
+    }
 }
 
 /// What selecting a dropdown option does (change a setting, or act, like resizing a journal).
@@ -125,12 +185,12 @@ pub(super) fn sub_row_with(
     let lit = search::note(&title, spoken.as_deref());
     let reset = reset::take_reset(false);
     let row = div()
-        .pl(theme::s_16() + icon_col() + theme::s_16())
-        .pr(theme::s_16())
-        .pb(theme::s_12())
+        .pl(title_inset())
+        .pr(row_pad())
+        .pb(row_py())
         .flex()
         .items_center()
-        .gap(theme::s_16())
+        .gap(row_pad())
         .when(a11y, |d| {
             d.child(crate::a11y::described_scope(title.clone(), spoken))
         })
@@ -159,8 +219,8 @@ pub(in crate::workspace) fn group(
     group_with(title, None, rows)
 }
 
-/// [`group`] with a one-line note under the heading (outside the box, so every row in the box
-/// keeps the same row format).
+/// [`group`] with a one-line note under the heading. Classic puts the heading inside the
+/// border, like a column header; the native page has a heading above the box.
 pub(in crate::workspace) fn group_with(
     title: Option<Cow<'static, str>>,
     note: Option<Cow<'static, str>>,
@@ -175,11 +235,13 @@ pub(in crate::workspace) fn group_with(
     let lit = title
         .as_ref()
         .and_then(|t| search::note(t, note.as_deref()));
+    let classic = theme::classic();
     let heading = (title.is_some() || note.is_some()).then(|| {
         let heading = div()
-            .pt(theme::s_16())
-            .pb(theme::s_8())
-            .px(theme::s_4())
+            .when(classic, |d| d.px(row_pad()).py(theme::s_2()))
+            .when(!classic, |d| {
+                d.pt(theme::s_16()).pb(theme::s_8()).px(theme::s_4())
+            })
             .flex()
             .flex_col()
             .gap(theme::s_2())
@@ -191,7 +253,7 @@ pub(in crate::workspace) fn group_with(
                     .aria_level(2)
                     .text_size(theme::fs_13())
                     .font_weight(theme::FW_STRONG)
-                    .text_color(theme::text_muted())
+                    .text_color(theme::heading_ink())
                     .child(t)
             }))
             .children(note.map(|n| {
@@ -202,22 +264,26 @@ pub(in crate::workspace) fn group_with(
             }));
         search::light(heading, lit)
     });
-    div()
-        .flex()
-        .flex_col()
-        .children(heading)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .rounded(theme::r_8())
-                .bg(theme::card())
-                .border_1()
-                .border_color(theme::line())
-                .overflow_hidden()
-                .children(rows),
-        )
-        .into_any_element()
+    let frame = div().map(list_frame);
+    if classic {
+        frame
+            .children(heading.map(|h| {
+                div()
+                    .bg(theme::wash())
+                    .border_b_1()
+                    .border_color(theme::line_strong())
+                    .child(h)
+            }))
+            .children(rows)
+            .into_any_element()
+    } else {
+        div()
+            .flex()
+            .flex_col()
+            .children(heading)
+            .child(frame.children(rows))
+            .into_any_element()
+    }
 }
 
 /// A settings row: icon, name (and short description), control on the right. Used inside [`group`].
@@ -255,12 +321,7 @@ pub(super) fn row_with(
     let lit = search::note(&title, spoken.as_deref());
     let reset = reset::take_reset(false);
     let row = div()
-        .min_h(card_min_h())
-        .px(theme::s_16())
-        .py(theme::s_12())
-        .flex()
-        .items_center()
-        .gap(theme::s_16())
+        .map(row_layout)
         .when(a11y, |d| {
             d.child(crate::a11y::described_scope(title.clone(), spoken))
         })
@@ -293,9 +354,9 @@ pub(super) fn row_over(
         .child(card(icon, title, desc, chosen))
         .child(
             div()
-                .pl(theme::s_16() + icon_col() + theme::s_16())
-                .pr(theme::s_16())
-                .pb(theme::s_16())
+                .pl(title_inset())
+                .pr(row_pad())
+                .pb(row_pad())
                 .child(body),
         )
         .into_any_element()
@@ -354,7 +415,7 @@ pub(in crate::workspace) fn row_text(title: SharedString, desc: Option<AnyElemen
         .min_w(gpui::relative(1. / 3.))
         .flex()
         .flex_col()
-        .gap(theme::s_2())
+        .when(!theme::classic(), |d| d.gap(theme::s_2()))
         .child(title)
         .children(desc)
 }
@@ -752,12 +813,7 @@ pub(in crate::workspace) fn expander_spoken(
                     this.toggle_card(id, cx);
                 })
                 .key_stop()
-                .min_h(card_min_h())
-                .px(theme::s_16())
-                .py(theme::s_12())
-                .flex()
-                .items_center()
-                .gap(theme::s_16())
+                .map(row_layout)
                 .cursor_pointer()
                 .hover(|s| s.bg(theme::wash()))
                 .child(row_icon(icon, theme::text_muted()))
@@ -785,7 +841,7 @@ pub(in crate::workspace) fn expander_spoken(
                 div()
                     .border_t_1()
                     .border_color(theme::line())
-                    .p(theme::s_16())
+                    .p(row_pad())
                     .child(body)
                     .with_animation((id, 0usize), anim(), |el, t| {
                         crate::motion::slide_in(el, t, 0., -ANIM_SLIDE)

@@ -63,6 +63,16 @@ pub(crate) use super::port::sys::{
 #[cfg(windows)]
 pub(crate) use super::windows::{system_display_locale, text_locale, ui_locale, user_locale_name};
 
+/// Independent reference for the listing tests: the user's Windows collation can change.
+#[cfg(all(test, windows))]
+pub(crate) fn explorer_name_order(a: &str, b: &str) -> std::cmp::Ordering {
+    use windows::Win32::UI::Shell::StrCmpLogicalW;
+    use windows::core::PCWSTR;
+    let (a, b) = (arke_core::wide(a), arke_core::wide(b));
+    // SAFETY: both NUL-terminated names live through the call.
+    unsafe { StrCmpLogicalW(PCWSTR(a.as_ptr()), PCWSTR(b.as_ptr())) }.cmp(&0)
+}
+
 // System UI preferences
 #[cfg(not(windows))]
 pub(crate) use super::port::sys::keyboard_cues_always;

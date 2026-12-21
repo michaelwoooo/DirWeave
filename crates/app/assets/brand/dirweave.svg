@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#5aaef5"/><stop offset="1" stop-color="#1855a4"/>
+    </linearGradient>
+    <linearGradient id="copper" x2="0" y2="1">
+      <stop stop-color="#ffc681"/><stop offset="1" stop-color="#b66333"/>
+    </linearGradient>
+  </defs>
+  <path fill="#133e72" d="M12 60Q12 40 32 40H86L110 64H224Q244 64 244 84V200Q244 220 224 220H32Q12 220 12 200Z"/>
+  <path fill="url(#sky)" d="M12 54Q12 34 32 34H84Q92 34 98 40L116 58H224Q244 58 244 78V192Q244 212 224 212H32Q12 212 12 192Z"/>
+  <path fill="url(#copper)" d="M128 84H224Q244 84 244 104V192Q244 212 224 212H128Z"/>
+  <path fill="#eaf5ff" d="M128 84H32Q12 84 12 104V108H100L151 176Q157 184 167 184H208V158H178L128 91Z"/>
+  <path fill="#134478" d="M48 158H78L95 135L111 157L97 176Q91 184 81 184H48ZM141 113L157 91Q163 84 173 84H208V110H181L158 136Z"/>
+</svg>

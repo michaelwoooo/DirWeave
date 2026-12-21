@@ -140,7 +140,9 @@ fn reset_row(row: &'static Row, cx: &mut App) {
     let Some(value) = row.value() else {
         return;
     };
-    registry::with_defaults(|defaults| set(cx, |s| (value.copy)(s, defaults)));
+    set(cx, |s| {
+        registry::with_defaults(s.classic(), |defaults| (value.copy)(s, defaults))
+    });
 }
 
 /// Whether `key` opens a context menu: Shift+F10 or the menu key.
@@ -326,14 +328,14 @@ impl SettingsPanel {
 
     /// The open row menu's list, handed to its window (`popup.rs`), and the layer that closes it
     /// on a click outside; `None` while no row menu is open.
-    pub(super) fn row_menu_list(&self, ui: &rows::Ui) -> Option<AnyElement> {
+    pub(super) fn row_menu_list(&self, ui: &rows::Ui, s: &Settings) -> Option<AnyElement> {
         let (open, cursor) = ui.open?;
         if open != ROW_MENU {
             return None;
         }
         let row = self.row_menu?;
         let value = row.value()?;
-        let words = registry::with_defaults(|d| (value.words)(d));
+        let words = registry::with_defaults(s.classic(), |d| (value.words)(d));
         let label = SharedString::from(t!("settings.reset_to", value = words).into_owned());
         let name = SharedString::from(t!(row.title).into_owned());
         let view = ui.view.clone();
@@ -427,7 +429,7 @@ impl SettingsPanel {
         };
         let before = SettingsStore::global(cx).read(cx).settings.clone();
         let rows = registry::changed(&before, ask.scope.page());
-        registry::with_defaults(|defaults| {
+        registry::with_defaults(before.classic(), |defaults| {
             set(cx, |s| registry::copy_rows(&rows, s, defaults));
         });
         self.reset_note = Some(ResetNote {

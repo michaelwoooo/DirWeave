@@ -159,11 +159,13 @@ fn body(
         .flex()
         .flex_col()
         .gap(theme::s_12())
-        .child(row(
-            t!("update.channel"),
-            Some(t!("update.channel_desc")),
-            channel,
-        ))
+        .when(!cfg!(feature = "standalone"), |d| {
+            d.child(row(
+                t!("update.channel"),
+                Some(t!("update.channel_desc")),
+                channel,
+            ))
+        })
         .child(row(t!("update.auto"), Some(t!("update.auto_desc")), auto));
     if no_source {
         return out

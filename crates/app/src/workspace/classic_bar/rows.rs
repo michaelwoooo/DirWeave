@@ -13,9 +13,13 @@ use super::buttons::{self, Action, Button, HEADINGS};
 use super::{Bar, Workspace};
 use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
+use crate::layout::{
+    self,
+    marks::{self, Mark},
+};
 use crate::settings::{Settings, SettingsStore};
 use crate::theme;
-use crate::workspace::TooltipBelowExt as _;
+use crate::workspace::{TooltipBelowExt as _, edit_layout::Editor};
 
 pub(super) struct Popup {
     rows: Vec<Button>,
@@ -45,6 +49,16 @@ fn step(
 }
 
 impl Workspace {
+    /// The drag copy must span the full slot even when grabbed by the last View button.
+    pub(in crate::workspace) fn classic_drag_icons(&self, item: layout::Item) -> Vec<Icon> {
+        self.classic_bar
+            .iter()
+            .flat_map(|bar| &bar.buttons)
+            .filter(|button| button.item == Some(item))
+            .map(|button| button.action.icon())
+            .collect()
+    }
+
     pub(in crate::workspace) fn focus_classic_menu(
         &mut self,
         window: &mut Window,
@@ -163,18 +177,29 @@ impl Workspace {
 }
 
 impl Bar {
-    pub(super) fn arrange(&mut self, settings: &Settings, split: bool, pair_tools: bool) {
+    pub(super) fn arrange(
+        &mut self,
+        settings: &Settings,
+        split: bool,
+        pair_tools: bool,
+        edit: Option<&Editor>,
+    ) {
         self.buttons.clear();
         if settings.classic_menu {
             self.buttons.extend(HEADINGS.map(|menu| Button {
                 action: Action::Drop(menu),
                 line: false,
+                item: None,
             }));
         }
         self.headings = self.buttons.len();
-        if settings.classic_toolbar {
+        // A hidden toolbar comes back just for arranging its contents.
+        if settings.classic_toolbar || edit.is_some() {
             self.buttons
-                .extend(buttons::toolbar(settings, split, pair_tools));
+                .extend(buttons::toolbar(settings, split, pair_tools, edit));
+        }
+        if edit.is_some() {
+            self.popup = None;
         }
         if self.at >= self.buttons.len() {
             self.at = 0;
@@ -214,8 +239,17 @@ impl Bar {
                 )
         });
         let toolbar = (self.buttons.len() > self.headings).then(|| {
-            row("classic-toolbar")
-                .a11y(gpui::Role::Toolbar, t!("a11y.toolbar").into_owned())
+            let toolbar =
+                row("classic-toolbar").a11y(gpui::Role::Toolbar, t!("a11y.toolbar").into_owned());
+            if workspace.edit.is_some() {
+                // The editor occludes the scroll area: wrap whole groups rather than leave
+                // some handles out of reach or split a region between two rows.
+                return toolbar
+                    .flex_wrap()
+                    .py(theme::s_2())
+                    .children(self.edit_groups(workspace, split, window, cx));
+            }
+            toolbar
                 .h(theme::h_ctl_xs() + theme::s_4())
                 .overflow_x_scroll()
                 .track_scroll(&self.scroll)
@@ -245,6 +279,49 @@ impl Bar {
         )
     }
 
+    /// Mark each movable item once, around all its commands but not the group divider.
+    fn edit_groups(
+        &self,
+        workspace: &Workspace,
+        split: bool,
+        window: &Window,
+        cx: &mut Context<Workspace>,
+    ) -> Vec<gpui::Div> {
+        let store = SettingsStore::global(cx);
+        let mut ix = self.headings;
+        let mut groups = Vec::new();
+        for group in self.buttons[self.headings..].chunk_by(|_, next| !next.line) {
+            let mut row = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(theme::h_ctl_xs())
+                .when(group[0].line, |d| d.child(Self::divider()));
+            for slot in group.chunk_by(|a, b| a.item == b.item) {
+                let buttons = div().flex().flex_none().h_full().children(
+                    (ix..ix + slot.len()).map(|i| self.button(i, workspace, split, window, cx)),
+                );
+                ix += slot.len();
+                row = row.child(if let Some(item) = slot[0].item {
+                    let hidden = layout::is_hidden(item, &store.read(cx).settings);
+                    marks::mark(buttons, Mark::Item(item)).when(hidden, |d| d.opacity(0.35))
+                } else {
+                    buttons.opacity(0.55)
+                });
+            }
+            groups.push(row);
+        }
+        groups
+    }
+
+    fn divider() -> gpui::Div {
+        div()
+            .w(px(1.))
+            .h(theme::s_16())
+            .mx(theme::s_4())
+            .bg(theme::line_strong())
+    }
+
     fn button(
         &self,
         ix: usize,
@@ -253,9 +330,14 @@ impl Bar {
         window: &Window,
         cx: &mut Context<Workspace>,
     ) -> AnyElement {
-        let Button { action, line } = self.buttons[ix];
+        let Button {
+            action,
+            line,
+            item: piece,
+        } = self.buttons[ix];
         let title = ix < self.headings;
-        let enabled = action.enabled(workspace, cx);
+        let editing = workspace.edit.is_some();
+        let enabled = !editing && action.enabled(workspace, cx);
         let current = self.at == ix && self.focus.is_focused(window);
         let open = current && self.popup.is_some();
         let store = SettingsStore::global(cx);
@@ -325,7 +407,7 @@ impl Bar {
                 None => label,
             };
             let color = match action {
-                _ if !enabled => theme::text_disabled(),
+                _ if !enabled && !(editing && piece.is_some()) => theme::text_disabled(),
                 Action::Command("delete") => theme::danger(),
                 Action::Command("go_back" | "go_forward" | "go_up" | "new_folder") => {
                     theme::signal()
@@ -369,15 +451,7 @@ impl Bar {
             .flex_none()
             .items_center()
             .h_full()
-            .when(line, |d| {
-                d.child(
-                    div()
-                        .w(px(1.))
-                        .h(theme::s_16())
-                        .mx(theme::s_4())
-                        .bg(theme::line_strong()),
-                )
-            })
+            .when(line && !editing, |d| d.child(Self::divider()))
             .child(
                 div()
                     .relative()
@@ -402,67 +476,67 @@ impl Popup {
         let store = SettingsStore::global(cx);
         let settings = &store.read(cx).settings;
         let view = workspace.active_view().read(cx);
-        let rows = self
-            .rows
-            .iter()
-            .copied()
-            .enumerate()
-            .map(|(ix, Button { action, line })| {
-                let enabled = action.enabled(workspace, cx);
-                let checked = action.checked(view, settings, split);
-                let label = action.label(split);
-                let mark = ix == self.at;
-                let item = div()
-                    .id(("classic-command", ix))
-                    .a11y_menu_item(label.clone(), enabled, checked, mark)
-                    .flex()
-                    .items_center()
-                    .gap(theme::s_6())
-                    .h(theme::h_ctl_xs())
-                    .px(theme::s_6())
-                    .whitespace_nowrap()
-                    .when(!enabled, |d| d.text_color(theme::text_disabled()))
-                    .when(mark, |d| d.bg(theme::signal_wash()))
-                    .when(enabled, |d| {
-                        d.cursor_pointer()
-                            .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                                if *over
-                                    && let Some(menu) =
-                                        this.classic_bar.as_mut().and_then(|b| b.popup.as_mut())
-                                    && menu.at != ix
-                                {
-                                    menu.at = ix;
-                                    cx.notify();
-                                }
-                            }))
-                            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                                this.classic_run(action, window, cx);
-                                cx.stop_propagation();
-                            }))
-                    })
-                    .child(div().size(theme::icon()).flex_none().when(checked, |d| {
-                        d.child(
-                            svg()
-                                .path(Icon::Check.path())
-                                .size(theme::icon())
-                                .text_color(theme::signal()),
-                        )
-                    }))
-                    .child(div().flex_1().min_w_0().truncate().child(label))
-                    .children(action.key(cx).map(|key| {
-                        div()
-                            .flex_none()
-                            .text_size(theme::fs_12())
-                            .text_color(theme::text_muted())
-                            .child(key)
-                    }));
-                div()
-                    .flex_none()
-                    .when(line, |d| {
-                        d.py(theme::s_2()).border_t_1().border_color(theme::line())
-                    })
-                    .child(item)
-            });
+        let rows =
+            self.rows
+                .iter()
+                .copied()
+                .enumerate()
+                .map(|(ix, Button { action, line, .. })| {
+                    let enabled = action.enabled(workspace, cx);
+                    let checked = action.checked(view, settings, split);
+                    let label = action.label(split);
+                    let mark = ix == self.at;
+                    let item = div()
+                        .id(("classic-command", ix))
+                        .a11y_menu_item(label.clone(), enabled, checked, mark)
+                        .flex()
+                        .items_center()
+                        .gap(theme::s_6())
+                        .h(theme::h_ctl_xs())
+                        .px(theme::s_6())
+                        .whitespace_nowrap()
+                        .when(!enabled, |d| d.text_color(theme::text_disabled()))
+                        .when(mark, |d| d.bg(theme::signal_wash()))
+                        .when(enabled, |d| {
+                            d.cursor_pointer()
+                                .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                                    if *over
+                                        && let Some(menu) =
+                                            this.classic_bar.as_mut().and_then(|b| b.popup.as_mut())
+                                        && menu.at != ix
+                                    {
+                                        menu.at = ix;
+                                        cx.notify();
+                                    }
+                                }))
+                                .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                                    this.classic_run(action, window, cx);
+                                    cx.stop_propagation();
+                                }))
+                        })
+                        .child(div().size(theme::icon()).flex_none().when(checked, |d| {
+                            d.child(
+                                svg()
+                                    .path(Icon::Check.path())
+                                    .size(theme::icon())
+                                    .text_color(theme::signal()),
+                            )
+                        }))
+                        .child(div().flex_1().min_w_0().truncate().child(label))
+                        .children(action.key(cx).map(|key| {
+                            div()
+                                .flex_none()
+                                .text_size(theme::fs_12())
+                                .text_color(theme::text_muted())
+                                .child(key)
+                        }));
+                    div()
+                        .flex_none()
+                        .when(line, |d| {
+                            d.py(theme::s_2()).border_t_1().border_color(theme::line())
+                        })
+                        .child(item)
+                });
         div()
             .id("classic-popup")
             .debug_selector(|| "classic-popup".to_owned())

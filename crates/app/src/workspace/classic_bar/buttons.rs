@@ -11,7 +11,8 @@ use crate::explorer::{
     Explorer, ExplorerEvent, OpenSelected, RedoStack, ShowProperties, UndoHistory, ViewMode,
 };
 use crate::layout::{self, Item, Region};
-use crate::settings::{NavPlace, Settings, SettingsStore};
+use crate::settings::{Settings, SettingsStore};
+use crate::workspace::edit_layout::{self, Editor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Menu {
@@ -47,12 +48,18 @@ use Action::{
 pub(super) struct Button {
     pub(super) action: Action,
     pub(super) line: bool,
+    /// The editor moves View's five buttons and the two peer commands as single items.
+    pub(super) item: Option<Item>,
 }
 
 fn group(items: &mut Vec<Button>, actions: impl IntoIterator<Item = Action>) {
     let mut line = !items.is_empty();
     for action in actions {
-        items.push(Button { action, line });
+        items.push(Button {
+            action,
+            line,
+            item: None,
+        });
         line = false;
     }
 }
@@ -184,62 +191,64 @@ const VIEWS: [Action; 5] = [
     Cmd("view_photos"),
 ];
 
-/// The two navigation placements become one group; the layout editor still arranges each
-/// independently. Keep the folder and selection commands in place even with nothing selected.
-pub(super) fn toolbar(s: &Settings, split: bool, pair_tools: bool) -> Vec<Button> {
+/// One toolbar for browsing and editing. During editing, hidden items keep their slot and
+/// the preview determines which contextual commands are shown instead of the live selection.
+pub(super) fn toolbar(
+    s: &Settings,
+    split: bool,
+    pair_tools: bool,
+    edit: Option<&Editor>,
+) -> Vec<Button> {
     let mut buttons = Vec::new();
-    let nav = layout::nav_at(NavPlace::PaneBar, s)
-        .into_iter()
-        .chain(layout::nav_at(NavPlace::SidebarTop, s))
-        .filter_map(|item| match item {
-            Item::Back => Some(Cmd("go_back")),
-            Item::Forward => Some(Cmd("go_forward")),
-            Item::Refresh => Some(Cmd("refresh")),
-            Item::EditLayout => Some(Cmd("edit_layout")),
-            _ => None,
-        });
-    group(&mut buttons, nav.chain([Cmd("go_up"), Cmd("go_home")]));
-    group(&mut buttons, [Cmd("new_tab"), Cmd("open_terminal")]);
-    let arranged = |region| {
-        layout::order(region, s)
-            .into_iter()
-            .filter(|item| !layout::is_hidden(*item, s))
+    let arranged = |buttons: &mut Vec<Button>, order: Vec<Item>| {
+        let mut line = !buttons.is_empty();
+        for item in order {
+            if !edit.map_or_else(|| !layout::is_hidden(item, s), |e| e.shows(item)) {
+                continue;
+            }
+            let actions: &[Action] = match item {
+                Item::Back => &[Cmd("go_back")],
+                Item::Forward => &[Cmd("go_forward")],
+                Item::Refresh => &[Cmd("refresh")],
+                Item::EditLayout => &[Cmd("edit_layout")],
+                Item::Peer if split || edit.is_some() => {
+                    &[Cmd("copy_to_peer"), Cmd("move_to_peer")]
+                }
+                Item::Open => &[Open],
+                Item::NewFolder => &[Cmd("new_folder")],
+                Item::Cut => &[Cmd("cut")],
+                Item::Copy => &[Cmd("copy")],
+                Item::Paste => &[Cmd("paste")],
+                Item::Rename => &[Cmd("rename")],
+                Item::Delete => &[Cmd("delete")],
+                Item::Sort => &[Drop(Menu::Sort)],
+                Item::View => &VIEWS,
+                Item::Sync if pair_tools || edit.is_some() => &[Cmd("toggle_sync_browsing")],
+                Item::Compare if pair_tools || edit.is_some() => &[Cmd("compare_folders")],
+                Item::Preview => &[Preview],
+                Item::Split => &[Split],
+                _ => &[],
+            };
+            for &action in actions {
+                buttons.push(Button {
+                    action,
+                    line,
+                    item: Some(item),
+                });
+                line = false;
+            }
+        }
     };
-    group(
-        &mut buttons,
-        arranged(Region::PaneActions)
-            .flat_map(|item| -> &'static [Action] {
-                match item {
-                    Item::Peer if split => &[Cmd("copy_to_peer"), Cmd("move_to_peer")],
-                    Item::Open => &[Open],
-                    Item::NewFolder => &[Cmd("new_folder")],
-                    Item::Cut => &[Cmd("cut")],
-                    Item::Copy => &[Cmd("copy")],
-                    Item::Paste => &[Cmd("paste")],
-                    Item::Rename => &[Cmd("rename")],
-                    Item::Delete => &[Cmd("delete")],
-                    _ => &[],
-                }
-            })
-            .copied(),
-    );
+    arranged(&mut buttons, edit_layout::classic_nav(s));
+    buttons.extend([Cmd("go_up"), Cmd("go_home")].map(|action| Button {
+        action,
+        line: false,
+        item: None,
+    }));
+    group(&mut buttons, [Cmd("new_tab"), Cmd("open_terminal")]);
+    arranged(&mut buttons, layout::order(Region::PaneActions, s));
     group(&mut buttons, [Cmd("undo"), Cmd("redo")]);
-    group(
-        &mut buttons,
-        arranged(Region::PaneTools)
-            .flat_map(|item| -> &'static [Action] {
-                match item {
-                    Item::Sort => &[Drop(Menu::Sort)],
-                    Item::View => &VIEWS,
-                    Item::Sync if pair_tools => &[Cmd("toggle_sync_browsing")],
-                    Item::Compare if pair_tools => &[Cmd("compare_folders")],
-                    Item::Preview => &[Preview],
-                    Item::Split => &[Split],
-                    _ => &[],
-                }
-            })
-            .copied(),
-    );
+    arranged(&mut buttons, layout::order(Region::PaneTools, s));
     group(
         &mut buttons,
         [
@@ -338,6 +347,24 @@ impl Action {
     }
 
     pub(super) fn enabled(self, workspace: &Workspace, cx: &App) -> bool {
+        // A page covers the folder: never run commands on files hidden underneath it.
+        if workspace.page_shown() {
+            return matches!(
+                self,
+                Drop(Menu::File | Menu::View | Menu::Go | Menu::Tabs | Menu::Tools)
+                    | Cmd("new_tab"
+                        | "new_window"
+                        | "close_tab"
+                        | "prev_tab"
+                        | "next_tab"
+                        | "toggle_sidebar"
+                        | "go_back"
+                        | "command_palette"
+                        | "edit_layout"
+                        | "open_settings"
+                        | "open_setup_guide")
+            );
+        }
         let e = workspace.active_view().read(cx);
         let selected = if e.search.mode {
             e.search_selected_count()
@@ -406,6 +433,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if !self.classic_current() || !action.enabled(self, cx) {
+            return;
+        }
+        if matches!(action, Cmd("go_back")) && self.page_shown() {
+            if self.welcome_open() {
+                self.close_welcome(window, cx);
+            } else if self.settings_open() {
+                self.close_settings(&crate::workspace::settings_panel::CloseSettings, window, cx);
+            }
             return;
         }
         // A delayed click must never send files to an inactive tab. The visible peer and

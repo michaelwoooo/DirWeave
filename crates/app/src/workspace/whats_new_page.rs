@@ -920,8 +920,8 @@ impl Render for WhatsNewPage {
         let (title, subtitle) = self.heading();
         let sections = self.sections_shown(cx);
         let changelog = format!(
-            "{}/blob/main/{}",
-            build_info::SOURCE_URL,
+            "{}/{}",
+            build_info::SOURCE_URL.replacen("/tree/", "/blob/", 1),
             whats_new::changelog_file(whats_new::notes_lang())
         );
         // Tab brings the control it moves to into view in this page's scroll.

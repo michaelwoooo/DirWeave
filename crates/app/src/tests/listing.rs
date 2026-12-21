@@ -570,16 +570,18 @@ fn chinese_file_names_sort_without_panic(cx: &mut TestAppContext) {
     );
     let (view, cx) = setup(cx, fs, Arc::default(), r"C:\zh");
     wait_until(cx, &view, "load", loaded(r"C:\zh"));
-    assert_eq!(
-        view.update(cx, |v, _| names(v)),
-        [
-            "專案",
-            "報告_2.docx",
-            "報告_10.docx",
-            "報表_10.xlsx",
-            "照片.png"
-        ]
-    );
+    let mut expected = [
+        "專案",
+        "報告_2.docx",
+        "報告_10.docx",
+        "報表_10.xlsx",
+        "照片.png",
+    ];
+    #[cfg(windows)]
+    expected[1..].sort_by(|a, b| crate::platform::sys::explorer_name_order(a, b));
+    #[cfg(not(windows))]
+    expected[1..].sort_by(|a, b| arke_core::sort::natural_cmp(a, b));
+    assert_eq!(view.update(cx, |v, _| names(v)), expected);
 }
 
 #[gpui::test]

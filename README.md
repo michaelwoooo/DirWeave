@@ -1,3 +1,13 @@
+# DirWeave
+
+DirWeave is a Windows fork by Mr.聽風, based on Arke 0.14.0. It defaults to a Classic dual-pane layout with independent tabs, inline search, hover previews and signed automatic updates.
+
+**[Download DirWeave for Windows x64](https://github.com/michaelwoooo/DirWeave/releases/latest)** · [Installation, updates and builds (中文)](installer/DirWeave.md) · [NOTICE](NOTICE)
+
+Choose `-x64-Setup.exe` to install or `-x64-Portable.exe` to run without installation. Beta 1 needs a one-time manual upgrade. The documentation and download links below describe upstream Arke, not DirWeave.
+
+---
+
 <p align="center"><img src="crates/app/assets/brand/arke.svg" width="96" alt="Arke logo"></p>
 
 <h1 align="center">Arke</h1>

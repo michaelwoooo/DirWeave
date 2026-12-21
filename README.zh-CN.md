@@ -1,3 +1,13 @@
+# DirWeave（织径）
+
+由 Mr.聽風 基于 Arke 0.14.0 开发，默认采用经典双窗格布局。支持独立标签、按需搜索、悬停预览和签名自动更新。
+
+**[下载 DirWeave 正式版（Windows x64）](https://github.com/michaelwoooo/DirWeave/releases/latest)** · [安装、更新和构建说明](installer/DirWeave.md) · [版权声明](NOTICE)
+
+安装请选择 `-x64-Setup.exe`，免安装请选择 `-x64-Portable.exe`。Beta 1 用户需手动升级一次。下方保留的是上游 Arke 文档，下载链接不是 DirWeave 安装包。
+
+---
+
 <p align="center"><img src="crates/app/assets/brand/arke.svg" width="96" alt="Arke 标志"></p>
 
 <h1 align="center">Arke</h1>

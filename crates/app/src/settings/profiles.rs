@@ -253,6 +253,14 @@ impl Values {
 }
 
 impl Settings {
+    /// A new installation starts in Classic. The deserialization baseline must stay
+    /// native so old settings and saved native profiles keep their original layout.
+    pub(crate) fn fresh_profile() -> Self {
+        let mut settings = Self::default();
+        settings.select_layout_profile(LayoutProfile::Classic);
+        settings
+    }
+
     pub(crate) fn classic(&self) -> bool {
         match self.layout_profiles.active {
             LayoutProfile::Arke => false,

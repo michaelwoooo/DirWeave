@@ -94,15 +94,16 @@ impl Render for Workspace {
         self.sidebar.update(cx, |s, cx| s.set_props(props, cx));
         self.begin_layout_frame(cx);
         let classic = self.classic_window(cx);
-        let caption = classic.then(|| self.folder_title(window, cx)).flatten();
-        let bar = classic.then(|| self.render_classic_bar(window, cx));
-        let search = if classic {
+        let chrome = classic || self.classic_page(cx);
+        let caption = chrome.then(|| self.folder_title(window, cx)).flatten();
+        let bar = chrome.then(|| self.render_classic_bar(window, cx));
+        let search = if classic && self.edit.is_none() {
             self.active_view()
                 .update(cx, |e, cx| e.render_classic_search(window, cx))
         } else {
             None
         };
-        let status = (theme::classic() && self.edit.is_none())
+        let status = theme::classic()
             .then(|| self.render_classic_status(cx))
             .flatten();
         let body = self.render_body(start_clock, window, cx);
@@ -178,7 +179,7 @@ impl Render for Workspace {
             }))
             .on_key_down(cx.listener(Self::on_key_down))
             .capture_action(cx.listener(|this, _: &crate::explorer::FocusFilter, window, cx| {
-                if this.classic_window(cx) && this.palette.open.is_none() && this.menu.is_none()
+                if this.edit.is_none() && this.classic_window(cx) && this.palette.open.is_none() && this.menu.is_none()
                     && !this.active_view().read(cx).search_editor_focused(window, cx) {
                     cx.stop_propagation();
                     this.active_view().update(cx, |e, cx| {
@@ -187,7 +188,7 @@ impl Render for Workspace {
                 }
             }))
             .capture_action(cx.listener(|this, _: &crate::explorer::FocusPathBar, window, cx| {
-                if this.classic_window(cx) && this.palette.open.is_none() {
+                if this.edit.is_none() && this.classic_window(cx) && this.palette.open.is_none() {
                     cx.stop_propagation();
                     this.focus_classic_path(window, cx);
                 }
@@ -535,7 +536,39 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        Self::strip_own_row(cx).then(|| self.render_tab_strip(false, window, cx))
+        if !Self::strip_own_row(cx) {
+            return None;
+        }
+        let strip = self.render_tab_strip(false, window, cx);
+        if !self.classic_page(cx) {
+            return Some(strip);
+        }
+        let tab = &self.tabs[self.active];
+        let (title, icon) = self.page_title(tab.view().entity_id())?;
+        let ink = crate::prefs::classic_pane_ink();
+        Some(
+            div()
+                .flex_none()
+                .flex()
+                .flex_col()
+                .child(strip)
+                .child(
+                    div()
+                        .debug_selector(|| "classic-page-path".into())
+                        .flex()
+                        .items_center()
+                        .gap(theme::s_8())
+                        .h(theme::h_ctx())
+                        .px(theme::s_12())
+                        .bg(crate::prefs::classic_pane_color(true, tab.classic_right))
+                        .text_color(ink)
+                        .text_size(theme::fs_list())
+                        .font_weight(theme::FW_STRONG)
+                        .child(crate::assets::tinted(icon, theme::icon(), ink))
+                        .child(div().truncate().child(title)),
+                )
+                .into_any_element(),
+        )
     }
 
     /// While tabs closed with the mouse keep their widths (#488): watches the window's pointer

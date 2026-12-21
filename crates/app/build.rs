@@ -122,7 +122,11 @@ fn pack_interface_texts(manifest: &Path) {
         let mut texts = keys
             .iter()
             .map(|key| texts.get(*key).map_or("\u{1}", String::as_str));
-        pack(&name, &joined(&mut texts));
+        // Rebrand the UI tables, not the translation keys, license texts or upstream history.
+        let localized = joined(&mut texts)
+            .replace("Arke", "DirWeave")
+            .replace("arke.exe", "DirWeave.exe");
+        pack(&name, &localized);
         let _ = writeln!(
             code,
             "    ({language:?}, include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}\")) as &[u8]),"
@@ -301,8 +305,38 @@ fn main() {
         std::env::var("CARGO_PKG_VERSION").unwrap_or_default()
     });
     let channel = env_or("ARKE_CHANNEL", || "dev".into());
-    let commit = env_or("ARKE_COMMIT", git_commit);
-    let repo = env_or("ARKE_RELEASES_REPO", String::new);
+    let standalone = std::env::var_os("CARGO_FEATURE_STANDALONE").is_some();
+    // A packaged release must never inherit the upstream CI's download repository.
+    let repo = if standalone && channel == "stable" {
+        "michaelwoooo/DirWeave"
+    } else {
+        ""
+    };
+    let commit = if standalone && channel == "stable" {
+        String::new()
+    } else {
+        env_or("ARKE_COMMIT", git_commit)
+    };
+    let key_path = manifest.join("../../installer/dirweave.pub");
+    println!(
+        "cargo:rerun-if-changed={}",
+        key_path.parent().unwrap().display()
+    );
+    let key = std::fs::read_to_string(key_path).unwrap_or_default();
+    let key = key.trim();
+    if standalone && channel == "stable" {
+        assert!(
+            key.len() == 56
+                && key.starts_with("RW")
+                && key
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'+' || b == b'/'),
+            "A valid installer/dirweave.pub is required to build a stable release"
+        );
+    }
+    println!("cargo:rustc-env=DIRWEAVE_UPDATE_KEY={key}");
+    let display_version = version.replace("-beta.", " Beta ");
+    println!("cargo:rustc-env=DIRWEAVE_DISPLAY_VERSION={display_version}");
     println!("cargo:rustc-env=ARKE_VERSION={version}");
     println!("cargo:rustc-env=ARKE_CHANNEL={channel}");
     println!("cargo:rustc-env=ARKE_COMMIT={commit}");
@@ -335,11 +369,14 @@ fn main() {
     delay_load();
 
     println!("cargo:rerun-if-changed=arke.rc");
-    println!("cargo:rerun-if-changed=assets/brand/arke.ico");
+    println!("cargo:rerun-if-changed=assets/brand/dirweave.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
-    // File versions are four numbers only: 0.2.0-rc.1 -> 0,2,0,0
+    // Beta builds use the fourth Windows version component for the beta number.
+    let beta = version
+        .split_once("-beta.")
+        .and_then(|(_, n)| n.parse::<u16>().ok());
     let numbers: Vec<u32> = version
         .split(['-', '+'])
         .next()
@@ -347,20 +384,22 @@ fn main() {
         .split('.')
         .map(|n| n.parse().unwrap_or(0))
         .chain(std::iter::repeat(0))
-        .take(4)
+        .take(3)
+        .chain(std::iter::once(u32::from(beta.unwrap_or_default())))
         .collect();
     let file_version = numbers
         .iter()
         .map(u32::to_string)
         .collect::<Vec<_>>()
         .join(",");
-    let icon = manifest.join("assets/brand/arke.ico");
+    let icon = manifest.join("assets/brand/dirweave.ico");
     let template = std::fs::read_to_string(manifest.join("arke.rc"))
         .unwrap_or_else(|err| panic!("cannot read arke.rc: {err}"));
     let rc = template
         .replace("@ICON@", &icon.display().to_string().replace('\\', "/"))
+        .replace("@AUTHOR@", env!("CARGO_PKG_AUTHORS"))
         .replace("@FILEVERSION@", &file_version)
-        .replace("@VERSION@", &version);
+        .replace("@VERSION@", &display_version);
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap_or_default()).join("arke.rc");
     std::fs::write(&out, rc).unwrap_or_else(|err| panic!("cannot write {}: {err}", out.display()));
     embed_resource::compile(&out, embed_resource::NONE)

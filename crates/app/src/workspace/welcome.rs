@@ -507,24 +507,68 @@ impl Render for WelcomePage {
                     _ => {}
                 }
             }))
-            .px(theme::s_32())
-            .pt(theme::s_24())
-            .pb(theme::s_32())
             .flex()
             .flex_col()
-            .items_center()
-            .gap(theme::s_16())
-            .children(
-                blocks
-                    .into_iter()
-                    .map(|block| div().w_full().max_w(px(760.)).child(block)),
-            )
+            .when(theme::classic(), |d| {
+                d.p(theme::s_12())
+                    .gap(theme::s_12())
+                    .text_size(theme::fs_13())
+                    .bg(theme::list_paper(true))
+            })
+            .when(!theme::classic(), |d| {
+                d.px(theme::s_32())
+                    .pt(theme::s_24())
+                    .pb(theme::s_32())
+                    .items_center()
+                    .gap(theme::s_16())
+            })
+            .children(blocks.into_iter().map(|block| {
+                div()
+                    .w_full()
+                    .flex_none()
+                    .when(!theme::classic(), |d| d.max_w(px(760.)))
+                    .child(block)
+            }))
     }
 }
 
 /// The page's title and its line.
 fn heading() -> AnyElement {
     let title = t!("onboarding.welcome").into_owned();
+    if theme::classic() {
+        return div()
+            .debug_selector(|| "classic-welcome-heading".into())
+            .flex()
+            .items_center()
+            .gap(theme::s_12())
+            .pb(theme::s_8())
+            .border_b_1()
+            .border_color(theme::line_strong())
+            .child(crate::brand::about_mark())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::s_4())
+                    .child(
+                        div()
+                            .id("welcome-title")
+                            .a11y(gpui::Role::Heading, title.clone())
+                            .aria_level(1)
+                            .font_weight(theme::FW_STRONG)
+                            .text_size(theme::fs_15())
+                            .child(title),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme::heading_ink())
+                            .child(t!("welcome.lead").into_owned()),
+                    ),
+            )
+            .into_any_element();
+    }
     div()
         .flex()
         .flex_col()
@@ -571,7 +615,7 @@ fn start_button(
 impl WelcomePage {
     fn profile_picker(&self, s: &Settings, window: &Window, cx: &Context<Self>) -> gpui::Div {
         let profiles = [LayoutProfile::Arke, LayoutProfile::Classic];
-        let labels = [Cow::Borrowed("Arke"), t!("settings.profile_classic")];
+        let labels = [t!("brand.modern"), t!("settings.profile_classic")];
         let page = cx.weak_entity();
         let on_pick = profiles
             .iter()
@@ -692,8 +736,10 @@ impl WelcomePage {
             });
         div()
             .flex()
-            .flex_wrap()
-            .gap(theme::s_8())
+            .when(theme::classic(), |d| {
+                d.flex_col().border_1().border_color(theme::line_strong())
+            })
+            .when(!theme::classic(), |d| d.flex_wrap().gap(theme::s_8()))
             .children(cells)
             .into_any_element()
     }
@@ -1116,11 +1162,66 @@ fn summary_cell(
     cx: &Context<WelcomePage>,
 ) -> AnyElement {
     let spoken = format!("{title}: {value}. {sub}");
-    div()
+    let cell = div()
         .id(("welcome-summary", ix))
         .debug_selector(move || format!("welcome-summary-{ix}"))
         .a11y(gpui::Role::Group, spoken)
-        .flex_1()
+        .cursor_pointer()
+        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+            this.show_section(section, cx);
+        }));
+    if theme::classic() {
+        return cell
+            .flex()
+            .items_center()
+            .min_h(theme::s_32())
+            .when(ix != 0, |d| d.border_t_1().border_color(theme::line()))
+            .hover(|s| s.bg(theme::signal_wash()))
+            .child(
+                div()
+                    .flex_none()
+                    .w(theme::scaled_px(112.))
+                    .self_stretch()
+                    .flex()
+                    .items_center()
+                    .px(theme::s_8())
+                    .bg(theme::list_paper(false))
+                    .border_r_1()
+                    .border_color(theme::line())
+                    .text_color(theme::heading_ink())
+                    .child(title.into_owned()),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .p(theme::s_6())
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_x(theme::s_12())
+                    .child(div().min_w_0().font_weight(theme::FW_STRONG).child(value))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .text_size(theme::fs_12())
+                            .text_color(theme::text_muted())
+                            .child(sub),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .px(theme::s_8())
+                    .child(crate::assets::tinted(
+                        Icon::ChevronRight,
+                        theme::icon(),
+                        theme::heading_ink(),
+                    )),
+            )
+            .into_any_element();
+    }
+    cell.flex_1()
         .min_w(theme::scaled_px(300.))
         .p(theme::s_12())
         .flex()
@@ -1150,9 +1251,6 @@ fn summary_cell(
                 })
                 .child(sub),
         )
-        .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
-            this.show_section(section, cx);
-        }))
         .into_any_element()
 }
 
@@ -1165,13 +1263,20 @@ fn section_frame(
     let ix = section.block();
     let title = title.into_owned();
     div()
-        .p(theme::s_16())
         .flex()
         .flex_col()
-        .gap(theme::s_12())
-        .rounded(theme::r_12())
         .border_1()
-        .border_color(theme::line())
+        .when(theme::classic(), |d| {
+            d.p(theme::s_8())
+                .gap(theme::s_8())
+                .border_color(theme::line_strong())
+        })
+        .when(!theme::classic(), |d| {
+            d.p(theme::s_16())
+                .gap(theme::s_12())
+                .rounded(theme::r_12())
+                .border_color(theme::line())
+        })
         .child(
             div()
                 .flex()
@@ -1712,7 +1817,7 @@ impl Workspace {
                 .h_full()
                 .flex()
                 .flex_col()
-                .child(top_bar)
+                .when(!theme::classic(), |d| d.child(top_bar))
                 .children(self.tab_strip_under_bar(window, cx))
                 .child(
                     div()
@@ -1721,11 +1826,13 @@ impl Workspace {
                         .flex_col()
                         .flex_1()
                         .min_h_0()
-                        .mr(theme::paper_gap())
-                        .mb(theme::paper_gap())
-                        .rounded(theme::r_paper())
                         .bg(theme::paper())
-                        .shadow(theme::elev_2())
+                        .when(!theme::classic(), |d| {
+                            d.mr(theme::paper_gap())
+                                .mb(theme::paper_gap())
+                                .rounded(theme::r_paper())
+                                .shadow(theme::elev_2())
+                        })
                         .overflow_hidden()
                         .child(page.view.clone()),
                 )

@@ -912,6 +912,13 @@ fn switching_the_channel_drops_the_old_answer(cx: &mut TestAppContext) {
     cx.update(|_, cx| UpdateState::set_for_test(cx, UpdateState::UpToDate));
     cx.run_until_parked();
 
+    if cfg!(feature = "standalone") {
+        assert!(cx.debug_bounds("update-channel").is_none());
+        assert!(cx.debug_bounds("update-auto").is_some());
+        change(cx, |st| st.update_channel_choice = Some(Channel::Nightly));
+        assert_eq!(settings(cx).update_channel(), Channel::Stable);
+        return;
+    }
     click(cx, "update-channel");
     click(cx, "update-channel-0");
     assert!(
@@ -1069,16 +1076,17 @@ fn a_new_version_that_cant_start_is_rolled_back(cx: &mut TestAppContext) {
     let (_ws, cx) = setup_workspace(cx, fs, r"C:\o");
     let tmp_dir = tempfile::tempdir().unwrap();
     let dir = tmp_dir.path().to_path_buf();
-    let exe = dir.join("arke.exe");
+    let exe = dir.join("DirWeave.exe");
+    let previous = dir.join("DirWeave.exe.old");
     std::fs::write(&exe, b"not a program").unwrap();
-    std::fs::write(dir.join("arke.exe.old"), b"the version that runs").unwrap();
+    std::fs::write(&previous, b"the version that runs").unwrap();
     cx.update(|_, cx| crate::update::restart(&exe, cx));
     cx.run_until_parked();
     assert_eq!(std::fs::read(&exe).unwrap(), b"the version that runs");
-    assert!(!dir.join("arke.exe.old").exists());
+    assert!(!previous.exists());
     match cx.update(|_, cx| UpdateState::get(cx)) {
         UpdateState::Failed(message) => {
-            assert!(message.contains("arke.exe"), "{message}");
+            assert!(message.contains("DirWeave.exe"), "{message}");
         }
         other => panic!("{other:?}"),
     }

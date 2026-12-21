@@ -133,12 +133,30 @@ impl Workspace {
         let split = self.classic_dual() || self.active_view().read(cx).pane.split;
         let store = SettingsStore::global(cx);
         let settings = &store.read(cx).settings;
-        bar.arrange(settings, split, self.tabs[self.active].is_split());
+        bar.arrange(
+            settings,
+            split,
+            self.tabs[self.active].is_split(),
+            self.edit.as_ref(),
+        );
+        let page = self.classic_page(cx);
+        if page {
+            // Page search and navigation belong to the page, not to the covered folder.
+            let mut ix = 0;
+            bar.buttons.retain(|button| {
+                ix += 1;
+                ix <= bar.headings || button.action.enabled(self, cx)
+            });
+            if bar.at >= bar.buttons.len() {
+                bar.at = 0;
+                bar.popup = None;
+            }
+        }
         if bar.popup.is_some() {
             super::tooltips::note_menu_open(window, true);
         }
         let rows = bar.rows(self, split, window, cx);
-        let fields = bar.fields(window, cx);
+        let fields = (!page).then(|| bar.fields(window, cx));
         let element = div()
             .id("classic-bar")
             .debug_selector(|| "classic-bar".to_owned())
@@ -153,7 +171,7 @@ impl Workspace {
             .key_context("Explorer")
             .on_key_down(cx.listener(Self::classic_bar_key))
             .children(rows)
-            .child(fields)
+            .children(fields)
             .into_any_element();
         self.classic_bar = Some(bar);
         element
@@ -182,7 +200,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(event, InputEvent::Changed) || !self.classic_current() {
+        if self.page_shown() || matches!(event, InputEvent::Changed) || !self.classic_current() {
             return;
         }
         let text = input.read(cx).committed_text();
@@ -197,7 +215,7 @@ impl Workspace {
     fn classic_current(&self) -> bool {
         theme::classic()
             && self.edit.is_none()
-            && !self.page_shown()
+            && (!self.page_shown() || self.settings_open() || self.welcome_open())
             && self
                 .classic_bar
                 .as_ref()
@@ -211,7 +229,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.classic_current() {
+        if self.page_shown() || !self.classic_current() {
             return;
         }
         match event {
@@ -254,7 +272,9 @@ impl Workspace {
         }
         let address = bar.address.read(cx).focus_handle(cx).is_focused(window);
         let filter = bar.filter.read(cx).focus_handle(cx).is_focused(window);
-        if key.key == "tab" {
+        if key.key == "tab" && self.page_shown() {
+            self.focus_active(window, cx);
+        } else if key.key == "tab" {
             match (address, filter, m.shift) {
                 (true, _, false) => self.focus_classic_filter(window, cx),
                 (true, _, true) if !bar.buttons.is_empty() => self.focus_classic_menu(window, cx),

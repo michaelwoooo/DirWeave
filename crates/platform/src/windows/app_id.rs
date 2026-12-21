@@ -39,11 +39,15 @@ use windows::core::PCWSTR;
 
 use crate::types::WindowRef;
 
-/// The installed copy's ID (the installer's shortcuts carry it too, `installer/arke.iss`).
-pub const INSTALLED: &str = "Koimsurai.Arke";
+/// DirWeave must never group with an upstream Arke installation.
+pub const INSTALLED: &str = if cfg!(feature = "standalone") {
+    "DirWeave.Desktop"
+} else {
+    "Koimsurai.Arke"
+};
 
 /// What a relaunch shows: Arke's name.
-const DISPLAY_NAME: &str = "Arke";
+const DISPLAY_NAME: &str = "DirWeave";
 
 /// The window properties Arke sets, the ID first.
 const KEYS: [PROPERTYKEY; 4] = [
@@ -72,7 +76,7 @@ pub fn for_exe(exe: &Path, installed: bool) -> String {
     }
     let path = exe.to_string_lossy().to_lowercase();
     format!(
-        "{INSTALLED}.{:016x}",
+        "DirWeave.Desktop.{:016x}",
         arke_core::hash::fnv1a(path.as_bytes())
     )
 }
@@ -626,14 +630,18 @@ mod tests {
     fn the_installed_copy_has_the_installers_id() {
         assert_eq!(
             for_exe(Path::new(r"C:\Program Files\Arke\arke.exe"), true),
-            "Koimsurai.Arke"
+            if cfg!(feature = "standalone") {
+                "DirWeave.Desktop"
+            } else {
+                "Koimsurai.Arke"
+            }
         );
     }
 
     #[test]
     fn another_copy_has_an_id_of_its_own_from_its_path() {
         let portable = for_exe(Path::new(r"D:\Tools\Arke\arke.exe"), false);
-        assert!(portable.starts_with("Koimsurai.Arke."), "{portable}");
+        assert!(portable.starts_with("DirWeave.Desktop."), "{portable}");
         assert_ne!(portable, INSTALLED);
         assert_eq!(
             portable,

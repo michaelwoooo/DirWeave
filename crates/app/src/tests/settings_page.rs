@@ -659,6 +659,13 @@ fn admin_programs_line_offers_a_fix_while_the_setting_is_on(cx: &mut TestAppCont
         .expect("the line and Fix show while the setting is on");
     cx.simulate_click(fix.center(), gpui::Modifiers::none());
     cx.run_until_parked();
+    if cfg!(feature = "standalone") {
+        assert!(
+            jobs.try_recv().is_err(),
+            "standalone cannot register a shell handler"
+        );
+        return;
+    }
     assert_eq!(jobs.try_recv().ok(), Some(AdminProgramsJob::Register));
 
     // While the prompt is up, Fix is shown but does nothing.
@@ -957,12 +964,17 @@ fn uninstall_asks_before_removing(cx: &mut TestAppContext) {
     settings_category(cx, &t!("settings.about"));
     cx.run_until_parked();
     assert!(
-        cx.debug_bounds("uninstall-open").is_some(),
-        "the About page shows the remove button"
-    );
-    assert!(
         cx.debug_bounds("about-source").is_some() && cx.debug_bounds("about-licenses").is_some(),
         "the license line links to the source code and the license texts"
+    );
+    if cfg!(feature = "standalone") {
+        assert!(cx.debug_bounds("uninstall-open").is_none());
+        assert!(cx.debug_bounds("uninstall-confirm").is_none());
+        return;
+    }
+    assert!(
+        cx.debug_bounds("uninstall-open").is_some(),
+        "the About page shows the remove button"
     );
     press_as(cx, "Button", &t!("uninstall.button"));
     assert_eq!(uninstall_asked(cx), Some(false));

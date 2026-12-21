@@ -217,6 +217,96 @@ fn done_keeps_the_changes_and_esc_puts_them_back(cx: &mut TestAppContext) {
     assert_eq!(actions(cx)[3], "cut", "kept");
 }
 
+/// Classic edits the actual toolbar, not a second pane bar over either coloured path strip.
+#[gpui::test]
+fn classic_edits_the_live_toolbar_and_keeps_both_decks(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    let (_ws, _view, cx) = open(cx);
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Classic));
+    let before = crate::layout::Snapshot::of(&current(cx));
+    click(cx, "classic-tool-edit_layout");
+    for part in [
+        "layout-editor",
+        "classic-menu",
+        "classic-toolbar",
+        "classic-address",
+        "classic-filter",
+        "tab-strip",
+        "tab-strip-right",
+        "pane-row",
+    ] {
+        assert!(drawn(cx, part), "{part} stays visible");
+    }
+    assert!(!drawn(cx, "layout-pane-bar") && !drawn(cx, "layout-pane-bar-other"));
+    assert!(bounds(cx, "layout-scrim").top() >= bounds(cx, "pane-row").bottom());
+    assert!(bounds(cx, "layout-dock").size.height < px(110.));
+    for (piece, button) in [
+        ("back", "go_back"),
+        ("edit_layout", "edit_layout"),
+        ("new_folder", "new_folder"),
+        ("cut", "cut"),
+        ("peer", "copy_to_peer"),
+        ("peer", "move_to_peer"),
+        ("view", "view_details"),
+        ("view", "view_photos"),
+    ] {
+        assert!(
+            over(
+                cx,
+                &format!("layout-piece-{piece}"),
+                &format!("classic-tool-{button}")
+            ),
+            "{piece} over {button}"
+        );
+    }
+    click(cx, "layout-scene-selected");
+    assert!(!drawn(cx, "layout-piece-paste") && !drawn(cx, "classic-tool-paste"));
+    click(cx, "layout-scene-all");
+    drag(cx, "layout-piece-copy", "layout-piece-new_folder");
+    assert_eq!(actions(cx)[0], "copy");
+    assert!(over(cx, "layout-piece-copy", "classic-tool-copy"));
+    drag(cx, "layout-piece-view", "layout-tray");
+    assert!(crate::layout::is_hidden(Item::View, &current(cx)));
+    click(cx, "layout-piece-view");
+    assert!(!crate::layout::is_hidden(Item::View, &current(cx)));
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert_eq!(crate::layout::Snapshot::of(&current(cx)), before);
+    assert!(drawn(cx, "tab-strip-right") && !drawn(cx, "layout-editor"));
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+/// With the toolbar hidden, all its slots are still reachable in the editor. Keyboard
+/// movement follows the single visible row across the two stored navigation placements.
+#[gpui::test]
+fn classic_editor_temporarily_shows_a_hidden_toolbar(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    let (_ws, _view, cx) = open(cx);
+    change(cx, |s| {
+        s.select_layout_profile(LayoutProfile::Classic);
+        s.classic_toolbar = false;
+    });
+    cx.simulate_resize(size(px(720.), px(480.)));
+    assert!(!drawn(cx, "classic-toolbar"));
+    cx.dispatch_action(EditLayout);
+    settle(cx);
+    assert!(over(cx, "layout-piece-view", "classic-tool-view_photos"));
+    assert!(bounds(cx, "layout-dock").contains(&bounds(cx, "layout-done").center()));
+    assert!(bounds(cx, "layout-region-sidebar").bottom() <= bounds(cx, "classic-status").top());
+    cx.simulate_keystrokes("home alt-shift-end");
+    settle(cx);
+    assert!(
+        bounds(cx, "classic-tool-go_back").left() > bounds(cx, "classic-tool-edit_layout").left()
+    );
+    click(cx, "layout-done");
+    assert!(!drawn(cx, "classic-toolbar"));
+    assert_eq!(
+        crate::layout::nav_order(NavPlace::SidebarTop, &current(cx)),
+        [Item::EditLayout, Item::Back]
+    );
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
 /// The Shelf is a section of its own (#1028): picked up in the editor, it goes where it is let go.
 /// It used to follow the pointer and then stay where it was (#1027).
 #[gpui::test]

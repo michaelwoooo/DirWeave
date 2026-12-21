@@ -329,10 +329,11 @@ impl Workspace {
             }
             let view = self.active_view().clone();
             let title = self.title_layout.clone();
-            let classic = self.classic_window(cx);
+            let page = self.classic_page(cx).then(|| self.window_title(cx));
+            let classic = self.classic_window(cx) || page.is_some();
             let row = view.update(cx, |e, cx| {
                 if classic {
-                    e.render_classic_title(&title, window, cx)
+                    e.render_classic_title(&title, page, window, cx)
                 } else {
                     e.render_title_row(&title, window, cx)
                 }

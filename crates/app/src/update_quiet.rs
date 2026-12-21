@@ -442,6 +442,16 @@ pub(crate) fn resume(cx: &mut App) {
     }
 }
 
+/// Cancel even a scheduled retry hidden behind an older, verified update.
+pub(crate) fn stop_automatic(cx: &mut App) {
+    if cx.try_global::<Quiet>().is_some_and(|q| q.wanted.is_some()) {
+        stop(cx);
+        if !show_ready(cx) {
+            UpdateState::set(cx, UpdateState::Idle);
+        }
+    }
+}
+
 /// A download chosen by hand takes over: the background one, or its next try, stops.
 pub(crate) fn stop(cx: &mut App) {
     let q = state(cx);
@@ -620,7 +630,9 @@ pub(crate) fn on_quit(cx: &mut App) {
         log::info!("update: file operations are running, the update waits for the next restart");
         return;
     }
-    if update::is_setup(&file) && (session_end || !host.installs_silently()) {
+    if update::is_setup(&file)
+        && (session_end || !host.installs_silently() || background_failed(cx))
+    {
         // Windows may end the installer halfway through shutting down, and one that asks for
         // approval would ask out of nowhere: both wait for a start of their own.
         log::info!("update: the installer waits for the next start");
@@ -985,11 +997,14 @@ impl Host for RealHost {
                 let _ = child.wait();
                 return Ok(Applied::Interrupted);
             }
-            return Ok(if launch == Launch::Nothing {
-                Applied::Quit
-            } else {
-                Applied::Installer(update::wait_for_setup(child, Some(checked)))
-            });
+            // NSIS waits for the running executable to be released before replacing it.
+            return Ok(
+                if launch == Launch::Nothing || cfg!(feature = "standalone") {
+                    Applied::Quit
+                } else {
+                    Applied::Installer(update::wait_for_setup(child, Some(checked)))
+                },
+            );
         }
         if launch == Launch::Background {
             return swap_in_background(file);

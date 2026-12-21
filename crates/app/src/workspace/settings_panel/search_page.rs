@@ -13,8 +13,8 @@ use rust_i18n::t;
 
 use super::exclude_box::exclude;
 use super::rows::{
-    card, card_min_h, choice, needs, row, row_control, row_desc, row_icon, row_text, set,
-    sub_row_with, switch, text_button, two_controls,
+    card, choice, needs, row, row_control, row_desc, row_icon, row_layout, row_pad, row_py,
+    row_text, set, sub_row_with, switch, text_button, two_controls,
 };
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
@@ -214,8 +214,8 @@ fn hot_entries(hot: Vec<(PathBuf, u32)>, excluded: &[PathBuf]) -> Vec<HotEntry> 
 /// Over the busiest folders: what the list is, and what leaving one out does.
 fn hot_heading() -> AnyElement {
     div()
-        .px(theme::s_16())
-        .pt(theme::s_12())
+        .px(row_pad())
+        .pt(row_py())
         .pb(theme::s_4())
         .flex()
         .flex_col()
@@ -689,12 +689,7 @@ fn network_row(
     let title = SharedString::from(root.display().to_string());
     let spoken = state.clone().map(SharedString::from);
     div()
-        .min_h(card_min_h())
-        .px(theme::s_16())
-        .py(theme::s_12())
-        .flex()
-        .items_center()
-        .gap(theme::s_16())
+        .map(row_layout)
         .when(a11y, |d| {
             d.child(crate::a11y::described_scope(title.clone(), spoken))
         })

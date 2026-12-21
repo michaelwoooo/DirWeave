@@ -1,6 +1,7 @@
 //! Generates Arke's icons:
 //!
-//!   cargo run -p genicon
+//!   cargo run -p genicon -- dirweave   (standalone Windows assets)
+//!   cargo run -p genicon   (upstream assets)
 //!
 //! Reads `crates/app/assets/brand/arke.svg` (large sizes, detailed) and `arke-small.svg` (40 px
 //! and below: solid, no gradients or shadows, aligned to a 32 px grid so the taskbar and
@@ -73,8 +74,13 @@ fn main() {
         let svg = std::fs::read(root.join(name)).expect("read SVG");
         usvg::Tree::from_data(&svg, &usvg::Options::default()).expect("parse SVG")
     };
-    let tree = load("arke.svg");
-    let small = load("arke-small.svg");
+    let brand = if args.first().map(String::as_str) == Some("dirweave") {
+        "dirweave"
+    } else {
+        "arke"
+    };
+    let tree = load(&format!("{brand}.svg"));
+    let small = load(&format!("{brand}-small.svg"));
 
     let mut dir = ico::IconDir::new(ico::ResourceType::Icon);
     for size in ICO_SIZES {
@@ -82,19 +88,25 @@ fn main() {
         let image = ico::IconImage::from_rgba_data(size, size, straight_rgba(&pixmap));
         dir.add_entry(ico::IconDirEntry::encode(&image).expect("encode icon"));
     }
-    let file = std::fs::File::create(root.join("arke.ico")).expect("write arke.ico");
-    dir.write(file).expect("write arke.ico");
+    let file =
+        std::fs::File::create(root.join(format!("{brand}.ico"))).expect("write application icon");
+    dir.write(file).expect("write application icon");
 
     // In-app marks at 2x: the sidebar's 16 px mark uses the small design, the About page's 48 px
     // mark the detailed one.
-    for (name, source, size) in [("arke-32.png", &small, 32), ("arke-96.png", &tree, 96)] {
+    for (name, source, size) in [
+        (format!("{brand}-32.png"), &small, 32),
+        (format!("{brand}-96.png"), &tree, 96),
+    ] {
         let png = render(source, size);
         let image = ico::IconImage::from_rgba_data(size, size, straight_rgba(&png));
         let file = std::fs::File::create(root.join(name)).expect("write PNG");
         image.write_png(file).expect("write PNG");
     }
-    installer_images(&tree);
-    linux_icons(&tree);
+    if brand == "arke" {
+        installer_images(&tree);
+        linux_icons(&tree);
+    }
     println!("generated {}", root.display());
 }
 

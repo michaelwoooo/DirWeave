@@ -111,8 +111,20 @@ pub const PORTABLE_DATA_DIR: &str = "data";
 /// a file Explorer shows without its extension).
 const PORTABLE_MARKERS: [&str; 2] = ["portable", "portable.txt"];
 
-/// The `data` folder next to `arke.exe` when this copy is portable, `None` otherwise. Found on
-/// the first call.
+/// Identifies the NSIS installation, which uses the same executable as the portable build.
+pub const DIRWEAVE_UNINSTALLER: &str = "Uninstall-DirWeave.exe";
+
+fn standalone_dir(dir: &Path, local: Option<PathBuf>) -> PathBuf {
+    if dir.join(DIRWEAVE_UNINSTALLER).is_file()
+        && let Some(local) = local
+    {
+        return local.join("DirWeave");
+    }
+    dir.join("DirWeave.data")
+}
+
+/// Isolated data root. Both DirWeave editions keep Arke's shell registration and
+/// service management off; only the loose executable travels with its data.
 pub fn portable_dir() -> Option<&'static Path> {
     static PORTABLE: OnceLock<Option<PathBuf>> = OnceLock::new();
     PORTABLE
@@ -121,7 +133,7 @@ pub fn portable_dir() -> Option<&'static Path> {
             let dir = exe.parent()?;
             // A standalone build must not adopt another portable copy's existing `data`.
             if cfg!(feature = "standalone") {
-                Some(dir.join("Arke-Classic.data"))
+                Some(standalone_dir(dir, local_root()))
             } else {
                 detect_portable(dir)
             }
@@ -263,8 +275,18 @@ mod tests {
     /// changes the process's environment.
     #[test]
     fn files_sit_under_their_roots() {
+        let expected = if cfg!(feature = "standalone") {
+            let exe = std::env::current_exe().unwrap();
+            let profile = exe.parent().unwrap().join("DirWeave.data");
+            assert_eq!(roaming_dir(), Some(profile.clone()));
+            assert_eq!(local_dir(), Some(profile.clone()));
+            assert_eq!(cache_dir(), Some(profile));
+            "DirWeave.data"
+        } else {
+            APP_DIR
+        };
         if let Some(dir) = roaming_dir() {
-            assert_eq!(dir.file_name().and_then(|n| n.to_str()), Some(APP_DIR));
+            assert_eq!(dir.file_name().and_then(|n| n.to_str()), Some(expected));
             assert_eq!(settings_file(), Some(dir.join("settings.json")));
             assert_eq!(known_hosts_file(), Some(dir.join("known_hosts")));
             assert_eq!(roaming_file("shelf.json"), Some(dir.join("shelf.json")));
@@ -278,7 +300,7 @@ mod tests {
             assert_eq!(log_file(), None);
         }
         if let Some(dir) = cache_dir() {
-            assert_eq!(dir.file_name().and_then(|n| n.to_str()), Some(APP_DIR));
+            assert_eq!(dir.file_name().and_then(|n| n.to_str()), Some(expected));
             assert_eq!(index_cache_file(), Some(dir.join("index.bin")));
             assert_eq!(menu_icons_file(), Some(dir.join("menu-icons.bin")));
             assert_eq!(menu_learned_file(), Some(dir.join("menu-learned.json")));
@@ -293,6 +315,23 @@ mod tests {
         if cfg!(windows) {
             assert_eq!(cache_dir(), local_dir());
         }
+    }
+
+    #[test]
+    fn dirweave_installer_keeps_the_profile_outside_the_application_folder() {
+        let exe = tempfile::tempdir().unwrap();
+        let dir = exe.path();
+        let local = dir.join("local");
+        assert_eq!(
+            standalone_dir(dir, Some(local.clone())),
+            dir.join("DirWeave.data")
+        );
+        std::fs::write(dir.join(DIRWEAVE_UNINSTALLER), "").unwrap();
+        assert_eq!(
+            standalone_dir(dir, Some(local.clone())),
+            local.join("DirWeave")
+        );
+        assert_eq!(standalone_dir(dir, None), dir.join("DirWeave.data"));
     }
 
     /// Portable mode is a `data` folder or a marker file next to the exe; nothing is created.

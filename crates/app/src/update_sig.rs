@@ -13,9 +13,8 @@
 
 use minisign_verify::{PublicKey, Signature};
 
-/// Arke's update keys (minisign public keys). While a key is being replaced, the old and the new
-/// one are both here for a few releases.
-const KEYS: [&str; 1] = ["RWTaWSr3SFSSunIocrKdQcaM3w3q2qEHs+gw6rfwWnfmm41uuixOzGNm"];
+/// Only the public half of the DirWeave update identity belongs in the repository.
+const KEYS: [&str; 1] = [env!("DIRWEAVE_UPDATE_KEY")];
 
 /// Why a download wasn't accepted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
@@ -173,6 +172,15 @@ pub(crate) mod tests {
 
     #[test]
     fn the_built_in_key_is_a_key() {
+        if KEYS == [""] {
+            assert!(crate::build_info::RELEASES_REPO.is_empty());
+            let signed = TestKey::new().sign(b"test", "test", "1.0.0");
+            assert_eq!(
+                verify(b"test", &signed, "test", "1.0.0"),
+                Err(SigError::Invalid)
+            );
+            return;
+        }
         assert!(KEYS.iter().all(|k| PublicKey::from_base64(k).is_ok()));
     }
 
@@ -201,6 +209,31 @@ pub(crate) mod tests {
                 "{asset}"
             );
             checked.push(asset.to_owned());
+        }
+        if cfg!(all(windows, feature = "standalone")) {
+            assert_eq!(
+                crate::build_info::RELEASES_REPO,
+                crate::build_info::DIRWEAVE_REPO
+            );
+            assert_eq!(version, crate::build_info::VERSION);
+            assert_eq!(
+                crate::build_info::built_channel(),
+                Some(crate::build_info::Channel::Stable)
+            );
+            assert_eq!(checked.len(), 6);
+            for suffix in [
+                "x64-Setup.exe",
+                "x64-Portable.exe",
+                "Source.zip",
+                "notes.md",
+                "changelog.zh-CN.md",
+                "changelog.zh-TW.md",
+            ] {
+                assert!(
+                    checked.contains(&format!("DirWeave-{version}-{suffix}")),
+                    "missing signed {suffix}"
+                );
+            }
         }
         assert!(!checked.is_empty(), "no .minisig in {}", dir.display());
         // Every exe an update could install is signed.

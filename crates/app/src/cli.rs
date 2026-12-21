@@ -50,7 +50,7 @@ pub(crate) struct Args {
 /// packaging tests run to see that the program starts on a system.
 pub(crate) const VERSION_ARG: &str = "--version";
 
-/// What [`VERSION_ARG`] does: `arke 0.12.2 (1a2b3c4d)`.
+/// What [`VERSION_ARG`] does: `DirWeave 0.12.2 (1a2b3c4d)`.
 pub(crate) fn print_version() -> std::process::ExitCode {
     // A GUI program has no console of its own: write to the one it was started from.
     crate::bench_index::console::attach();
@@ -63,9 +63,9 @@ pub(crate) fn print_version() -> std::process::ExitCode {
 
 fn version_line(version: &str, commit: &str) -> String {
     if commit.is_empty() {
-        format!("arke {version}\n")
+        format!("DirWeave {version}\n")
     } else {
-        format!("arke {version} ({commit})\n")
+        format!("DirWeave {version} ({commit})\n")
     }
 }
 
@@ -289,9 +289,9 @@ mod arg_tests {
     fn the_version_line_names_the_commit_when_known() {
         assert_eq!(
             version_line("0.12.2", "1a2b3c4d"),
-            "arke 0.12.2 (1a2b3c4d)\n"
+            "DirWeave 0.12.2 (1a2b3c4d)\n"
         );
-        assert_eq!(version_line("0.13.0-rc.1", ""), "arke 0.13.0-rc.1\n");
+        assert_eq!(version_line("0.13.0-rc.1", ""), "DirWeave 0.13.0-rc.1\n");
     }
 
     #[test]

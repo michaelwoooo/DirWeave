@@ -93,7 +93,12 @@ fn layout_profiles_switch_from_the_keyboard_without_leaking_undo(cx: &mut TestAp
     settle(cx);
     assert_eq!(current(cx).layout_profiles.active, LayoutProfile::Classic);
     assert!(drawn(cx, "tab-strip"));
+    let classic = Snapshot::of(&current(cx));
+    assert!(layout::is_all_builtin(&current(cx)));
+    change_everywhere(cx);
+    assert!(!layout::is_all_builtin(&current(cx)));
     click(cx, "settings-layout-reset");
+    assert_eq!(Snapshot::of(&current(cx)), classic);
     assert!(drawn(cx, "settings-layout-undo"));
     click(cx, "layout-profile");
     cx.simulate_keystrokes("up enter");

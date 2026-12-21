@@ -1,5 +1,6 @@
 // Windows resources: icon (GPUI uses resource 1 for the window and taskbar) and version info.
 // Template: build.rs fills in @...@ and compiles the result from OUT_DIR.
+#pragma code_page(65001)
 #include <winver.h>
 
 1 ICON "@ICON@"
@@ -14,12 +15,13 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "CompanyName", "Arke contributors"
-      VALUE "FileDescription", "Arke"
+      VALUE "CompanyName", "@AUTHOR@"
+      VALUE "FileDescription", "DirWeave"
       VALUE "FileVersion", "@VERSION@"
-      VALUE "InternalName", "arke"
-      VALUE "OriginalFilename", "arke.exe"
-      VALUE "ProductName", "Arke"
+      VALUE "InternalName", "DirWeave"
+      VALUE "OriginalFilename", "DirWeave.exe"
+      VALUE "ProductName", "DirWeave"
+      VALUE "LegalCopyright", "DirWeave © 2026 @AUTHOR@; Arke © 2026 Koimsurai"
       VALUE "ProductVersion", "@VERSION@"
     END
   END
