@@ -432,7 +432,7 @@ impl Explorer {
 
     /// Why Contents can't be used here: whole-PC search only knows names, and elsewhere see
     /// [`no_contents`].
-    fn contents_unavailable(&self) -> Option<Cow<'static, str>> {
+    pub(super) fn contents_unavailable(&self) -> Option<Cow<'static, str>> {
         if self.scope() == Scope::Computer {
             Some(t!("filter.contents_unavailable"))
         } else {
@@ -535,14 +535,12 @@ impl Explorer {
         cx.notify();
     }
 
-    /// The Filters section of the panel: heading (with Clear filters), the three dropdowns and the
-    /// Contents switch. `cursor` is the keyboard position while the panel has focus.
-    pub(super) fn render_filter_section(
+    pub(super) fn clear_filters_action(
         &self,
         cursor: Option<PanelItem>,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let clear = self.any_filter().then(|| {
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        self.any_filter().then(|| {
             let at = cursor == Some(PanelItem::ClearFilters);
             crate::components::Button::new("filter-clear-all", t!("filter.clear_all").into_owned())
                 .variant(crate::components::ButtonVariant::Subtle)
@@ -555,8 +553,19 @@ impl Explorer {
                 .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
                     this.clear_filters(window, cx);
                 }))
-                .into_any_element()
-        });
+        })
+    }
+
+    /// The Filters section of the panel: heading (with Clear filters), the three dropdowns and the
+    /// Contents switch. `cursor` is the keyboard position while the panel has focus.
+    pub(super) fn render_filter_section(
+        &self,
+        cursor: Option<PanelItem>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let clear = self
+            .clear_filters_action(cursor, cx)
+            .map(IntoElement::into_any_element);
         let buttons = FACETS.map(|facet| {
             let at = cursor == Some(PanelItem::Filter(facet));
             self.filter_button(facet, at, cx)
@@ -586,9 +595,6 @@ impl Explorer {
         let set = value.is_some();
         let open = self.panel.menu == Some(facet);
         let name = facet_name(facet).into_owned();
-        let spoken = value
-            .clone()
-            .unwrap_or_else(|| any_label(facet).into_owned());
         let remove = value.as_ref().map(|v| {
             let label = t!("filter.remove_named", name = format!("{name}: {v}")).into_owned();
             crate::components::IconButton::new(
@@ -609,18 +615,7 @@ impl Explorer {
                 this.set_facet(facet, None, window, cx);
             }))
         });
-        div()
-            .id(facet_id(facet))
-            .a11y_combo_named(name.clone(), spoken, open)
-            .a11y_open_close(open, cx.entity().downgrade(), move |this, window, cx| {
-                this.toggle_filter_menu(facet, true, window, cx);
-            })
-            .when(set, |d| d.aria_keyshortcuts("Delete"))
-            .when(
-                at && !open,
-                gpui::StatefulInteractiveElement::aria_active_descendant,
-            )
-            .relative()
+        self.facet_picker(facet, at, value.as_deref(), cx)
             .flex_none()
             .h(theme::h_ctl_md())
             .pl(theme::s_12())
@@ -650,10 +645,6 @@ impl Explorer {
                 })
                 .hover(|s| s.bg(theme::wash_strong()))
             })
-            .child(measure(
-                &self.panel.geometry,
-                Measured::Button(facet_slot(facet)),
-            ))
             .child(div().child(if set { format!("{name}:") } else { name }))
             .when_some(value, |d, v| {
                 d.child(
@@ -667,10 +658,104 @@ impl Explorer {
             })
             .when(!set, |d| d.child(chevron()))
             .children(remove)
+            .into_any_element()
+    }
+
+    /// Both layouts measure the actual hit area, not the text or a surrounding row.
+    fn facet_picker(
+        &self,
+        facet: Facet,
+        at: bool,
+        value: Option<&str>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let open = self.panel.menu == Some(facet);
+        let spoken = value.map_or_else(|| any_label(facet).into_owned(), str::to_owned);
+        div()
+            .id(facet_id(facet))
+            .debug_selector(move || facet_id(facet).to_owned())
+            .a11y_combo_named(facet_name(facet).into_owned(), spoken, open)
+            .a11y_open_close(open, cx.entity().downgrade(), move |this, window, cx| {
+                this.toggle_filter_menu(facet, true, window, cx);
+            })
+            .when(value.is_some(), |d| d.aria_keyshortcuts("Delete"))
+            .when(
+                at && !open,
+                gpui::StatefulInteractiveElement::aria_active_descendant,
+            )
+            .relative()
+            .child(measure(
+                &self.panel.geometry,
+                Measured::Button(facet_slot(facet)),
+            ))
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 this.toggle_filter_menu(facet, e.is_keyboard(), window, cx);
             }))
-            .into_any_element()
+    }
+
+    /// Classic keeps the dropdown affordance when set. The query's token, Delete and
+    /// the first entry of the dropdown can each remove the condition.
+    pub(super) fn classic_facets(
+        &self,
+        cursor: Option<PanelItem>,
+        keyboard: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        use crate::workspace::TooltipBelowExt as _;
+        let choices = FACETS.map(|facet| {
+            let value = self.facet_value(facet);
+            let at = cursor == Some(PanelItem::Filter(facet));
+            let open = self.panel.menu == Some(facet);
+            let name = facet_name(facet);
+            let tip = value
+                .as_ref()
+                .map_or_else(|| name.to_string(), |v| format!("{name}: {v}"));
+            let picker = self
+                .facet_picker(facet, at, value.as_deref(), cx)
+                .w_full()
+                .min_w_0()
+                .h(theme::h_bar())
+                .px(theme::s_8())
+                .flex()
+                .items_center()
+                .gap(theme::s_4())
+                .rounded(theme::r_8())
+                .border_1()
+                .border_color(if open || value.is_some() {
+                    theme::signal_line()
+                } else {
+                    theme::line_strong()
+                })
+                .bg(theme::surface())
+                .when(value.is_some(), |d| {
+                    d.bg(theme::signal_wash()).text_color(theme::signal())
+                })
+                .when(at, |d| d.shadow(theme::focus_ring()))
+                .cursor_pointer()
+                .hover(|s| s.border_color(theme::signal()))
+                .when(self.panel.menu.is_none(), |d| d.tooltip_below(tip))
+                .child(
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .truncate()
+                        .child(value.unwrap_or_else(|| name.into_owned())),
+                )
+                .child(chevron());
+            div()
+                .relative()
+                .flex_1()
+                .min_w_0()
+                .child(picker)
+                .when(open, |d| {
+                    d.children(self.render_filter_menu(keyboard, true, cx))
+                })
+        });
+        div()
+            .flex()
+            .items_center()
+            .gap(theme::s_8())
+            .children(choices)
     }
 
     /// Row `ix` of `facet`'s menu (`count` rows): a check on the current choice, `at` the
@@ -683,7 +768,7 @@ impl Explorer {
         focused: bool,
         at: bool,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
+    ) -> crate::components::DropdownOption {
         crate::components::DropdownOption::new((facet_id(facet), ix), choice.label)
             .selected(choice.selected)
             .highlighted(at)
@@ -692,7 +777,6 @@ impl Explorer {
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 this.pick_menu_choice(facet, ix, window, cx);
             }))
-            .into_any_element()
     }
 
     /// The open filter's menu, placed under its button. Drawn last inside the panel so it covers
@@ -700,73 +784,101 @@ impl Explorer {
     pub(super) fn render_filter_menu(
         &self,
         keyboard: bool,
+        inline: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let facet = self.panel.menu?;
-        let (left, top) = {
+        let (panel, button) = {
             let g = self.panel.geometry.borrow();
-            let (panel, button) = (g.panel?, g.buttons[facet_slot(facet)]?);
-            // Under the button, but not past the panel's right edge (the window edge may be
-            // right there).
-            let room = (panel.size.width - theme::filter_menu_w()).max(gpui::px(0.));
-            (
-                (button.left() - panel.left()).min(room),
-                button.bottom() - panel.top() + theme::s_4(),
-            )
+            (g.panel?, g.buttons[facet_slot(facet)]?)
         };
         let choices = self.menu_choices(facet);
         let count = choices.len();
         let mut rows: Vec<AnyElement> = Vec::with_capacity(count + 1);
         for (ix, choice) in choices.into_iter().enumerate() {
             let at = ix == self.panel.menu_cursor;
-            rows.push(Self::menu_option(
-                facet,
-                ix,
-                count,
-                choice,
-                keyboard && at,
-                self.panel.menu_keys && at,
-                cx,
-            ));
+            rows.push(
+                Self::menu_option(
+                    facet,
+                    ix,
+                    count,
+                    choice,
+                    keyboard && at,
+                    self.panel.menu_keys && at,
+                    cx,
+                )
+                .when(inline, |row| row.h(theme::h_ctl()))
+                .into_any_element(),
+            );
             // "Any …" stands apart from the choices.
             if ix == 0 {
                 rows.push(crate::components::dropdown_divider().into_any_element());
             }
         }
+        let menu = crate::components::Dropdown::new(("filter-menu", facet_slot(facet)), count)
+            .label(facet_name(facet).into_owned())
+            .map(|menu| {
+                if inline {
+                    menu.w(theme::filter_menu_w().min(panel.size.width))
+                } else {
+                    menu.min_w(theme::filter_menu_w())
+                }
+            })
+            .children(rows)
+            .into_div()
+            .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
+                cx.stop_propagation();
+            })
+            // A press anywhere else closes it, like any menu. Its own button is left
+            // to the button's click, which closes it (closing here would reopen it).
+            .on_mouse_down_out({
+                let geometry = Rc::clone(&self.panel.geometry);
+                cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                    let on_button = geometry.borrow().buttons[facet_slot(facet)]
+                        .is_some_and(|b| b.contains(&e.position));
+                    if !on_button && this.panel.menu == Some(facet) {
+                        this.panel.menu = None;
+                        cx.notify();
+                    }
+                })
+            })
+            .with_animation(
+                ("filter-menu-appear", facet_slot(facet)),
+                crate::motion::menu_enter(),
+                crate::motion::fade_in,
+            );
+        if inline {
+            // The inline rows reflow on resize. Anchor to the picker's current
+            // layout, not the previous frame's window coordinates.
+            let target = Bounds::new(
+                gpui::point(Pixels::ZERO, Pixels::ZERO),
+                gpui::size(button.size.width, theme::h_bar()),
+            );
+            return Some(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .child(
+                        gpui::anchored()
+                            .position_mode(gpui::AnchoredPositionMode::Local)
+                            .attach(target, gpui::Anchor::BottomLeft)
+                            .offset(gpui::point(Pixels::ZERO, theme::s_4()))
+                            .snap_to_window_with_margin(theme::s_4())
+                            .child(menu),
+                    )
+                    .into_any_element(),
+            );
+        }
+        // The original panel already floats. Keep the list inside it, under the
+        // button but not past the panel's right edge.
+        let room = (panel.size.width - theme::filter_menu_w()).max(Pixels::ZERO);
         Some(
             div()
                 .absolute()
-                .left(left)
-                .top(top)
-                .child(
-                    crate::components::Dropdown::new(("filter-menu", facet_slot(facet)), count)
-                        .label(facet_name(facet).into_owned())
-                        .min_w(theme::filter_menu_w())
-                        .children(rows)
-                        .into_div()
-                        .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                        })
-                        // A press anywhere else closes it, like any menu. Its own button is left
-                        // to the button's click, which closes it (closing here would reopen it).
-                        .on_mouse_down_out({
-                            let geometry = Rc::clone(&self.panel.geometry);
-                            cx.listener(move |this, e: &MouseDownEvent, _, cx| {
-                                let on_button = geometry.borrow().buttons[facet_slot(facet)]
-                                    .is_some_and(|b| b.contains(&e.position));
-                                if !on_button && this.panel.menu == Some(facet) {
-                                    this.panel.menu = None;
-                                    cx.notify();
-                                }
-                            })
-                        })
-                        // A dropdown's list appears as a menu does: a short fade in place.
-                        .with_animation(
-                            ("filter-menu-appear", facet_slot(facet)),
-                            crate::motion::menu_enter(),
-                            crate::motion::fade_in,
-                        ),
-                )
+                .left((button.left() - panel.left()).min(room))
+                .top(button.bottom() - panel.top() + theme::s_4())
+                .child(menu)
                 .into_any_element(),
         )
     }

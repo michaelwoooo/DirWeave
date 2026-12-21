@@ -102,7 +102,7 @@ impl Workspace {
                 home: self.tab_has_home(ix),
                 page: self.tab_page(ix),
                 panes,
-                other: serde_json::Map::new(),
+                other: self.save_deck(ix),
             });
         }
         let workspace =
@@ -168,7 +168,8 @@ impl Workspace {
                 saved_tab.page,
             );
             let own_name = tab.name.as_deref().filter(|_| tab.pinned);
-            if saved_tab.panes.len() != panes
+            if !self.deck_matches(ix, saved_tab)
+                || saved_tab.panes.len() != panes
                 || have != want
                 || saved_tab.name.as_deref() != own_name
             {

@@ -148,6 +148,18 @@ fn chinese_and_english_find_the_same_setting(cx: &mut TestAppContext) {
     rust_i18n::set_locale("en");
 }
 
+#[gpui::test]
+fn layout_profile_is_found_by_its_reference_and_classic_name(cx: &mut TestAppContext) {
+    let (_ws, cx) = settings_window(cx);
+    let want = (1, t!("settings.layout_profile").into_owned());
+    for query in ["XYplorer", "Classic"] {
+        let found = search(cx, query);
+        assert!(found.contains(&want), "{query:?} finds it: {found:?}");
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+    }
+}
+
 /// Someone whose pictures don't show on a NAS (#1387, #1317) looks for the setting by what they
 /// have: a NAS, a share, a mapped network drive.
 #[gpui::test]
@@ -234,6 +246,7 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
                 "settings.font",
                 "settings.ui_scale",
                 "settings.list_density",
+                "settings.layout_profile",
                 "settings.layout",
             ],
         ),

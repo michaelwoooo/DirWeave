@@ -411,6 +411,17 @@ impl Workspace {
         let Some(now) = self.stop(window, cx) else {
             return false;
         };
+        if forward
+            && matches!(now, Stop::List(_))
+            && let Some(peer) = self.classic_peer(self.active)
+            && crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .classic_tab_switch
+        {
+            self.activate(peer, window, cx);
+            return true;
+        }
         // The Home page's sections are stops of their own.
         if now == Stop::List(0) && self.home_open() && self.home_tab_section(forward, cx) {
             return true;

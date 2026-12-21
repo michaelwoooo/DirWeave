@@ -466,6 +466,7 @@ impl Workspace {
         let first = saved.panes.first()?.clone();
         let at = self.tabs.len();
         let ix = self.insert_tab(first, at, false, window, cx);
+        self.restore_deck(ix, saved);
         if let Some(second) = saved.panes.get(1) {
             self.split(ix, second.clone(), window, cx);
         }

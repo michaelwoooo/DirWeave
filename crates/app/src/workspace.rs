@@ -27,6 +27,9 @@ use crate::settings::{SettingsStore, TabLayout};
 use crate::theme::{self, UiFont as _};
 
 mod arrange;
+mod classic;
+mod classic_bar;
+mod classic_status;
 mod dialogs;
 mod drag_watch;
 mod edit_layout;
@@ -200,6 +203,7 @@ struct Pane {
 }
 
 struct Tab {
+    classic_right: bool,
     /// Stable identity across reorders.
     id: u64,
     /// One pane normally, two in dual pane.
@@ -247,6 +251,7 @@ impl Tab {
     fn new(pane: Pane) -> Self {
         Self {
             id: tabdrag::next_tab_id(),
+            classic_right: false,
             panes: vec![pane],
             active_pane: 0,
             ratio: 0.5,
@@ -470,6 +475,8 @@ pub(crate) struct Workspace {
     tab_layout: Rc<std::cell::RefCell<tabmove::TabLayoutCache>>,
     /// Tabs on top: the strip's scroll and hover (`tabstrip.rs` keeps it).
     strip: tabstrip::Strip,
+    decks: classic::Decks,
+    classic_bar: Option<classic_bar::Bar>,
     /// The layout editor while it is open (`edit_layout.rs`).
     edit: Option<edit_layout::Editor>,
     /// Redraws when the shared state the window draws from changes (any window may change it):
@@ -649,7 +656,15 @@ impl Workspace {
         });
         // Repaint when settings change (pins, favorites, tab layout, ...).
         let store = SettingsStore::global(cx);
-        let settings = cx.observe_in(&store, window, |this: &mut Self, store, window, cx| {
+        let mut profile = store.read(cx).settings.layout_profiles.active;
+        let settings = cx.observe_in(&store, window, move |this: &mut Self, store, window, cx| {
+            let active = store.read(cx).settings.layout_profiles.active;
+            if profile != active {
+                // The outgoing profile already captured live edits. Esc must not replay its
+                // snapshot over a profile selected in a different window.
+                profile = active;
+                this.end_layout_edit(true, window, cx);
+            }
             this.sync_look(window, cx);
             this.start_from_settings(&store, window, cx);
             this.sync_nav_buttons(cx);
@@ -706,6 +721,8 @@ impl Workspace {
             tab_drag: tabdrag::TabDrag::default(),
             tab_layout: Rc::default(),
             strip: tabstrip::Strip::default(),
+            decks: classic::Decks::default(),
+            classic_bar: None,
             edit: None,
             _redraw: redraw,
             last_viewport_width: crate::theme::scaled_px(1200.),

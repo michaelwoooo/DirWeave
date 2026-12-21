@@ -10,9 +10,140 @@ use rust_i18n::t;
 use super::rows::{icon_col, set, sub_row, sub_row_with, two_controls};
 use super::{Page, SettingsEvent, SettingsPanel};
 use crate::a11y::A11yExt as _;
+use crate::assets::Icon;
 use crate::components::Button;
 use crate::layout::{self, Area, Item};
+use crate::settings::{FileColors, LayoutProfile, PaneTone, Settings};
 use crate::theme;
+
+pub(super) fn profile(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    let options = [
+        (LayoutProfile::Arke, std::borrow::Cow::Borrowed("Arke")),
+        (LayoutProfile::Classic, t!("settings.profile_classic")),
+        (LayoutProfile::Custom, t!("settings.custom")),
+    ];
+    super::rows::card(
+        Icon::TabsTop,
+        t!("settings.layout_profile"),
+        Some(t!("settings.layout_profile_desc")),
+        super::rows::choice(
+            "layout-profile",
+            &options,
+            p.s.layout_profiles.active,
+            Settings::select_layout_profile,
+            p.ui,
+        ),
+    )
+}
+
+pub(super) fn classic_chrome(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row_with(
+        t!("settings.classic_chrome"),
+        None,
+        super::rows::switch("classic-chrome", p.s.classic_chrome, |s| {
+            s.classic_chrome = !s.classic_chrome
+        }),
+    )
+}
+
+pub(super) fn classic_menu(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row_with(
+        t!("settings.classic_menu"),
+        None,
+        super::rows::switch("classic-menu", p.s.classic_menu, |s| {
+            s.classic_menu = !s.classic_menu
+        }),
+    )
+}
+
+pub(super) fn classic_toolbar(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row_with(
+        t!("a11y.toolbar"),
+        None,
+        super::rows::switch("classic-toolbar", p.s.classic_toolbar, |s| {
+            s.classic_toolbar = !s.classic_toolbar
+        }),
+    )
+}
+
+pub(super) fn classic_numbers(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row_with(
+        t!("settings.classic_numbers"),
+        None,
+        super::rows::switch("classic-numbers", p.s.classic_numbers, |s| {
+            s.classic_numbers = !s.classic_numbers
+        }),
+    )
+}
+
+pub(super) fn classic_dividers(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row_with(
+        t!("settings.classic_dividers"),
+        None,
+        super::rows::switch("classic-dividers", p.s.classic_dividers, |s| {
+            s.classic_dividers = !s.classic_dividers
+        }),
+    )
+}
+
+pub(super) fn classic_hover(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row_with(
+        t!("settings.classic_hover"),
+        Some(t!("settings.classic_hover_hint")),
+        super::rows::switch("classic-hover", p.s.classic_hover, |s| {
+            s.classic_hover = !s.classic_hover
+        }),
+    )
+}
+
+pub(super) fn classic_tab_switch(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row_with(
+        t!("settings.classic_tab_switch"),
+        Some(t!("settings.classic_keys")),
+        super::rows::switch("classic-tab-switch", p.s.classic_tab_switch, |s| {
+            s.classic_tab_switch = !s.classic_tab_switch
+        }),
+    )
+}
+
+pub(super) fn classic_colors(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row_with(
+        t!("settings.classic_colors"),
+        None,
+        super::rows::choice(
+            "classic-colors",
+            &[
+                (FileColors::Off, t!("onboarding.off")),
+                (FileColors::Types, t!("settings.classic_types")),
+                (FileColors::Modified, t!("settings.classic_modified")),
+                (FileColors::Highlight, t!("settings.classic_highlight")),
+            ],
+            p.s.classic_colors,
+            |s, v| s.classic_colors = v,
+            p.ui,
+        ),
+    )
+}
+
+pub(super) fn classic_tone(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    sub_row_with(
+        t!("settings.classic_tone"),
+        None,
+        super::rows::choice(
+            "classic-tone",
+            &[
+                (PaneTone::Sides, t!("settings.classic_sides")),
+                (PaneTone::Copper, t!("settings.classic_copper")),
+                (PaneTone::Blue, t!("accent.blue")),
+                (PaneTone::Green, t!("accent.green")),
+                (PaneTone::Gray, t!("settings.theme_gray")),
+            ],
+            p.s.classic_tone,
+            |s, v| s.classic_tone = v,
+            p.ui,
+        ),
+    )
+}
 
 /// The areas whose hidden items are listed, in the order the menus list them.
 const AREAS: [Area; 3] = [Area::Nav, Area::PaneBar, Area::Sidebar];

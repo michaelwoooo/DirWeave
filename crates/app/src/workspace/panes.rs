@@ -197,10 +197,23 @@ impl Workspace {
     /// Before paint, gives each pane its layout info (split, active, the other side's folder).
     pub(super) fn sync_panes(&mut self, cx: &mut Context<Self>) {
         let tab = &self.tabs[self.active];
-        let split = tab.is_split();
+        let pair = self.classic_pair();
+        let sides: Vec<_> = match pair {
+            Some(indices) => indices.map(|ix| &self.tabs[ix].panes[0]).to_vec(),
+            None => tab.panes.iter().collect(),
+        };
+        let active_side = pair.map_or(tab.active_pane, |indices| {
+            usize::from(self.active == indices[1])
+        });
+        let ratio = if pair.is_some() {
+            self.decks.ratio
+        } else {
+            tab.ratio
+        };
+        let split = sides.len() == 2;
         // A side showing Home (#1031) has no folder in sight to preview or to send items to.
         let home = |i: usize| {
-            tab.panes
+            sides
                 .get(i)
                 .is_some_and(|p| self.home_of(p.view.entity_id()).is_some())
         };
@@ -209,16 +222,16 @@ impl Workspace {
         // then: it would only say so, in a panel taking room from the columns (#806).
         let active = tab.view().read(cx);
         let shared = if split
-            && !home(tab.active_pane)
+            && !home(active_side)
             && active.display.preview_pane
             && !active.columns_active()
         {
-            let mins = [0, 1].map(|i| tab.panes[i].view.read(cx).bare_list_width());
-            let wants = [0, 1].map(|i| tab.panes[i].view.read(cx).comfy_list_width());
+            let mins = [0, 1].map(|i| sides[i].view.read(cx).bare_list_width());
+            let wants = [0, 1].map(|i| sides[i].view.read(cx).comfy_list_width());
             crate::explorer::shared_preview(
                 self.last_viewport_width,
                 self.panes_width_hint(),
-                tab.ratio,
+                ratio,
                 mins,
                 wants,
                 crate::prefs::preview_width(),
@@ -227,33 +240,33 @@ impl Workspace {
             None
         };
         let reserve = shared.map_or(px(0.), crate::explorer::SharedPreview::reserve);
-        let paths: Vec<Option<PathBuf>> = tab
-            .panes
+        let paths: Vec<Option<PathBuf>> = sides
             .iter()
             .map(|p| p.view.read(cx).current_path().map(Path::to_path_buf))
             .collect();
-        let last = tab.panes.len() - 1;
-        for (i, pane) in tab.panes.iter().enumerate() {
+        let last = sides.len() - 1;
+        for (i, pane) in sides.iter().enumerate() {
             let info = PaneInfo {
                 split,
-                active: i == tab.active_pane,
+                active: i == active_side,
+                right: if split { i == 1 } else { tab.classic_right },
                 peer: if split && !home(1 - i.min(1)) {
                     paths[1 - i.min(1)].clone()
                 } else {
                     None
                 },
                 synced: split && tab.synced && !tab.pinned,
-                syncable: split && !tab.pinned,
+                syncable: pair.is_none() && split && !tab.pinned,
                 comparing: split && tab.compare.is_some(),
-                pair_toggles: split && i == last,
+                pair_toggles: pair.is_none() && split && i == last,
                 share: match (split, i) {
                     (false, _) => 1.,
-                    (true, 0) => tab.ratio,
-                    (true, _) => 1. - tab.ratio,
+                    (true, 0) => ratio,
+                    (true, _) => 1. - ratio,
                 },
                 reserve,
                 trailing: shared.is_some() && i == last,
-                preview_host: shared.filter(|_| i == tab.active_pane),
+                preview_host: shared.filter(|_| i == active_side),
             };
             pane.view.update(cx, |e, cx| e.set_pane_info(info, cx));
         }
@@ -267,10 +280,20 @@ impl Workspace {
             .shared_preview
             .map_or(px(0.), crate::explorer::SharedPreview::reserve);
         let width = window.viewport_size().width - theme::sidebar_width() - reserve;
-        let ratio = (x - theme::sidebar_width()) / width;
-        let min = (pane_min() / width).min(0.5);
-        self.tabs[self.active].ratio = ratio.clamp(min, 1. - min);
-        cx.notify();
+        if width > px(0.) {
+            let ratio = (x - theme::sidebar_width()) / width;
+            let min = (pane_min() / width).min(0.5);
+            self.set_pane_ratio(ratio.clamp(min, 1. - min));
+            cx.notify();
+        }
+    }
+
+    fn set_pane_ratio(&mut self, ratio: f32) {
+        if self.classic_dual() {
+            self.decks.ratio = ratio;
+        } else {
+            self.tabs[self.active].ratio = ratio;
+        }
     }
 
     /// The title row (search box, window buttons) over the tab's panes. The active pane draws it,
@@ -279,14 +302,41 @@ impl Workspace {
     /// search is in each pane's path box.
     /// A side showing Home has Home's title row while it is the active one (#1031).
     pub(super) fn render_panes(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let home_row = self.home_title_row(window, cx);
-        let title_row = home_row.or_else(|| {
+        let classic = self.classic_window(cx);
+        let title_row = (!classic).then(|| self.folder_title(window, cx)).flatten();
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .children(title_row)
+            .when(!self.classic_dual(), |d| {
+                d.children(self.tab_strip_under_bar(window, cx))
+            })
+            .child(self.render_pane_area(window, cx))
+            .into_any_element()
+    }
+
+    pub(super) fn folder_title(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.home_title_row(window, cx).or_else(|| {
             if Self::tabs_in_title(cx) {
                 return None;
             }
             let view = self.active_view().clone();
             let title = self.title_layout.clone();
-            let row = view.update(cx, |e, cx| e.render_title_row(&title, window, cx));
+            let classic = self.classic_window(cx);
+            let row = view.update(cx, |e, cx| {
+                if classic {
+                    e.render_classic_title(&title, window, cx)
+                } else {
+                    e.render_title_row(&title, window, cx)
+                }
+            });
             // Without the sidebar's column (`theme::sidebar_gone`), the row starts with what its
             // top row had: the mark and Settings.
             if !theme::sidebar_gone() {
@@ -301,24 +351,15 @@ impl Workspace {
                     .child(div().flex_1().min_w_0().child(row))
                     .into_any_element(),
             )
-        });
-        div()
-            .flex()
-            .flex_col()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .children(title_row)
-            .children(self.tab_strip_under_bar(window, cx))
-            .child(self.render_pane_area(window, cx))
-            .into_any_element()
+        })
     }
 
     fn render_pane_area(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let tab = &self.tabs[self.active];
         // While the layout editor is open a split tab shows both panes, the other one faded
         // (`edit_layout.rs`): one pane bar is arranged for both, and both draw it.
-        if !tab.is_split() {
+        let pair = self.classic_pair();
+        if !tab.is_split() && pair.is_none() {
             return div()
                 .flex_1()
                 .min_h_0()
@@ -352,7 +393,7 @@ impl Workspace {
             }))
             // Double click resets to 50/50.
             .on_double_click(cx.listener(|this, _: &MouseDownEvent, _, cx| {
-                this.tabs[this.active].ratio = 0.5;
+                this.set_pane_ratio(0.5);
                 cx.notify();
             }))
             .on_drag(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
@@ -384,12 +425,32 @@ impl Workspace {
             )
         });
         // A side showing Home draws it in its place; the other side stays (#1031).
-        let left = self
-            .render_home_side(0, window, cx)
-            .unwrap_or_else(|| tab.panes[0].view.clone().into_any_element());
-        let right = self
-            .render_home_side(1, window, cx)
-            .unwrap_or_else(|| tab.panes[1].view.clone().into_any_element());
+        let (left, right, ratio) = if let Some([left, right]) = pair {
+            let column = |ix: usize, cx: &mut Context<Self>| {
+                div()
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .child(self.classic_strip(ix, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_1()
+                            .min_h_0()
+                            .child(self.tabs[ix].view().clone()),
+                    )
+                    .into_any_element()
+            };
+            (column(left, cx), column(right, cx), self.decks.ratio)
+        } else {
+            let left = self
+                .render_home_side(0, window, cx)
+                .unwrap_or_else(|| tab.panes[0].view.clone().into_any_element());
+            let right = self
+                .render_home_side(1, window, cx)
+                .unwrap_or_else(|| tab.panes[1].view.clone().into_any_element());
+            (left, right, tab.ratio)
+        };
         div()
             .relative()
             .flex()
@@ -399,12 +460,16 @@ impl Workspace {
             .child(
                 div()
                     .h_full()
-                    .w((self.panes_width_hint() - reserve) * tab.ratio)
+                    .w((self.panes_width_hint() - reserve) * ratio)
                     .flex_none()
                     .child(left),
             )
             .child(gutter)
-            .child(self.render_split_right(tab, right, window))
+            .child(if pair.is_some() {
+                div().h_full().flex_1().min_w_0().child(right)
+            } else {
+                self.render_split_right(tab, right, window)
+            })
             .children(shared)
             .into_any_element()
     }
@@ -426,6 +491,9 @@ impl Workspace {
 
     /// While dragging a tab over the content area, the right half is a drop zone for split view (Arc's split gesture).
     pub(super) fn render_split_drop_zone(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if self.classic_dual() {
+            return None;
+        }
         let from = self.tab_drag.tab?;
         let into = self.active;
         if from == into

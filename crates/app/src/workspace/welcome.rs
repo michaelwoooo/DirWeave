@@ -1,11 +1,12 @@
 //! The welcome page: on the very first run it is the first tab, with what most people want
 //! already picked and listed as a summary, and one "Get started" that applies it all; the tab
-//! then turns into Home in place.
+//! then turns into Home in place, or shows the folder underneath for Classic's two panes.
 //!
-//! The choices are the ones the setup guide used to ask for in four steps, now four sections
+//! The first run offers Arke and Classic above the summary. The other choices are the ones the
+//! setup guide used to ask for in four steps, now four sections
 //! that "Customize" unfolds on the same page (a summary cell unfolds them at its section):
 //!
-//! 1. Where you're coming from: File Explorer (picked on a first run), Total/Double Commander,
+//! 1. Where you're coming from: File Explorer, Total/Double Commander,
 //!    Directory Opus/XYplorer, Finder, or Arke as it is; each a preset of existing settings
 //!    (`onboarding.rs`).
 //! 2. The look: theme, background material, list density and where the tabs go, which change as
@@ -50,7 +51,7 @@ use crate::assets::Icon;
 use crate::keynav::KeyStop as _;
 use crate::onboarding::{self, Connect, Item, Source, Takeover};
 use crate::settings::{
-    DarkShade, Density, Material, Settings, SettingsStore, TabLayout, ThemeMode,
+    DarkShade, Density, LayoutProfile, Material, Settings, SettingsStore, TabLayout, ThemeMode,
 };
 use crate::shell::{Place, Shell};
 use crate::theme;
@@ -67,6 +68,7 @@ enum Pins {
 /// Tile groups, one tab stop each.
 #[derive(Clone, Copy)]
 enum Group {
+    Profile,
     Source,
     Theme,
     Material,
@@ -75,7 +77,7 @@ enum Group {
     Takeover,
 }
 
-const GROUPS: usize = 6;
+const GROUPS: usize = 7;
 
 /// The sections "Customize" unfolds, in the order of the summary's cells.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -282,10 +284,25 @@ impl WelcomePage {
         }
     }
 
+    fn resume_classic_tabs(&self, cx: &App) -> bool {
+        self.source.is_none()
+            && SettingsStore::try_global(cx).is_some_and(|store| {
+                let store = store.read(cx);
+                let s = &store.settings;
+                store.first_run
+                    && !s.onboarding_done
+                    && s.layout_profiles.active == LayoutProfile::Classic
+                    && s.start_location == crate::settings::StartLocation::Home
+            })
+    }
+
     /// Get started: writes the preset, the folder handling and the pins in one go, as the
     /// switches in Settings would, and lets the workspace close the page.
     fn start(&mut self, cx: &mut Context<Self>) {
-        let items = self.preset_items();
+        let mut items = self.preset_items();
+        if self.resume_classic_tabs(cx) {
+            items.push(Item::Start(crate::settings::StartLocation::LastSession));
+        }
         let connect = match current(cx) {
             Some(s) => self.connect_now(s),
             None => self.connect_now(&Settings::default()),
@@ -434,8 +451,20 @@ impl Render for WelcomePage {
         // Tab brings the control it moves to into view in this page's scroll.
         crate::keynav::set_view(Some(self.scroll.clone()));
         let mut blocks = Vec::new();
-        if let Some(s) = current(cx) {
-            blocks.push(heading());
+        if let Some(store) = SettingsStore::try_global(cx) {
+            let store = store.read(cx);
+            let s = &store.settings;
+            blocks.push(if store.first_run && !s.onboarding_done {
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(theme::s_12())
+                    .child(heading())
+                    .child(self.profile_picker(s, window, cx))
+                    .into_any_element()
+            } else {
+                heading()
+            });
             blocks.push(self.summary(s, cx));
             blocks.push(self.actions(s, cx));
             if self.customize {
@@ -540,6 +569,45 @@ fn start_button(
 }
 
 impl WelcomePage {
+    fn profile_picker(&self, s: &Settings, window: &Window, cx: &Context<Self>) -> gpui::Div {
+        let profiles = [LayoutProfile::Arke, LayoutProfile::Classic];
+        let labels = [Cow::Borrowed("Arke"), t!("settings.profile_classic")];
+        let page = cx.weak_entity();
+        let on_pick = profiles
+            .iter()
+            .map(|&profile| -> OnPick {
+                let page = page.clone();
+                Rc::new(move |cx| {
+                    if current(cx).is_some_and(|s| s.layout_profiles.active == profile) {
+                        return;
+                    }
+                    set(cx, |s| s.select_layout_profile(profile));
+                    // A pending preset for the previous layout must not overwrite this one on Start.
+                    let _ = page.update(cx, |p, cx| {
+                        p.source = None;
+                        p.tabs_picked = false;
+                        cx.notify();
+                    });
+                })
+            })
+            .collect();
+        labelled(
+            t!("settings.layout_profile"),
+            self.tiles(
+                (
+                    "welcome-profile",
+                    Group::Profile,
+                    t!("settings.layout_profile"),
+                ),
+                (&profiles, &labels),
+                s.layout_profiles.active,
+                on_pick,
+                profile_preview,
+                window,
+            ),
+        )
+    }
+
     /// The four choices as they stand, each a cell that unfolds its section.
     fn summary(&self, s: &Settings, cx: &Context<Self>) -> AnyElement {
         let source = match self.source {
@@ -552,6 +620,10 @@ impl WelcomePage {
                 };
                 (source.label().into_owned(), sub)
             }
+            None if s.layout_profiles.active == LayoutProfile::Classic => (
+                t!("settings.profile_classic").into_owned(),
+                t!("settings.classic_keys").into_owned(),
+            ),
             None => (
                 t!("welcome.source_arke").into_owned(),
                 t!("welcome.source_keep").into_owned(),
@@ -601,7 +673,11 @@ impl WelcomePage {
             }
         };
         let titles = [
-            t!("welcome.sum_source"),
+            if self.source.is_none() && s.layout_profiles.active == LayoutProfile::Classic {
+                t!("settings.layout_profile")
+            } else {
+                t!("welcome.sum_source")
+            },
             t!("welcome.sum_look"),
             t!("welcome.sum_connect"),
             t!(onboarding::SUM_PINS),
@@ -635,7 +711,17 @@ impl WelcomePage {
             }))
             .into_div()
             .aria_expanded(self.customize);
-        let lines = self.will(s);
+        let mut lines = self.will(s);
+        if self.resume_classic_tabs(cx) {
+            lines.push(
+                t!(
+                    "welcome.will_setting",
+                    name = t!("settings.start"),
+                    value = t!("settings.start_session")
+                )
+                .into_owned(),
+            );
+        }
         let will = div()
             .id("welcome-will")
             .debug_selector(|| "welcome-will".to_owned())
@@ -1495,7 +1581,12 @@ impl Workspace {
             return;
         };
         if page.in_place && self.shows(&page.owner) {
-            self.open_home_fresh(false, true, window, cx);
+            if current(cx).is_some_and(Settings::classic) {
+                // Home overlays the folder and would hide both Classic tab strips.
+                self.focus_active(window, cx);
+            } else {
+                self.open_home_fresh(false, true, window, cx);
+            }
             self.pages.welcome_tip = true;
         } else {
             self.leave_welcome(page, window, cx);
@@ -2098,6 +2189,38 @@ fn takeover_preview(takeover: Takeover, (width, height): (f32, f32)) -> gpui::Di
             .child(arrow)
             .child(arke),
     }
+}
+
+fn profile_preview(profile: LayoutProfile, size: (f32, f32)) -> gpui::Div {
+    if profile != LayoutProfile::Classic {
+        return tabs_preview(TabLayout::Vertical, size);
+    }
+    let c = colors();
+    let pane = |ink| {
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .child(div().h(px(5.)).flex_none().bg(ink))
+            .child(
+                paper(c)
+                    .gap(px(2.))
+                    .children((0..3).map(|_| list_row(&[14., 6.], false, c))),
+            )
+    };
+    div()
+        .w(px(size.0))
+        .h(px(size.1))
+        .flex_none()
+        .p(px(4.))
+        .flex()
+        .gap(px(3.))
+        .bg(c.frame)
+        .overflow_hidden()
+        .child(nav_pane(c, true))
+        .child(pane(crate::prefs::classic_pane_color(true, false)))
+        .child(pane(crate::prefs::classic_pane_color(true, true)))
 }
 
 /// Tabs in the sidebar (Arke's own) or on top (like a browser), beside or over a list.

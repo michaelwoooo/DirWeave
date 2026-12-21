@@ -1188,6 +1188,10 @@ pub(crate) trait Shell: Send + Sync + 'static {
     fn expand_env(&self, input: &str) -> String;
     /// Local time for display. Pure.
     fn format_time(&self, time: SystemTime) -> String;
+    /// Short date with the regional long clock, for wide timestamp columns.
+    fn format_time_precise(&self, time: SystemTime) -> String {
+        self.format_time(time)
+    }
     /// Local time with the long date, for the details of one item (the preview pane, Properties).
     /// Pure.
     fn format_time_long(&self, time: SystemTime) -> String {

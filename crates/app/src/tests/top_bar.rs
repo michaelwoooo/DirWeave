@@ -498,6 +498,80 @@ fn the_active_pane_has_a_thin_outline_and_a_faint_tint(cx: &mut TestAppContext) 
     assert!(cx.debug_bounds("active-pane-tint").is_none());
 }
 
+#[gpui::test]
+fn classic_shares_status_but_keeps_both_live_path_bars(cx: &mut TestAppContext) {
+    use crate::settings::{LayoutProfile, SettingsStore};
+
+    let (ws, left, cx) = open_deep(cx, 1600.);
+    let right = split(&ws, &left, cx);
+    let profile = |cx: &mut VisualTestContext, profile| {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(|st| st.select_layout_profile(profile), cx);
+            });
+        });
+        settle(cx);
+    };
+    profile(cx, LayoutProfile::Classic);
+    assert!(cx.debug_bounds("status-row").is_none());
+    assert!(cx.debug_bounds("pane-nav").is_none());
+    assert!(cx.debug_bounds("view-switcher").is_none());
+    let status = bounds(cx, "classic-status");
+    assert!(near(status.size.width, px(1600.), 1.));
+    assert!(bounds(cx, "file-list").bottom() <= status.top() + px(1.));
+    let fill = |view: &Entity<Explorer>, cx: &mut VisualTestContext| {
+        view.update(cx, |e, _| e.path_field_for_test().0)
+    };
+    assert_ne!(fill(&left, cx), fill(&right, cx));
+    let active = ws.update(cx, |ws, _| ws.active_view().clone());
+    let path = active.update(cx, |e, _| e.path_bar_bounds_for_test());
+    // The autocomplete anchor is inside the 1 px border on both edges.
+    let field = bounds(cx, "path-bar");
+    assert!(near(field.size.height, theme::h_ctx(), 1.), "{field:?}");
+    assert!(
+        near(path.size.height + px(2.), field.size.height, 1.),
+        "{path:?}"
+    );
+    // A click just before the recent-locations button edits the pane's own address.
+    press(cx, point(path.right() - theme::s_32(), path.center().y));
+    assert!(super::path_bar::editing_path(cx));
+    cx.simulate_keystrokes("escape");
+    settle(cx);
+    assert!(!super::path_bar::editing_path(cx));
+
+    select(cx, &active, true);
+    let (items, bytes) = if active == left { (3, 3) } else { (2, 1) };
+    let text = active.update(cx, |e, cx| e.status_line(cx).unwrap_or_default());
+    let tree = screen::Screen::read(cx);
+    let visible = tree
+        .with_role("Status")
+        .filter(|node| {
+            node.json()["element_id"]
+                .as_str()
+                .is_some_and(|id| id.contains("\"classic-status\""))
+        })
+        .map(|node| node.label())
+        .collect::<Vec<_>>();
+    assert_eq!(visible, [text.as_str()]);
+    assert!(text.contains(&*tn!("info.items", items)), "{text}");
+    assert!(text.contains(&*tn!("props.n_files", items)), "{text}");
+    assert!(text.contains(&*tn!("props.n_folders", 0)), "{text}");
+    assert!(
+        text.contains(&*t!("props.bytes_only", bytes = bytes)),
+        "{text}"
+    );
+
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.status_chip = false, cx));
+    });
+    settle(cx);
+    assert!(cx.debug_bounds("classic-status").is_none());
+    assert!(bounds(cx, "file-list").bottom() > status.top());
+    profile(cx, LayoutProfile::Arke);
+    assert!(cx.debug_bounds("classic-status").is_none());
+    assert!(cx.debug_bounds("status-row").is_some());
+}
+
 /// #646: the path bar is a field at rest in each pane of a split tab, with the search box's
 /// resting fill and no line. Editing it gives the search box's focused fill and line at the same
 /// place and height, and leaves the other pane's at rest.

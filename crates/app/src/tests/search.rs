@@ -528,6 +528,77 @@ fn content_search_finds_text_inside_documents(cx: &mut TestAppContext) {
     );
 }
 
+/// Classic uses the same live query, but the options stay in flow while typing.
+/// The dropdown alone floats and must follow its control when the rows reflow.
+#[gpui::test]
+fn classic_search_keeps_options_and_submits_to_the_list(cx: &mut TestAppContext) {
+    use crate::explorer::scope::Scope;
+    use crate::settings::{LayoutProfile, SettingsStore};
+    use arke_core::index_query::Facet;
+    use gpui::{px, size};
+
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\work", vec![file("memo.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\work");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\work"));
+    let profile = |cx: &mut VisualTestContext, mode| {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(move |settings| settings.select_layout_profile(mode), cx);
+            });
+        });
+        cx.run_until_parked();
+    };
+    cx.simulate_resize(size(px(1060.), px(800.)));
+    profile(cx, LayoutProfile::Classic);
+    cx.simulate_keystrokes("ctrl-f");
+    cx.run_until_parked();
+    click_drawn(cx, "scope-here");
+    assert_eq!(view.update(cx, |v, _| v.scope()), Scope::Here);
+    click_drawn(cx, "scope-subfolders");
+    cx.simulate_input("memo");
+    cx.run_until_parked();
+    assert_eq!(view.update(cx, |v, _| v.scope()), Scope::Subfolders);
+    let location = cx.debug_bounds("classic-search-location").unwrap();
+    assert!(cx.debug_bounds("scope-group").unwrap().left() >= location.right());
+    let editor = cx.debug_bounds("classic-search-field").unwrap();
+    assert!(editor.right() <= cx.debug_bounds("classic-search-submit").unwrap().left());
+    assert!(editor.size.width > px(760.));
+    click_drawn(cx, "filter-date");
+    assert_eq!(panel_read(cx).2, Some((filter_name(Facet::Date), Some(0))));
+    for width in [1060., 540.] {
+        cx.simulate_resize(size(px(width), px(800.)));
+        cx.run_until_parked();
+        let button = cx.debug_bounds("filter-date").unwrap();
+        let menu = cx.debug_bounds("filter-menu-2").unwrap();
+        assert!(
+            menu.top() >= button.bottom() && menu.right() <= px(width),
+            "width={width}, button={button:?}, menu={menu:?}"
+        );
+        assert!(menu.left() <= button.center().x && menu.right() >= button.center().x);
+    }
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert!(view.update(cx, |v, _| v.facet_value(Facet::Date).is_some()));
+    assert!(cx.debug_bounds("classic-conditions").is_some());
+    click_drawn(cx, "filter-clear-all");
+    assert_eq!(view.update(cx, |v, _| v.query.clone()), "memo");
+    click_drawn(cx, "classic-search-submit");
+    assert!(cx.debug_bounds("classic-search-options").is_none());
+    assert!(view.update(cx, |v, _| v.search.mode && v.query == "memo"));
+    cx.simulate_keystrokes("ctrl-f alt-down");
+    cx.run_until_parked();
+    assert!(panel_read(cx).0);
+    cx.simulate_keystrokes("shift-tab enter");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("classic-search-options").is_none());
+    assert_eq!(view.update(cx, |v, _| v.query.clone()), "memo");
+    click_drawn(cx, "path-search-close");
+    assert!(cx.debug_bounds("classic-search").is_none());
+    profile(cx, LayoutProfile::Arke);
+}
+
 /// The search panel shows the keys that choose each scope under its segments (#1033).
 #[gpui::test]
 fn the_search_panel_shows_the_scope_keys(cx: &mut TestAppContext) {

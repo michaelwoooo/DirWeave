@@ -16,7 +16,9 @@
 //! - A host with nothing to do for [`IDLE`] exits; the next request starts another.
 //!
 //! Transport is one JSON message per line over stdin/stdout; the picture comes back compressed
-//! ([`arke_core::thumb_cache::encode`]) as hex. Only Arke's background loader thread talks to it.
+//! ([`arke_core::thumb_cache::encode`]) as hex. Full PDF pages follow their JSON header as raw
+//! RGBA: thumbnail compression is lossy and hex would double a large page's size. Only background
+//! loaders talk to the host.
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -31,6 +33,9 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use crate::shell::CloudThumb;
+
+mod page;
+pub(crate) use page::pdf_page;
 
 /// Starts arke.exe as a thumbnail host only: no window, no tray, no settings.
 pub(crate) const HOST_ARG: &str = "--thumb-host";
@@ -58,6 +63,8 @@ enum Kind {
     Video,
     /// First page of a PDF, from the Windows PDF renderer.
     Pdf,
+    /// A full preview page fitted to a rectangular box, not a square thumbnail.
+    PdfPage { page: u32, max: (u32, u32) },
     /// A video's or audio file's details, from the property system; no picture.
     Details,
     /// What Windows' thumbnail cache holds of an online-only cloud file, running no thumbnail
@@ -90,7 +97,10 @@ struct Reply {
     /// [`Kind::Cloud`]: the picture is on its way ([`CloudThumb::pending`]).
     #[serde(default)]
     pending: bool,
-    /// [`Kind::Pdf`]: no picture because Windows has no PDF component, not because of the file.
+    /// Only a full PDF preview has a binary payload immediately after this line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    page: Option<page::Page>,
+    /// No picture because Windows has no PDF component, not because of the file.
     #[serde(default)]
     pdf_missing: bool,
 }
@@ -128,8 +138,16 @@ pub(crate) fn run() {
     let mut out = std::io::stdout().lock();
     while let Ok(request) = rx.recv_timeout(IDLE) {
         let mut pending = false;
+        let mut rendered = None;
         let (picture, details, why) = match request.kind {
             Kind::Details => (None, details_of(&request.path), None),
+            Kind::PdfPage { page, max } => match page::Page::render(&request.path, page, max) {
+                Ok(image) => {
+                    rendered = Some(image);
+                    (None, None, None)
+                }
+                Err(why) => (None, None, Some(why)),
+            },
             kind @ (Kind::Cached | Kind::Cloud) => {
                 let cached_only = matches!(kind, Kind::Cached);
                 let made = make_cloud(&request.path, request.max_side, cached_only);
@@ -149,8 +167,8 @@ pub(crate) fn run() {
                 Err(why) => (None, None, Some(why)),
             },
         };
-        let pdf_missing =
-            matches!(request.kind, Kind::Pdf) && why.as_deref() == Some(PDF_MISSING_WHY);
+        let pdf_missing = matches!(request.kind, Kind::Pdf | Kind::PdfPage { .. })
+            && why.as_deref() == Some(PDF_MISSING_WHY);
         let reply = Reply {
             id: request.id,
             picture,
@@ -158,11 +176,17 @@ pub(crate) fn run() {
             why,
             pending,
             pdf_missing,
+            page: rendered,
         };
         let Ok(line) = serde_json::to_string(&reply) else {
             continue;
         };
-        if writeln!(out, "{line}").and_then(|()| out.flush()).is_err() {
+        if writeln!(out, "{line}").is_err()
+            || reply
+                .page
+                .is_some_and(|page| out.write_all(&page.rgba).is_err())
+            || out.flush().is_err()
+        {
             break;
         }
     }
@@ -172,15 +196,10 @@ pub(crate) fn run() {
 fn make(kind: Kind, path: &Path, max_side: u32) -> Result<Thumbnail, String> {
     match kind {
         Kind::Video => crate::platform::sys::make_video_thumbnail(path, max_side),
-        Kind::Pdf => crate::platform::sys::render_pdf_page(path, 0, (max_side, max_side))
-            .map(|r| r.image)
-            .map_err(|e| match &e {
-                crate::shell::PlatformError::Os(os) if os.is_class_not_registered() => {
-                    PDF_MISSING_WHY.to_owned()
-                }
-                _ => format!("the PDF renderer failed: {e}"),
-            }),
-        Kind::Details | Kind::Cached | Kind::Cloud => Err("not a picture request".to_owned()),
+        Kind::Pdf => page::render(path, 0, (max_side, max_side)).map(|r| r.image),
+        Kind::PdfPage { .. } | Kind::Details | Kind::Cached | Kind::Cloud => {
+            Err("not a picture request".to_owned())
+        }
     }
 }
 
@@ -344,19 +363,18 @@ pub(crate) fn pdf_thumbnail(path: &Path, max_side: u32) -> Result<Option<Thumbna
     if PDF_MISSING.load(Ordering::Relaxed) {
         return Ok(None);
     }
-    // A free host if there is one, else wait for one of them in turn.
+    ask(&mut pdf_host(), Kind::Pdf, path, max_side)
+}
+
+/// A free host if there is one, else wait for one of them in turn.
+fn pdf_host() -> parking_lot::MutexGuard<'static, State> {
     for state in &PDF_STATES {
-        if let Some(mut state) = state.get_or_init(Mutex::default).try_lock() {
-            return ask(&mut state, Kind::Pdf, path, max_side);
+        if let Some(state) = state.get_or_init(Mutex::default).try_lock() {
+            return state;
         }
     }
-    let n = PDF_NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % PDF_STATES.len();
-    ask(
-        &mut PDF_STATES[n].get_or_init(Mutex::default).lock(),
-        Kind::Pdf,
-        path,
-        max_side,
-    )
+    let n = PDF_NEXT.fetch_add(1, Ordering::Relaxed) % PDF_STATES.len();
+    PDF_STATES[n].get_or_init(Mutex::default).lock()
 }
 
 /// A video's or audio file's details (frame size, length, bitrate) from the property system, read
@@ -399,7 +417,7 @@ static PDF_MISSING: AtomicBool = AtomicBool::new(false);
 
 /// Windows has no PDF component (a slimmed-down one): from now on no PDF is asked of a host, and
 /// the one line about it is logged here, not once per file (#1729).
-pub(crate) fn note_pdf_missing() {
+fn note_pdf_missing() {
     if !PDF_MISSING.swap(true, Ordering::Relaxed) {
         log::info!("Windows has no PDF component: PDFs get no thumbnail and no preview");
     }
@@ -422,7 +440,7 @@ fn gave_up_note(kind: Kind, path: &Path, why: Option<&str>) -> (String, String) 
         .extension()
         .map_or_default(|e| e.to_string_lossy().to_ascii_lowercase());
     let source = match kind {
-        Kind::Pdf => "the PDF renderer",
+        Kind::Pdf | Kind::PdfPage { .. } => "the PDF renderer",
         Kind::Video | Kind::Details | Kind::Cached | Kind::Cloud => "Windows' thumbnail providers",
     };
     let why = why.unwrap_or("it gave no answer (stalled or crashed)");
@@ -572,12 +590,25 @@ fn spawn() -> std::io::Result<Host> {
     std::thread::Builder::new()
         .name("thumb-host-read".into())
         .spawn(move || {
-            for line in BufReader::new(stdout).lines() {
-                let Ok(line) = line else { break };
+            let mut input = BufReader::new(stdout);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                let Ok(1..) = input.read_line(&mut line) else {
+                    break;
+                };
                 // Anything else on the line (the test harness's own output) is skipped.
-                if let Ok(reply) = serde_json::from_str::<Reply>(&line)
-                    && tx.send(reply).is_err()
+                let Ok(mut reply) = serde_json::from_str::<Reply>(&line) else {
+                    continue;
+                };
+                // A short or invalid payload loses framing. Disconnect so exchange retries
+                // on a fresh process rather than interpreting pixels as the next reply.
+                if let Some(page) = &mut reply.page
+                    && page.read_pixels(&mut input).is_err()
                 {
+                    break;
+                }
+                if tx.send(reply).is_err() {
                     break;
                 }
             }
@@ -705,6 +736,44 @@ pub(crate) mod tests {
         assert!(pdf("b.pdf").unwrap().is_some(), "a new PDF host starts");
     }
 
+    #[test]
+    fn preview_pages_and_thumbnails_share_a_host_without_losing_framing() {
+        use crate::platform::SystemShell;
+        use crate::shell::Shell;
+
+        let _serial = SERIAL.lock();
+        let path = Path::new(r"C:\docs\two.pdf");
+        let preview = SystemShell.render_pdf(path, 1, (13, 24)).unwrap();
+        assert_eq!(preview.pages, 3);
+        assert_eq!((preview.image.width, preview.image.height), (13, 24));
+        assert_eq!(preview.image.rgba, [1, 10, 13, 255].repeat(13 * 24));
+        let host_id = || pdf_host().host.as_ref().unwrap().child.id();
+        let first = host_id();
+        assert_eq!(
+            SystemShell.pdf_thumbnail(path, 15).unwrap().unwrap().width,
+            15
+        );
+        assert_eq!(host_id(), first);
+        assert_eq!(
+            SystemShell
+                .render_pdf(path, 2, (23, 11))
+                .unwrap()
+                .image
+                .rgba,
+            [2, 10, 13, 255].repeat(23 * 11)
+        );
+    }
+
+    #[test]
+    fn pdf_preview_recovers_after_a_renderer_failure() {
+        let _serial = SERIAL.lock();
+        for name in ["crash.pdf", "hang.pdf", "none.pdf"] {
+            let error = pdf_page(Path::new(name), 0, (20, 16)).unwrap_err();
+            assert!(!error.pdf_component_missing());
+            assert!(pdf_page(Path::new("good.pdf"), 0, (20, 16)).is_ok());
+        }
+    }
+
     /// A Windows without its PDF component is asked once: the first PDF finds out, the rest get no
     /// request and no log line (#1729).
     #[test]
@@ -723,7 +792,20 @@ pub(crate) mod tests {
         for name in ["nopdf1.pdf", "nopdf2.pdf", "nopdf3.pdf"] {
             assert!(pdf(name).unwrap().is_none());
         }
+        assert!(
+            pdf_page(Path::new("b.pdf"), 0, (10, 20))
+                .unwrap_err()
+                .pdf_component_missing()
+        );
         assert_eq!(requests() - before, 1, "only the first PDF was asked");
+        forget_pdf_missing();
+        assert!(
+            pdf_page(Path::new("nopdf.pdf"), 0, (10, 20))
+                .unwrap_err()
+                .pdf_component_missing()
+        );
+        assert!(pdf("b.pdf").unwrap().is_none());
+        assert_eq!(requests() - before, 2);
         forget_pdf_missing();
         assert!(
             pdf("a.pdf").unwrap().is_some(),

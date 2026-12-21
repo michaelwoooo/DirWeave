@@ -58,6 +58,7 @@ impl Render for Workspace {
             s.pin_target.update(window, cx);
         });
         self.tab_layout.borrow_mut().clear();
+        self.prepare_decks(window, cx);
         self.sync_locks(cx);
         self.sync_panes(cx);
         self.settings_follow_navigation(cx);
@@ -92,6 +93,18 @@ impl Render for Workspace {
         let props = self.sidebar_props(cx);
         self.sidebar.update(cx, |s, cx| s.set_props(props, cx));
         self.begin_layout_frame(cx);
+        let classic = self.classic_window(cx);
+        let caption = classic.then(|| self.folder_title(window, cx)).flatten();
+        let bar = classic.then(|| self.render_classic_bar(window, cx));
+        let search = if classic {
+            self.active_view()
+                .update(cx, |e, cx| e.render_classic_search(window, cx))
+        } else {
+            None
+        };
+        let status = (theme::classic() && self.edit.is_none())
+            .then(|| self.render_classic_status(cx))
+            .flatten();
         let body = self.render_body(start_clock, window, cx);
         // The layout editor, while it is open, over the window as it is drawn (`edit_layout.rs`);
         // nothing of it is built otherwise.
@@ -164,6 +177,21 @@ impl Render for Workspace {
                 this.open_welcome(false, None, window, cx);
             }))
             .on_key_down(cx.listener(Self::on_key_down))
+            .capture_action(cx.listener(|this, _: &crate::explorer::FocusFilter, window, cx| {
+                if this.classic_window(cx) && this.palette.open.is_none() && this.menu.is_none()
+                    && !this.active_view().read(cx).search_editor_focused(window, cx) {
+                    cx.stop_propagation();
+                    this.active_view().update(cx, |e, cx| {
+                        e.focus_search(&crate::explorer::FocusSearch, window, cx);
+                    });
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &crate::explorer::FocusPathBar, window, cx| {
+                if this.classic_window(cx) && this.palette.open.is_none() {
+                    cx.stop_propagation();
+                    this.focus_classic_path(window, cx);
+                }
+            }))
             .on_action(cx.listener(|this, a: &crate::explorer::FocusComputerSearch, window, cx| {
                 this.page_key(window, cx, |e, window, cx| e.focus_computer_search(a, window, cx));
             }))
@@ -272,7 +300,11 @@ impl Render for Workspace {
                     window.refresh();
                 }
             })
+            .children(caption)
+            .children(bar)
+            .children(search)
             .child(body)
+            .children(status)
             .child(Self::watch_pointer_exit(cx))
             .children(self.render_split_drop_zone(cx))
             // Horizontal tabs: the pin zone floats under the start of the strip, where the pinned
@@ -509,8 +541,12 @@ impl Workspace {
     /// While tabs closed with the mouse keep their widths (#488): watches the window's pointer
     /// and lets them go once it is off the strip. The tabs over the strip take its hover, so the
     /// strip's own hover can't tell.
-    fn strip_leave_watch(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.strip.hold.get()?;
+    pub(super) fn strip_leave_watch(
+        &self,
+        deck: Option<usize>,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        self.held_tab_width(deck)?;
         let ws = cx.entity().downgrade();
         Some(
             gpui::canvas(
@@ -543,9 +579,15 @@ impl Workspace {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        // The active tab's highlight travels to the new one when it changes (#605).
+        let classic = theme::classic() && !in_title;
+        // The native highlight glides (#605). Classic paints a separate sheet for each tab.
         let active = self.tabs.get(self.active).map(|t| t.id);
-        self.sidebar.read(cx).tabs_glide.target(active.as_ref());
+        let glide = &self.sidebar.read(cx).tabs_glide;
+        if classic {
+            glide.rest(active.as_ref());
+        } else {
+            glide.target(active.as_ref());
+        }
         let tabs: Vec<AnyElement> = (0..self.tabs.len())
             .map(|ix| {
                 // Pinned tabs are as wide as their title needs and don't shrink, like a
@@ -561,9 +603,13 @@ impl Workspace {
                     // Down to a width that keeps the titles apart (#533); past that the strip
                     // scrolls.
                     .when(!pinned && !in_title, |d| {
-                        d.w(self.unpinned_tab_width())
-                            .min_w(crate::theme::scaled_px(tabstrip::TAB_MIN_W))
-                            .flex_shrink(1.)
+                        let width = self.unpinned_tab_width();
+                        let (width, min) = if classic {
+                            (width.min(theme::scaled_px(152.)), tabstrip::CLASSIC_TAB_MIN_W)
+                        } else {
+                            (width, tabstrip::TAB_MIN_W)
+                        };
+                        d.w(width).min_w(theme::scaled_px(min)).flex_shrink(1.)
                     })
                     // In the title bar every tab gives way, down to its icon, before the "All
                     // tabs" list shows (U-2-4).
@@ -576,7 +622,9 @@ impl Workspace {
                             .min_w(crate::theme::scaled_px(tabstrip::TITLE_TAB_MIN_W))
                             .flex_shrink(1.)
                     })
-                    .child({
+                    .child(if classic {
+                        self.classic_tab(ix, self.active, cx)
+                    } else {
                         let strip_close = self.strip_close_shown(ix);
                         self.sidebar
                             .update(cx, |s, cx| s.render_tab(ix, strip_close, cx))
@@ -611,9 +659,10 @@ impl Workspace {
             // Dropping a tab between tabs or on the empty space to the right moves it to the end.
             .on_drop(cx.listener(Self::drop_tab_at_end))
             // Tabs closed with the mouse keep their widths until the pointer leaves (#488).
-            .children(self.strip_leave_watch(cx))
+            .children(self.strip_leave_watch(None, cx))
             .flex()
             .items_center()
+            .when(classic, |d| d.bg(theme::list_paper(false)).text_size(theme::fs_13()))
             .gap(theme::s_4());
         let strip = if in_title {
             // Its tabs' own widths, or what the title row leaves them when that is less, giving
@@ -632,7 +681,9 @@ impl Workspace {
                 d.child(Self::strip_scroll_button(false, edges.back, cx))
             })
             // Under the tabs: where the active tab's highlight travels.
-            .child(self.sidebar.read(cx).tabs_glide.layer(scroll.clone()))
+            .when(!classic, |d| {
+                d.child(self.sidebar.read(cx).tabs_glide.layer(scroll.clone()))
+            })
             // A drag resting at either end scrolls the tabs that way.
             .children(crate::explorer::edge_scroller(
                 scroll.clone(),
@@ -647,7 +698,7 @@ impl Workspace {
                     .debug_selector(|| "tab-strip-tabs".to_owned())
                     .flex()
                     .items_center()
-                    .gap(theme::s_4())
+                    .gap(if classic { px(0.) } else { theme::s_4() })
                     .min_w_0()
                     // In the title bar, with the strip's width set: what the strip has left.
                     .when(strip_w.is_some(), gpui::Styled::flex_1)

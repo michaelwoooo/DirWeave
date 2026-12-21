@@ -33,7 +33,7 @@ use crate::workspace::{Tooltip, TooltipBelowExt as _, Workspace};
 
 /// One tree indent level.
 fn tree_indent() -> gpui::Pixels {
-    crate::theme::scaled_px(16.)
+    crate::theme::scaled_px(if theme::classic() { 14. } else { 16. })
 }
 /// Drive usage bar: a hairline under the label, inside the row (a drive's row is a little taller,
 /// so the bar doesn't sit against the next row's label).
@@ -334,7 +334,10 @@ impl Sidebar {
     fn cut_off_tip(&self, label: &str, indent: Pixels, cx: &App) -> Option<SharedString> {
         let room = self.places_width() - indent - row_chrome();
         cx.text_system()
-            .line_wrapper(theme::ui_font_at(gpui::FontWeight::NORMAL), theme::fs_14())
+            .line_wrapper(
+                theme::ui_font_at(gpui::FontWeight::NORMAL),
+                theme::fs_list(),
+            )
             .should_truncate_line(label, room, "", gpui::TruncateFrom::End)
             .map(|_| SharedString::from(label.to_owned()))
     }
@@ -528,6 +531,7 @@ impl Sidebar {
                 .items_center()
                 .gap(theme::s_4())
                 .pl(indent + theme::s_4())
+                .when(theme::classic(), |d| d.text_size(theme::fs_list()).text_color(theme::list_ink()))
                 .pr(theme::s_8())
                 .rounded(theme::r_8())
                 .cursor_pointer()

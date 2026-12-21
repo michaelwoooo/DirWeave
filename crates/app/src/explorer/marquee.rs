@@ -216,7 +216,7 @@ impl Explorer {
                 Some(x) => x,
                 None => return true,
             },
-            None => in_list - theme::list_inset(),
+            None => in_list - self.measured.row_inset(),
         };
         let x = row_x - layout::row_pad_l();
         if x < px(0.) {
@@ -468,7 +468,7 @@ impl Explorer {
         );
         // Rows start after the list's left inset and end with the last column (in the column
         // view they span the list); the box has to reach into them.
-        let left = theme::list_inset();
+        let left = self.measured.row_inset();
         let overlaps = area.right() >= left
             && self
                 .measured

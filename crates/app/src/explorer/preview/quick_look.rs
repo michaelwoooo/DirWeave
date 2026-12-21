@@ -454,7 +454,8 @@ impl PreviewPane {
         let name = SharedString::from(arke_core::tree::leaf(&preview.entry.name).to_owned());
         let is_dir = preview.entry.is_dir_like();
         div()
-            .h(theme::h_bar())
+            .debug_selector(|| "ql-header".into())
+            .h(theme::ql_header_h())
             .flex_none()
             .flex()
             .items_center()
@@ -471,6 +472,7 @@ impl PreviewPane {
                     .child(
                         div()
                             .id("ql-name")
+                            .debug_selector(|| "ql-name".into())
                             .truncate()
                             .font_weight(theme::FW_STRONG)
                             .tooltip_below(name.clone())
@@ -478,6 +480,7 @@ impl PreviewPane {
                     )
                     .child(
                         div()
+                            .debug_selector(|| "ql-meta".into())
                             .truncate()
                             .text_size(theme::fs_12())
                             .text_color(theme::text_subtle_raised())
@@ -628,7 +631,8 @@ impl PreviewPane {
         };
         let up = -std::f32::consts::FRAC_PI_2;
         div()
-            .h(theme::h_ctx())
+            .debug_selector(|| "ql-footer".into())
+            .h(theme::ql_footer_h())
             .flex_none()
             .flex()
             .items_center()
@@ -1269,7 +1273,7 @@ pub(super) fn look_stage(viewport: gpui::Size<Pixels>) -> gpui::Size<Pixels> {
     let card = look_card(viewport);
     gpui::size(
         card.width,
-        (card.height - theme::h_bar() - theme::h_ctx() - px(2.)).max(px(1.)),
+        (card.height - theme::ql_header_h() - theme::ql_footer_h() - px(2.)).max(px(1.)),
     )
 }
 

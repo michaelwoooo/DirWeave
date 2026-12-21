@@ -205,6 +205,9 @@ impl Workspace {
                 self.active_view()
                     .update(cx, |e, cx| e.create_on_arrival(kind, dir, cx));
             }
+            ExplorerEvent::ToggleSplit if self.classic_can_split(cx) => {
+                self.toggle_decks(window, cx);
+            }
             ExplorerEvent::ToggleSplit => {
                 if self.tabs[tab_ix].is_split() {
                     self.unsplit(tab_ix, pane_ix, window, cx);
@@ -296,7 +299,11 @@ impl Workspace {
                 self.import_settings_from_menu(path.clone(), window, cx);
             }
             ExplorerEvent::FocusOtherPane => {
-                self.activate_pane(tab_ix, 1 - pane_ix.min(1), window, cx);
+                if let Some(peer) = self.classic_peer(tab_ix) {
+                    self.activate(peer, window, cx);
+                } else {
+                    self.activate_pane(tab_ix, 1 - pane_ix.min(1), window, cx);
+                }
             }
             ExplorerEvent::StepStop(forward) => {
                 self.step_stop(*forward, window, cx);
@@ -317,13 +324,16 @@ impl Workspace {
         names: &[std::sync::Arc<str>],
         cx: &mut Context<Self>,
     ) {
-        let others: Vec<Entity<Explorer>> = self.tabs[tab_ix]
+        let mut others: Vec<Entity<Explorer>> = self.tabs[tab_ix]
             .panes
             .iter()
             .enumerate()
             .filter(|(i, _)| *i != pane_ix)
             .map(|(_, p)| p.view.clone())
             .collect();
+        if let Some(peer) = self.classic_peer(tab_ix) {
+            others.push(self.tabs[peer].view().clone());
+        }
         for view in others {
             view.update(cx, |e, cx| {
                 if e.current_path() == Some(dir) {

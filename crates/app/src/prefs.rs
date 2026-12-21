@@ -16,6 +16,11 @@ use parking_lot::RwLock;
 use crate::settings::Settings;
 use crate::theme;
 
+mod classic;
+pub(crate) use classic::{
+    classic_color, classic_dividers, classic_numbers, classic_pane_color, classic_pane_ink,
+};
+
 static FULL_DATES: AtomicBool = AtomicBool::new(false);
 static SHOW_MODIFIED: AtomicBool = AtomicBool::new(true);
 static SHOW_CREATED: AtomicBool = AtomicBool::new(false);
@@ -241,9 +246,26 @@ impl Col {
         })
     }
 
+    /// Grow only the default widths, leaving the first 710 px for a compact split pane.
+    pub(crate) fn classic_width(self, pane: Pixels) -> Pixels {
+        let extra = match self {
+            Self::Modified | Self::Created => 60.,
+            Self::Type => 66.,
+            Self::Size => 26.,
+            Self::Extension => 16.,
+            _ => return self.default_width(),
+        };
+        let fraction = ((pane - theme::scaled_px(710.)) / theme::scaled_px(450.)).clamp(0., 1.);
+        self.default_width() + theme::scaled_px(extra * fraction)
+    }
+
     fn default_width(self) -> Pixels {
         match self {
             Self::Name => theme::col_name_max(),
+            Self::Modified | Self::Created if theme::classic() => theme::scaled_px(120.),
+            Self::Type if theme::classic() => theme::scaled_px(74.),
+            Self::Size if theme::classic() => theme::scaled_px(68.),
+            Self::Extension if theme::classic() => theme::scaled_px(56.),
             // Full date-times are longer.
             // Scaled like every other column: at 150 % a fixed width was too narrow (#1304).
             Self::Modified | Self::Created if full_dates() => theme::scaled_px(180.),
@@ -638,7 +660,7 @@ pub(crate) fn order_keys(order: &[Col]) -> Vec<String> {
 
 /// Apply settings; the views drawing from them redraw on change.
 pub(crate) fn apply(settings: &Settings, cx: &mut App) {
-    let mut changed = false;
+    let mut changed = classic::apply(settings);
     for (slot, value) in [
         (&FULL_DATES, settings.full_dates),
         (&SHOW_MODIFIED, settings.show_modified),

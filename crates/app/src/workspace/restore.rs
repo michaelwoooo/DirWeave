@@ -51,6 +51,7 @@ impl Workspace {
                 .position(|t| t.panes.len() == 1 && t.panes[0] == path)
         {
             let saved = session.tabs.remove(ix);
+            self.restore_deck(self.active, &saved);
             if let Some(tab) = self.tabs.get_mut(self.active) {
                 tab.pinned |= saved.pinned;
                 if tab.pinned && tab.name.is_none() {
@@ -129,6 +130,7 @@ impl Workspace {
                 self.insert_tab(first.clone(), at, false, window, cx)
             };
             next = tab_ix + 1;
+            self.restore_deck(tab_ix, saved);
             if let Some(second) = saved.panes.get(1) {
                 self.split(tab_ix, second.clone(), window, cx);
                 if let Some(tab) = self.tabs.get_mut(tab_ix) {

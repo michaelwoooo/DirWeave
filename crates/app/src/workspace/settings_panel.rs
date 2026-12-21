@@ -846,12 +846,25 @@ impl SettingsPanel {
         // The settings change from anywhere (the swatches, an image's context menu, another
         // window): the boxes follow and the page redraws.
         let store = SettingsStore::global(cx);
-        subscriptions.push(cx.observe_in(&store, window, |this, _, window, cx| {
-            this.sync_accent_input(window, cx);
-            this.sync_text_boxes(window, cx);
-            this.sync_exclude_box(window, cx);
-            cx.notify();
-        }));
+        let mut profile = settings.layout_profiles.active;
+        subscriptions.push(
+            cx.observe_in(&store, window, move |this, store, window, cx| {
+                let active = store.read(cx).settings.layout_profiles.active;
+                if profile != active {
+                    // A reset or its undo in another window must not overwrite the new profile.
+                    profile = active;
+                    this.layout_undo = None;
+                    this.reset_note = None;
+                    this.reset_ask = None;
+                    this.close_dropdown(cx);
+                    this.stop_recording(cx);
+                }
+                this.sync_accent_input(window, cx);
+                this.sync_text_boxes(window, cx);
+                this.sync_exclude_box(window, cx);
+                cx.notify();
+            }),
+        );
         // What the pages show of the rest of the app: the update and the problem report (About),
         // why the global shortcut isn't registered (Shortcuts), the search history and the index
         // (Search), the views remembered per folder (Sorting).

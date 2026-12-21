@@ -278,6 +278,12 @@ const STAYS_LOCAL: &[&str] = &[
     // Not a switch control: a text field row for the message sent on a selection change (the
     // external previewer's "Switch" line), drawn with the same command field as its neighbours.
     "workspace/settings_panel/files.rs external_preview_switch",
+    // A settings row using rows::switch, not a switch implementation.
+    "workspace/settings_panel/arrangement.rs classic_tab_switch",
+    // The Classic menu and toolbar share a keyboard cursor, with hover switching open menus.
+    "workspace/classic_bar/rows.rs button",
+    // A pointer-anchored preview surface with scrollable file contents, not a card control.
+    "explorer/hover_preview.rs card",
     // A row of the network dialog's chips read as one radio group, one Tab stop whose arrows
     // pick (#795): the chips are the dialog's own, and the settings' radio group draws tiles.
     "net_dialog.rs chip_group",
@@ -942,6 +948,10 @@ const SHARED_STATE: &[(&str, &str)] = &[
     ),
     ("crashlog.rs LOG_PATH", "where the crash log goes; set once"),
     (
+        "crashlog.rs EXITING",
+        "crash callbacks must not use Rust thread state during process teardown; never drawn",
+    ),
+    (
         "crashlog.rs QUEUE",
         "the crash log writer's queue; never drawn",
     ),
@@ -1245,6 +1255,18 @@ const SHARED_STATE: &[(&str, &str)] = &[
     (
         "platform/windows/remote_clip.rs PLACED",
         "clipboard ownership check; never drawn",
+    ),
+    (
+        "prefs/classic.rs NUMBERS",
+        "row numbering set only in prefs::apply, which bumps prefs::Revision",
+    ),
+    (
+        "prefs/classic.rs DIVIDERS",
+        "column rules set only in prefs::apply, which bumps prefs::Revision",
+    ),
+    (
+        "prefs/classic.rs COLORS",
+        "file and pane colors set only in prefs::apply, which bumps prefs::Revision",
     ),
     (
         "prefs.rs FULL_DATES",
@@ -1604,6 +1626,10 @@ fn shared_state_is_listed() {
 /// GPUI globals no view follows, each with why: not drawn, or drawn only when the window is
 /// refreshed anyway. Keys are `path Type`.
 const NOT_DRAWN: &[(&str, &str)] = &[
+    (
+        "prefs/classic.rs AgeRefresh",
+        "coalesces timers only; rows use the clock and observe prefs::Revision",
+    ),
     (
         "explorer/ahead.rs OpeningList",
         "the folder listed for a window being opened, until its pane takes it; never drawn",

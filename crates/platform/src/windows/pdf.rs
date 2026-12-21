@@ -16,7 +16,7 @@ use crate::types::PdfRender;
 use crate::error::PlatformError;
 
 /// Largest side rendered, whatever the caller asks for (a 4K Quick Look at 200 % stays sane).
-const MAX_SIDE: u32 = 4096;
+pub const MAX_SIDE: u32 = 4096;
 
 /// Pixel size that fits a `page_w` × `page_h` page (any unit) inside `max`, keeping its aspect
 /// ratio. Never 0, never past [`MAX_SIDE`].
@@ -69,8 +69,8 @@ fn render(path: &Path, page: u32, max: (u32, u32)) -> Result<PdfRender, Platform
     let mut png = vec![0; loaded as usize];
     reader.ReadBytes(&mut png)?;
     let decoded = arke_core::thumbs::load_image(&png, image::ImageFormat::Png)
-        .map_err(|e| PlatformError::Io(std::io::Error::other(e)))?
-        .into_rgba8();
+        .map_err(|e| PlatformError::Io(std::io::Error::other(e)))?;
+    let decoded = limit_page(decoded).into_rgba8();
     Ok(PdfRender {
         pages,
         image: Thumbnail {
@@ -81,9 +81,27 @@ fn render(path: &Path, page: u32, max: (u32, u32)) -> Result<PdfRender, Platform
     })
 }
 
+// On a DPI-aware host Windows.Data.Pdf may scale the requested dimensions again. The
+// actual pixel buffer, not just the requested box, must fit the preview transport.
+fn limit_page(page: image::DynamicImage) -> image::DynamicImage {
+    if page.width().max(page.height()) > MAX_SIDE {
+        page.resize(MAX_SIDE, MAX_SIDE, image::imageops::FilterType::Triangle)
+    } else {
+        page
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dpi_scaled_page_stays_inside_the_transport_limit() {
+        let page = limit_page(image::DynamicImage::new_rgba8(5080, 10));
+        assert_eq!((page.width(), page.height()), (4096, 8));
+        let small = limit_page(image::DynamicImage::new_rgba8(300, 500));
+        assert_eq!((small.width(), small.height()), (300, 500));
+    }
 
     #[test]
     fn pages_fit_the_box() {

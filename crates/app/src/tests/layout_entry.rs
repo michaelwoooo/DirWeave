@@ -81,6 +81,169 @@ fn change_everywhere(cx: &mut VisualTestContext) {
     });
 }
 
+#[gpui::test]
+fn layout_profiles_switch_from_the_keyboard_without_leaking_undo(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    let (_ws, cx) = open(cx);
+    change_everywhere(cx);
+    let original = Snapshot::of(&current(cx));
+    open_appearance(cx);
+    click(cx, "layout-profile");
+    cx.simulate_keystrokes("down enter");
+    settle(cx);
+    assert_eq!(current(cx).layout_profiles.active, LayoutProfile::Classic);
+    assert!(drawn(cx, "tab-strip"));
+    click(cx, "settings-layout-reset");
+    assert!(drawn(cx, "settings-layout-undo"));
+    click(cx, "layout-profile");
+    cx.simulate_keystrokes("up enter");
+    settle(cx);
+    assert_eq!(current(cx).layout_profiles.active, LayoutProfile::Arke);
+    assert_eq!(Snapshot::of(&current(cx)), original);
+    assert!(!drawn(cx, "settings-layout-undo"));
+}
+
+#[gpui::test]
+fn a_profile_change_elsewhere_closes_the_editor_with_its_live_edits_saved(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    let (_ws, cx) = open(cx);
+    open_appearance(cx);
+    click(cx, "settings-layout-edit");
+    assert!(drawn(cx, "layout-editor"));
+    change_everywhere(cx);
+    let edited = Snapshot::of(&current(cx));
+
+    change(cx, |st| st.select_layout_profile(LayoutProfile::Classic));
+    assert!(!drawn(cx, "layout-editor"));
+    assert!(drawn(cx, "tab-strip"));
+    assert_eq!(
+        layout::nav_item_place(layout::Item::EditLayout, &current(cx)),
+        NavPlace::SidebarTop
+    );
+    change(cx, |st| st.select_layout_profile(LayoutProfile::Arke));
+    assert_eq!(Snapshot::of(&current(cx)), edited);
+}
+
+#[gpui::test]
+fn classic_tabs_stay_on_their_side_through_focus_close_and_f10(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    let (ws, cx) = open(cx);
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Classic));
+    let current_id = |cx: &mut VisualTestContext| ws.update(cx, |w, _| w.active_view().entity_id());
+    let count = |cx: &mut VisualTestContext| ws.update(cx, |w, _| w.tab_views().count());
+    let key = |cx: &mut VisualTestContext, keys: &str| {
+        cx.simulate_keystrokes(keys);
+        settle(cx);
+    };
+    assert_eq!(count(cx), 2);
+    let left = current_id(cx);
+    let strip = bounds(cx, "tab-strip");
+    let other = bounds(cx, "tab-strip-right");
+    assert!(strip.right() <= other.left() + px(1.));
+    assert!(drawn(cx, "details-header-type"));
+    assert!(drawn(cx, "details-header-created"));
+    assert!(bounds(cx, "classic-address").bottom() <= strip.top());
+    key(cx, "tab");
+    let right = current_id(cx);
+    assert_ne!(left, right);
+    key(cx, "ctrl-t");
+    let extra = current_id(cx);
+    assert_ne!(right, extra);
+    assert_eq!(count(cx), 3);
+    key(cx, "ctrl-tab");
+    assert_eq!(current_id(cx), right);
+    key(cx, "ctrl-2");
+    assert_eq!(current_id(cx), extra);
+    key(cx, "tab");
+    assert_eq!(current_id(cx), left);
+    click(cx, "classic-new-0");
+    let extra_left = current_id(cx);
+    assert_ne!(left, extra_left);
+    key(cx, "tab");
+    assert_eq!(current_id(cx), extra);
+    key(cx, "f10");
+    assert!(!drawn(cx, "tab-strip-right"));
+    assert_eq!(count(cx), 4);
+    key(cx, "f10");
+    assert!(drawn(cx, "tab-strip-right"));
+    key(cx, "ctrl-w");
+    assert_eq!(current_id(cx), right);
+    key(cx, "tab");
+    assert_eq!(current_id(cx), extra_left);
+    key(cx, "ctrl-shift-t");
+    assert_eq!(count(cx), 4);
+    key(cx, "tab");
+    assert_eq!(current_id(cx), extra_left);
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+    assert!(!drawn(cx, "classic-address"));
+    assert!(!drawn(cx, "tab-strip-right"));
+    assert_eq!(count(cx), 4);
+}
+
+#[gpui::test]
+fn classic_close_all_targets_the_clicked_strip(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    let (ws, cx) = open(cx);
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Classic));
+    let left = ws.update(cx, |w, _| w.active_view().entity_id());
+    click(cx, "classic-new-1");
+    cx.simulate_keystrokes("tab");
+    settle(cx);
+    assert_eq!(ws.update(cx, |w, _| w.active_view().entity_id()), left);
+    let ids = |cx: &mut VisualTestContext| {
+        ws.update(cx, |w, _| {
+            w.tab_views().map(|v| v.entity_id()).collect::<Vec<_>>()
+        })
+    };
+    let before = ids(cx);
+    assert_eq!(before.len(), 3);
+    side_menus::open_tab_menu(cx, 1);
+    side_menus::pick(cx, &t!("sidebar.close_all_tabs"));
+    settle(cx);
+    let after = ids(cx);
+    assert_eq!(after.len(), 2);
+    assert_eq!(after[0], left);
+    assert!(!before.contains(&after[1]));
+    assert!(drawn(cx, "tab-strip-right"));
+    click(cx, "tab-0");
+    assert_eq!(ws.update(cx, |w, _| w.active_view().entity_id()), left);
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[gpui::test]
+fn classic_session_tracks_both_current_tabs_and_independent_paths(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    let (ws, cx) = open(cx);
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Classic));
+    cx.simulate_keystrokes("tab");
+    settle(cx);
+    let right = ws.update(cx, |w, _| w.active_view().clone());
+    right.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\w"), arke_core::NavKind::New, cx)
+    });
+    wait_until(cx, &right, "right folder", loaded(r"C:\w"));
+    settle(cx);
+    cx.simulate_keystrokes("tab");
+    settle(cx);
+    ws.update(cx, |w, cx| {
+        let snapshot = w.session_snapshot(cx);
+        assert_eq!(snapshot.tabs.len(), 2);
+        let persisted = serde_json::to_vec(&snapshot).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<crate::settings::Session>(&persisted).unwrap(),
+            snapshot
+        );
+        assert_eq!(snapshot.tabs[0].panes, [PathBuf::from(HERE)]);
+        assert_eq!(snapshot.tabs[1].panes, [PathBuf::from(r"C:\w")]);
+        assert_ne!(snapshot.tabs[0].other, snapshot.tabs[1].other);
+        assert_eq!(
+            w.active_view().read(cx).pane.peer,
+            Some(PathBuf::from(r"C:\w"))
+        );
+    });
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
 /// "Edit layout" in Settings leaves the page, so a folder's panes and bars are drawn, and opens the
 /// editor over them, its handles on the window's own places; Esc closes it again.
 #[gpui::test]

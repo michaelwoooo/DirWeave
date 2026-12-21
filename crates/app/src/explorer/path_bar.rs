@@ -69,9 +69,35 @@ fn path_blank_tight() -> gpui::Pixels {
 /// read as the same kind of field. At rest the light wash with a clear line, set apart from the
 /// buttons around it; while `editing`, the surface inside the accent's line, as the search box
 /// being typed in.
-fn path_field(editing: bool) -> (gpui::Rgba, gpui::Rgba) {
+fn path_field(editing: bool, active: bool, right: bool) -> (gpui::Rgba, gpui::Rgba) {
+    if theme::classic() && !editing && !crate::layout::marks::on() {
+        let fill = crate::prefs::classic_pane_color(active, right).into();
+        return (fill, fill);
+    }
     crate::components::search_field(editing, false)
 }
+
+/// Used both to measure the levels and to draw them. In the compact strip the current
+/// folder is distinguished by weight alone, so all the labels share the same baseline.
+fn crumb_size(current: bool) -> Pixels {
+    if theme::classic() {
+        theme::fs_list()
+    } else if current {
+        theme::fs_15()
+    } else {
+        theme::fs_14()
+    }
+}
+
+/// The neutral field's subtle arrows need stronger ink on the tinted strip.
+fn crumb_icon_ink() -> gpui::Rgba {
+    if theme::classic() && !crate::layout::marks::on() {
+        crate::prefs::classic_pane_ink()
+    } else {
+        theme::text_subtle()
+    }
+}
+
 /// How much more readily the levels above the current folder shrink than the current folder
 /// itself, once collapsing levels into "…" isn't enough (a single very long name).
 const CRUMBS_GIVE_WAY: f32 = 1000.;
@@ -856,6 +882,21 @@ impl Explorer {
         cx.notify();
     }
 
+    /// Submit the Classic window address through the pane's ordinary Enter handler. Only the
+    /// supplied text counts here, never a suggestion previously highlighted in the pane.
+    pub(crate) fn classic_confirm_path(
+        &mut self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.clear_suggestions();
+        self.path_bar
+            .input
+            .update(cx, |input, cx| input.set_text(text, cx));
+        self.confirm_path(window, cx);
+    }
+
     pub(super) fn clear_suggestions(&mut self) {
         self.path_bar.suggest.clear();
     }
@@ -985,17 +1026,17 @@ impl Explorer {
             .iter()
             .enumerate()
             .map(|(i, (label, _))| {
-                // Same sizes as `crumb_piece`: the current folder is larger and semibold.
-                let (size, weight) = if i == last {
-                    (theme::fs_15(), theme::FW_STRONG)
+                // Same sizes as `crumb_piece`.
+                let weight = if i == last {
+                    theme::FW_STRONG
                 } else {
-                    (theme::fs_14(), gpui::FontWeight::NORMAL)
+                    gpui::FontWeight::NORMAL
                 };
                 let chevron = if i > 0 { theme::s_20() } else { px(0.) };
-                chevron + text_w(label, size, weight) + pad
+                chevron + text_w(label, crumb_size(i == last), weight) + pad
             })
             .collect();
-        let more = theme::s_20() + text_w("…", theme::fs_14(), gpui::FontWeight::NORMAL) + pad;
+        let more = theme::s_20() + text_w("…", crumb_size(false), gpui::FontWeight::NORMAL) + pad;
         (widths, more)
     }
 
@@ -1246,7 +1287,11 @@ impl Explorer {
         // Always a field, as the search box is (#646): one box with the same fill, set apart from
         // the buttons around it. Its line is there in every state, clear at rest, so nothing
         // moves when it shows.
-        let (fill, line) = path_field(self.path_bar.editing);
+        let (fill, line) = path_field(
+            self.path_bar.editing,
+            !self.pane.split || self.pane.active,
+            self.pane.right,
+        );
         let bar = div()
             .id("path-bar")
             .debug_selector(|| "path-bar".to_owned())
@@ -1259,6 +1304,9 @@ impl Explorer {
             .items_center()
             .px(theme::s_4())
             .rounded(theme::r_8())
+            .when(theme::classic(), |d| {
+                d.rounded(px(0.)).text_size(crumb_size(false))
+            })
             .border_1()
             .bg(fill)
             .border_color(line)
@@ -1371,7 +1419,7 @@ impl Explorer {
     fn recent_button(open: bool, cx: &mut Context<Self>) -> AnyElement {
         crate::components::IconButton::new("path-recent", Icon::ChevronRight, t!("path.history"))
             .size(crate::components::IconButtonSize::Small)
-            .icon_color(theme::text_subtle())
+            .icon_color(crumb_icon_ink())
             .selected(open)
             .expanded(open)
             .turn(std::f32::consts::FRAC_PI_2)
@@ -1756,7 +1804,7 @@ fn more_piece(i: usize, hidden: Vec<(String, PathBuf)>, cx: &mut Context<Explore
         .px(theme::s_6())
         .rounded(theme::r_4())
         .cursor_pointer()
-        .text_color(theme::text_subtle())
+        .text_color(crumb_icon_ink())
         .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))
         .child("…")
         .drop_target(place)
@@ -1886,7 +1934,7 @@ fn home_crumb() -> AnyElement {
                 .whitespace_nowrap()
                 .min_w_0()
                 .truncate()
-                .text_size(theme::fs_15())
+                .text_size(crumb_size(true))
                 .font_weight(theme::FW_STRONG)
                 .text_color(theme::text())
                 .child(t!("home.title").into_owned()),
@@ -1923,11 +1971,14 @@ fn crumb_piece(
         .min_w_0()
         .truncate()
         .when(is_last, |d| {
-            d.text_size(theme::fs_15())
+            d.text_size(crumb_size(true))
                 .font_weight(theme::FW_STRONG)
                 .text_color(theme::text())
         })
-        .when(!is_last, |d| d.text_color(theme::text_muted()))
+        .when(!is_last && !theme::classic(), |d| d.text_color(theme::text_muted()))
+        .when(theme::classic() && !crate::layout::marks::on(), |d| {
+            d.font_weight(theme::FW_STRONG).text_color(crate::prefs::classic_pane_ink())
+        })
         .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))
         .drop_target(place)
         .child(label)
@@ -2064,7 +2115,7 @@ fn chevron(
     // A small icon button that stays pressed while its menu is open, its › turned down.
     crate::components::IconButton::new(id, Icon::ChevronRight, label)
         .size(crate::components::IconButtonSize::Small)
-        .icon_color(theme::text_subtle())
+        .icon_color(crumb_icon_ink())
         .selected(open)
         .expanded(open)
         .turn(if open {
@@ -2163,7 +2214,11 @@ impl Explorer {
 
     /// Tests: the fill and line the path bar draws now (resting or being edited).
     pub(crate) fn path_field_for_test(&self) -> (gpui::Rgba, gpui::Rgba) {
-        path_field(self.path_bar.editing)
+        path_field(
+            self.path_bar.editing,
+            !self.pane.split || self.pane.active,
+            self.pane.right,
+        )
     }
 
     /// Tests: current autocomplete entries.

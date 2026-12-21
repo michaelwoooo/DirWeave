@@ -160,6 +160,57 @@ fn a_first_run_starts_on_the_welcome_page_and_enter_gets_started(cx: &mut TestAp
     assert!(cx.debug_bounds("welcome-tip").is_none());
 }
 
+#[gpui::test]
+fn first_run_classic_is_visible_without_customize_and_opens_both_lists(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+
+    let (_ws, cx) = start(cx);
+    first_run(cx);
+    assert!(cx.debug_bounds("welcome-profile-0").is_some());
+    assert!(cx.debug_bounds("welcome-profile-1").is_some());
+    assert!(cx.debug_bounds("welcome-source-0").is_none());
+    assert_eq!(settings(cx).layout_profiles.active, LayoutProfile::Arke);
+    click(cx, "welcome-profile-1");
+    click(cx, "welcome-start");
+    let s = settings(cx);
+    assert!(s.onboarding_done);
+    assert_eq!(s.layout_profiles.active, LayoutProfile::Classic);
+    assert_eq!(
+        s.start_location,
+        crate::settings::StartLocation::LastSession
+    );
+    assert_eq!(s.density, Density::Compact);
+    assert_eq!(s.tab_layout, TabLayout::Horizontal);
+    assert_eq!(shown_page(cx), None);
+    assert!(cx.debug_bounds("tab-strip-right").is_some());
+    cx.dispatch_action(crate::workspace::OpenSetupGuide);
+    cx.run_until_parked();
+    assert!(shown(cx));
+    assert!(cx.debug_bounds("welcome-profile-1").is_none());
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[gpui::test]
+fn first_run_classic_replaces_a_pending_source_preset(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+
+    let (_ws, cx) = start(cx);
+    first_run(cx);
+    click(cx, "welcome-customize");
+    click(cx, "welcome-source-3");
+    click(cx, "welcome-profile-1");
+    let before = chosen(cx);
+    assert_eq!(before.layout_profiles.active, LayoutProfile::Classic);
+    click(cx, "welcome-start-bottom");
+    let after = settings(cx);
+    assert_eq!(after.layout_profiles.active, LayoutProfile::Classic);
+    assert_eq!(after.default_view, before.default_view);
+    assert_eq!(after.full_dates, before.full_dates);
+    assert_eq!(after.show_extensions, before.show_extensions);
+    assert_eq!(after.hide_dotfiles, before.hide_dotfiles);
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
 /// A first run opened on a folder (`arke <folder>`, another program's request) keeps that
 /// folder: the welcome page opens in a tab of its own beside it, and Get started closes that tab
 /// instead of turning the folder's into Home.

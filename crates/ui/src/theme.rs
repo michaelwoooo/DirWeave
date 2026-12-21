@@ -48,8 +48,11 @@ pub fn set_system_fonts(ui: Option<&str>, mono: Option<&str>) -> bool {
     true
 }
 
-/// The default UI font: the system's.
+/// The current layout's default, also used by the font picker preview.
 pub fn default_ui_font() -> gpui::SharedString {
+    if cfg!(windows) && classic() {
+        return "Microsoft YaHei".into();
+    }
     SYSTEM_FONTS
         .read()
         .0
@@ -197,7 +200,21 @@ scaled!(fs_12, 12.);
 scaled!(fs_13, 13.);
 // Body: list names, menu items, sidebar items, a nav group's heading, settings rows, dialog text
 // (WinUI's body size).
-scaled!(fs_14, 14.);
+scaled!(fs_14, if classic() { 13. } else { 14. });
+// Windows points use 96 logical pixels per inch; the window applies device scaling separately.
+const CLASSIC_LIST_PX: f32 = 9.08 * 96. / 72.;
+scaled!(
+    fs_list,
+    if cfg!(windows) && classic() {
+        CLASSIC_LIST_PX
+    } else {
+        14.
+    }
+);
+/// Details values and headers use the same metrics as names in Classic.
+pub fn fs_column() -> Pixels {
+    if classic() { fs_list() } else { fs_12() }
+}
 // A dialog's title and a page's section headings, semibold.
 scaled!(fs_15, 15.);
 // A window's or a hero's title (Properties, About), semibold.
@@ -219,11 +236,25 @@ scaled!(s_24, 24.);
 scaled!(tooltip_max_w, 360.);
 scaled!(s_32, 32.);
 
+static CLASSIC: AtomicBool = AtomicBool::new(false);
+
+/// Compact window chrome is independent of the list density selected within the profile.
+pub fn classic() -> bool {
+    CLASSIC.load(Ordering::Relaxed)
+}
+
+/// Signals a complete repaint when a profile changes the window's layout metrics.
+pub fn set_classic(enabled: bool) {
+    if CLASSIC.swap(enabled, Ordering::Relaxed) != enabled {
+        touch();
+    }
+}
+
 // List row height (standard density).
 scaled!(h_row, 32.);
 // List row height in compact density: File Explorer's compact view (21 px at 100%, #438). The
 // row is the pointer target, as in Explorer; the rename box shrinks to fit it (`LH_TIGHT`).
-scaled!(h_row_compact, 21.);
+scaled!(h_row_compact, if classic() { 22. } else { 21. });
 // Rows a little tighter than standard: split panes (half width), pinned tabs and the column
 // view's parent column, outside compact density.
 scaled!(h_row_tight, 28.);
@@ -233,7 +264,7 @@ scaled!(h_row_comfortable, 40.);
 /// Sidebar rows (folders, places, tabs, the Shelf, Home and Settings): compact rows in compact
 /// density (#438), the standard height otherwise. Section headings keep [`h_row`].
 pub fn h_row_side() -> Pixels {
-    by_room(24., 32., 32.)
+    by_room(if classic() { 22. } else { 24. }, 32., 32.)
 }
 
 /// The strip between two sidebar sections, a hairline across its middle: a little more room
@@ -242,19 +273,19 @@ pub fn side_rule_h() -> Pixels {
     by_room(5., 9., 13.)
 }
 // Controls: buttons, inputs.
-scaled!(h_ctl, 32.);
+scaled!(h_ctl, if classic() { 24. } else { 32. });
 // Small controls: context bar actions.
-scaled!(h_ctl_sm, 26.);
+scaled!(h_ctl_sm, if classic() { 22. } else { 26. });
 // Extra-small controls: subtle (ghost) buttons, 24 px icon buttons.
 scaled!(h_ctl_xs, 24.);
 // Controls inside popovers: segments, filter buttons, menu rows.
 scaled!(h_ctl_md, 30.);
 // Frame top bar.
-scaled!(h_bar, 48.);
+scaled!(h_bar, if classic() { 28. } else { 48. });
 // Context bar.
-scaled!(h_ctx, 44.);
+scaled!(h_ctx, if classic() { 24. } else { 44. });
 // Column header row.
-scaled!(h_header, 30.);
+scaled!(h_header, if classic() { 22. } else { 30. });
 
 // Sidebar width, including the left margin.
 pub(crate) const SIDEBAR_W_BASE: f32 = 248.;
@@ -347,12 +378,18 @@ fn by_room(compact: f32, standard: f32, comfortable: f32) -> Pixels {
 /// split tab and before its shared preview. About what Edge leaves around its page; the same
 /// when maximized or snapped, as in Edge.
 pub fn paper_gap() -> Pixels {
+    if classic() {
+        return scaled_px(1.);
+    }
     by_room(2., 4., 8.)
 }
 
 /// The paper's corner radius. It shrinks with [`paper_gap`] so the paper's corner keeps close to
 /// the window's own (8 px) corner; a large radius in a thin gap looks loose.
 pub fn r_paper() -> Pixels {
+    if classic() {
+        return scaled_px(0.);
+    }
     by_room(6., 8., 12.)
 }
 
@@ -362,6 +399,9 @@ pub fn r_paper() -> Pixels {
 /// their highlight and the column header: about File Explorer's (15 px at standard spacing), so a
 /// marquee started beside the sidebar starts in empty space rather than on a file.
 pub fn list_inset() -> Pixels {
+    if classic() {
+        return scaled_px(4.);
+    }
     by_room(12., 16., 20.)
 }
 
@@ -370,12 +410,18 @@ pub fn list_inset() -> Pixels {
 /// (2 px there). The whole row is still the pointer target. A compact row (21 px) keeps 1 px: 2 px
 /// would leave a 17 px highlight, shorter than the name's line.
 pub fn row_wash_inset() -> Pixels {
+    if classic() {
+        return scaled_px(0.);
+    }
     by_room(1., 2., 2.)
 }
 
 /// Corner radius of a list row's highlight. A compact row's highlight (19 px) takes a smaller one
 /// so its sides keep some straight edge, as a standard row's do.
 pub fn r_row() -> Pixels {
+    if classic() {
+        return scaled_px(1.);
+    }
     by_room(6., 8., 8.)
 }
 
@@ -524,6 +570,9 @@ scaled!(tree_chevron, 16.);
 scaled!(ql_max_w, 1280.);
 scaled!(ql_max_h, 960.);
 scaled!(ql_margin, 24.);
+// Quick Look stacks a name and a details line even with compact window chrome.
+scaled!(ql_header_h, 48.);
+scaled!(ql_footer_h, if classic() { 32. } else { 44. });
 // Comfortable reading width for documents (Quick Look's Markdown).
 scaled!(read_w, 760.);
 // Quick Look's empty states: the kind icon, large.
@@ -537,11 +586,11 @@ scaled!(icon_sm, 12.);
 // --- Radii: outer - padding = inner ---
 
 // Controls up to 24 px (subtle buttons, small icon buttons, chips), badges, keycaps, thumbnails.
-scaled!(r_4, 4.);
+scaled!(r_4, if classic() { 1. } else { 4. });
 // Controls from 26 to 32 px (buttons, text boxes), rows, menu rows, cards.
-scaled!(r_8, 8.);
+scaled!(r_8, if classic() { 2. } else { 8. });
 // Floating surfaces: menus, dropdown lists, flyouts, dialogs, toasts.
-scaled!(r_12, 12.);
+scaled!(r_12, if classic() { 2. } else { 12. });
 /// Pills, progress bars.
 pub const R_FULL: Pixels = px(999.);
 /// Line height (relative to the font size) for text in a box shorter than the default line
@@ -1448,6 +1497,69 @@ pub fn paper() -> Rgba {
         base,
         over_material(PAPER_OVER_MICA[usize::from(is_dark())], ACRYLIC_PAPER_COVER),
     )
+}
+
+/// Only the sheets of a neutral light layout follow pane activation.
+pub fn classic_sheets() -> bool {
+    classic() && !is_dark() && !tinted() && !mica() && backdrop().is_none()
+}
+
+/// The active list and the column headers are white; only the inactive list is shaded.
+pub fn list_paper(active: bool) -> Rgba {
+    if classic_sheets() {
+        hex(if active { WHITE } else { 0xf6f6f6 })
+    } else {
+        paper()
+    }
+}
+
+/// Text on Classic's solid side strips and modification-time highlights.
+pub const CLASSIC_HIGHLIGHT_INK: Rgba = hex(WHITE);
+
+/// Metadata strip underneath a Classic hover preview.
+pub fn hover_caption() -> Rgba {
+    hex(if is_dark() { 0x10151d } else { 0x2b3542 })
+}
+
+/// Edge of a floating file preview against the two list papers.
+pub fn hover_edge() -> Rgba {
+    hex(if is_dark() { 0x8794a5 } else { 0x748191 })
+}
+
+/// Primary list and tree labels, before per-item color rules.
+pub fn list_ink() -> Rgba {
+    if classic() && !is_dark() {
+        hex(0x101010)
+    } else {
+        text()
+    }
+}
+
+/// Values read across adjacent columns, including dates and sizes.
+pub fn column_ink() -> Rgba {
+    if classic() && !is_dark() {
+        hex(0x181818)
+    } else {
+        text_muted()
+    }
+}
+
+/// Unsorted column headings.
+pub fn heading_ink() -> Rgba {
+    if classic() && !is_dark() {
+        hex(0x40536a)
+    } else {
+        text_muted()
+    }
+}
+
+/// Passive guides between values, independent of interactive resize handles.
+pub fn column_rule() -> Rgba {
+    if classic() && !is_dark() {
+        alpha(hex(0x000000), 0.06)
+    } else {
+        line()
+    }
 }
 
 /// Selected items in navigation-style lists (sidebar, recycle bin rows, settings pages): a

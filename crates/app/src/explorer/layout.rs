@@ -45,10 +45,18 @@ pub(super) fn preview_drag_max() -> gpui::Pixels {
 }
 /// Details row padding: left and right (the last column keeps this much air before its divider).
 pub(super) fn row_pad_l() -> Pixels {
-    theme::s_12()
+    if theme::classic() {
+        theme::s_4()
+    } else {
+        theme::s_12()
+    }
 }
 pub(super) fn row_pad_r() -> Pixels {
-    theme::s_16()
+    if theme::classic() {
+        theme::s_8()
+    } else {
+        theme::s_16()
+    }
 }
 /// Gap between Details columns. A column's divider sits in the middle of the gap after it.
 pub(super) fn col_gap() -> Pixels {
@@ -65,7 +73,7 @@ pub(super) fn list_gutter() -> Pixels {
 /// what it was before the inset (#448): the inset took the place of 8 px once counted as a left
 /// margin the paper doesn't have.
 pub(super) fn row_chrome() -> Pixels {
-    paper_margin() + theme::list_inset() + theme::scaled_px(8. + 24. + 12. + 16. + 16. + 12.)
+    list_chrome() + row_pad_l() + row_pad_r() + theme::scaled_px(16.) + col_gap()
 }
 /// What a pane's box loses before its rows: [`paper_margin()`], the list's left inset and right
 /// padding, and [`list_gutter()`].
@@ -92,6 +100,10 @@ pub(super) fn view_column_fit_max() -> gpui::Pixels {
 pub(super) struct Columns {
     pub(super) name: Pixels,
     pub(super) row: Pixels,
+    pub(super) inset: Pixels,
+    pub(super) right: Pixels,
+    /// Extra blank space reachable past the last column when scrolling.
+    pub(super) gutter: Pixels,
 }
 
 /// The Details columns in a list with `room` for rows (the pane less [`list_chrome()`]). `name` is
@@ -103,11 +115,37 @@ pub(super) struct Columns {
 pub(super) fn columns(room: Pixels, name: Option<Pixels>, others: &[Pixels]) -> Columns {
     let rest = others.iter().fold(px(0.), |sum, w| sum + col_gap() + *w);
     let pad = row_pad_l() + row_pad_r();
-    let name =
-        name.unwrap_or_else(|| (room - pad - rest).clamp(theme::col_name(), theme::col_name_max()));
+    let name = name.unwrap_or_else(|| {
+        let min = if theme::classic() {
+            theme::scaled_px(160.)
+        } else {
+            theme::col_name()
+        };
+        (room - pad - rest).clamp(min, theme::col_name_max())
+    });
     Columns {
         name,
         row: pad + name + rest,
+        inset: theme::list_inset(),
+        right: theme::s_8(),
+        gutter: list_gutter(),
+    }
+}
+
+impl Columns {
+    /// UniformList measures raw padding but its scroll handle adds pixel-snapped padding.
+    /// Both must use the same device pixels, including at fractional display scales.
+    pub(super) fn snap_to_pane(&mut self, pane: Pixels, snap: impl Fn(Pixels) -> Pixels) {
+        self.row = snap(self.row);
+        self.inset = snap(self.inset);
+        self.right = snap(self.right);
+        // Automatic Name already leaves a blank strip. Only add it to the scroll extent
+        // when the columns themselves overflow, not when only the strip would be clipped.
+        self.gutter = if self.inset + self.row + self.right > snap(pane - paper_margin()) {
+            snap(self.gutter)
+        } else {
+            Pixels::ZERO
+        };
     }
 }
 

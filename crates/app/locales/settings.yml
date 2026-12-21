@@ -2309,6 +2309,54 @@ settings.list_density:
   it: Densità dell’elenco
   pl: Gęstość listy
   uk: Щільність списку
+settings.layout_profile:
+  en: Layout profile
+  zh-TW: 版面配置方案
+  zh-CN: 布局方案
+  de: Layoutprofil
+  es: Perfil de diseño
+  pt-BR: Perfil de layout
+  ja: レイアウトプロファイル
+  ru: Профиль интерфейса
+  fr: Profil de disposition
+  ko: 레이아웃 프로필
+  th: โปรไฟล์เค้าโครง
+  vi: Hồ sơ bố cục
+  it: Profilo di layout
+  pl: Profil układu
+  uk: Профіль інтерфейсу
+settings.profile_classic:
+  en: Classic
+  zh-TW: 經典
+  zh-CN: 经典
+  de: Klassisch
+  es: Clásico
+  pt-BR: Clássico
+  ja: クラシック
+  ru: Классический
+  fr: Classique
+  ko: 클래식
+  th: คลาสสิก
+  vi: Cổ điển
+  it: Classico
+  pl: Klasyczny
+  uk: Класичний
+settings.layout_profile_desc:
+  en: Each profile remembers its look, layout and controls. Classic starts with top tabs and a compact list. Custom starts as a copy of the current profile.
+  zh-TW: 各方案分別記住外觀、版面和操作習慣。經典方案預設使用頂部分頁和緊湊清單。首次選擇自訂時，會複製目前方案。
+  zh-CN: 各方案分别记住外观、布局和操作习惯。经典方案默认使用顶部标签页和紧凑列表。首次选择自定义时，会复制当前方案。
+  de: Jedes Profil speichert Aussehen, Layout und Bedienung. Klassisch startet mit Tabs oben und kompakter Liste. Benutzerdefiniert übernimmt zuerst das aktuelle Profil.
+  es: Cada perfil guarda el aspecto, el diseño y los controles. Clásico empieza con pestañas arriba y una lista compacta. Personalizado copia el perfil actual la primera vez.
+  pt-BR: Cada perfil salva a aparência, o layout e os controles. O clássico começa com abas no topo e uma lista compacta. O personalizado começa como cópia do perfil atual.
+  ja: 外観、配置、操作設定は個別に保存されます。クラシックの初期設定は上部タブとコンパクトな一覧です。カスタムは初回に現在の設定をコピーします。
+  ru: У каждого профиля свои оформление, расположение и управление. В классическом изначально вкладки сверху и компактный список. Новый профиль «Другой» копирует текущий.
+  fr: Chaque profil conserve son apparence, sa disposition et ses commandes. Le profil classique propose les onglets en haut et une liste compacte. Le profil personnalisé copie le profil actuel à la première utilisation.
+  ko: 모양, 레이아웃, 조작 설정은 프로필별로 저장됩니다. 클래식은 상단 탭과 좁은 간격의 목록으로 시작합니다. 사용자 지정은 처음 선택할 때 현재 프로필을 복사합니다.
+  th: แต่ละโปรไฟล์จะจำรูปลักษณ์ เค้าโครง และการควบคุม คลาสสิกเริ่มด้วยแท็บด้านบนและรายการแบบกะทัดรัด ส่วนแบบกำหนดเองจะคัดลอกโปรไฟล์ปัจจุบันเมื่อใช้ครั้งแรก
+  vi: Mỗi hồ sơ lưu giao diện, bố cục và cách thao tác riêng. Hồ sơ cổ điển có thẻ ở trên và danh sách thu gọn. Hồ sơ tùy chỉnh sao chép hồ sơ hiện tại khi dùng lần đầu.
+  it: Ogni profilo salva aspetto, disposizione e comandi. Classico parte con le schede in alto e un elenco compatto. Personalizzato copia il profilo attuale al primo utilizzo.
+  pl: Każdy profil zapisuje wygląd, układ i sterowanie. Klasyczny zaczyna z kartami u góry i zwartą listą. Niestandardowy przy pierwszym użyciu kopiuje bieżący profil.
+  uk: Кожен профіль зберігає оформлення, розташування й керування. У класичному спочатку вкладки вгорі й компактний список. Власний профіль за першого вибору копіює поточний.
 settings.layout:
   en: "Layout"
   zh-TW: "版面"

@@ -329,7 +329,7 @@ fn hand_to_explorer(target: &str) {
         }
         arke_core::takeover::Repeat::Stop { first } => {
             if first {
-                crashlog::init();
+                let _logging = crashlog::init();
                 log::warn!("folder handler: {}", open_request::stopped_text(target));
                 crashlog::flush(Duration::from_millis(200));
             }
@@ -353,7 +353,7 @@ fn app_main(mut args: Args) {
         explorer::mark_process_start(started_at);
     }
     let launched_unix_ms = unix_ms_now();
-    crashlog::init();
+    let _logging = crashlog::init();
     // Before any window or the jump list: they go by Arke's AppUserModelID, and a window pinned to
     // the taskbar starts a plain Arke, not this process's command line (#589).
     platform::sys::take_taskbar_identity();

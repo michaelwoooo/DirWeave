@@ -169,7 +169,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.tabs[tab_ix].is_split() {
+        if self.classic_can_split(cx) && tab_ix == self.active {
+            self.open_classic_peer(path, false, true, window, cx);
+        } else if self.tabs[tab_ix].is_split() {
             let other = 1 - from_pane.min(1);
             let view = self.tabs[tab_ix].panes[other].view.clone();
             view.update(cx, |e, cx| e.navigate(path, NavKind::New, cx));

@@ -18,7 +18,7 @@ use super::{
     search, search_page, shortcuts, sorting, startup, tabs_sidebar,
 };
 use crate::assets::Icon;
-use crate::settings::{HomePart, Settings};
+use crate::settings::{HomePart, LayoutProfile, Settings};
 use crate::theme;
 
 use GroupId as G;
@@ -123,6 +123,7 @@ pub(super) enum GroupId {
     Data,
     Colors,
     Type,
+    Profiles,
     Shown,
     Clicking,
     ViewSort,
@@ -229,6 +230,7 @@ pub(super) static GROUPS: &[GroupDef] = &[
         PageId::Appearance,
         Some("settings.group_type"),
     ),
+    GroupDef::boxed(GroupId::Profiles, PageId::Appearance, None),
     GroupDef::boxed(
         GroupId::Shown,
         PageId::Browsing,
@@ -677,10 +679,23 @@ pub(super) static ROWS: &[Row] = &[
         &appearance::density_options(),
         &s.density
     ))),
+    Row::new(
+        (P::Appearance, G::Profiles, 10),
+        "layout-profile",
+        "settings.layout_profile",
+        arrangement::profile,
+    )
+    .words(&[
+        "classic",
+        "xyplorer",
+        "settings.profile_classic",
+        "settings.custom",
+    ])
+    .holds(Holds::UserData),
     // Where the layout editor and the way back to the built-in arrangement can always be found,
     // whatever was hidden; the arrangement itself isn't a setting of any row (`layout.rs`).
     Row::new(
-        (P::Appearance, G::Type, 40),
+        (P::Appearance, G::Profiles, 20),
         "layout",
         "settings.layout",
         arrangement::layout_row,
@@ -693,6 +708,87 @@ pub(super) static ROWS: &[Row] = &[
         "arrange",
         "customize",
     ]),
+    Row::new(
+        (P::Appearance, G::Profiles, 30),
+        "classic-chrome",
+        "settings.classic_chrome",
+        arrangement::classic_chrome,
+    )
+    .sub()
+    .when(|p| p.s.layout_profiles.active == LayoutProfile::Custom)
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Appearance, G::Profiles, 40),
+        "classic-menu",
+        "settings.classic_menu",
+        arrangement::classic_menu,
+    )
+    .sub()
+    .when(|p| p.s.classic())
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Appearance, G::Profiles, 50),
+        "classic-toolbar",
+        "a11y.toolbar",
+        arrangement::classic_toolbar,
+    )
+    .sub()
+    .when(|p| p.s.classic())
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Appearance, G::Profiles, 60),
+        "classic-numbers",
+        "settings.classic_numbers",
+        arrangement::classic_numbers,
+    )
+    .sub()
+    .when(|p| p.s.classic())
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Appearance, G::Profiles, 70),
+        "classic-dividers",
+        "settings.classic_dividers",
+        arrangement::classic_dividers,
+    )
+    .sub()
+    .when(|p| p.s.classic())
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Appearance, G::Profiles, 75),
+        "classic-hover",
+        "settings.classic_hover",
+        arrangement::classic_hover,
+    )
+    .sub()
+    .when(|p| p.s.classic())
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Appearance, G::Profiles, 80),
+        "classic-tab-switch",
+        "settings.classic_tab_switch",
+        arrangement::classic_tab_switch,
+    )
+    .sub()
+    .when(|p| p.s.classic())
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Appearance, G::Profiles, 90),
+        "classic-colors",
+        "settings.classic_colors",
+        arrangement::classic_colors,
+    )
+    .sub()
+    .when(|p| p.s.classic())
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Appearance, G::Profiles, 100),
+        "classic-tone",
+        "settings.classic_tone",
+        arrangement::classic_tone,
+    )
+    .sub()
+    .when(|p| p.s.classic())
+    .holds(Holds::UserData),
     // Browsing.
     Row::new(
         (P::Browsing, G::Shown, 10),

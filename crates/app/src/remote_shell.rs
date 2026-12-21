@@ -1721,6 +1721,9 @@ impl Shell for RemoteShell {
     fn format_time(&self, time: SystemTime) -> String {
         self.inner.format_time(time)
     }
+    fn format_time_precise(&self, time: SystemTime) -> String {
+        self.inner.format_time_precise(time)
+    }
     fn format_time_long(&self, time: SystemTime) -> String {
         self.inner.format_time_long(time)
     }

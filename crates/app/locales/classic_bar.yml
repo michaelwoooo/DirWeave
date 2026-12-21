@@ -1,0 +1,82 @@
+_version: 2
+# Classic layout: short menu headings and the folder filter next to the address.
+classic_bar.file:
+  en: File
+  zh-TW: 檔案
+  zh-CN: 文件
+  de: Datei
+  es: Archivo
+  pt-BR: Arquivo
+  ja: ファイル
+  ru: Файл
+  fr: Fichier
+  ko: 파일
+  th: ไฟล์
+  vi: Tệp
+  it: File
+  pl: Plik
+  uk: Файл
+classic_bar.edit:
+  en: Edit
+  zh-TW: 編輯
+  zh-CN: 编辑
+  de: Bearbeiten
+  es: Edición
+  pt-BR: Editar
+  ja: 編集
+  ru: Правка
+  fr: Édition
+  ko: 편집
+  th: แก้ไข
+  vi: Chỉnh sửa
+  it: Modifica
+  pl: Edycja
+  uk: Зміни
+classic_bar.go:
+  en: Go
+  zh-TW: 前往
+  zh-CN: 转到
+  de: Gehe zu
+  es: Ir
+  pt-BR: Ir
+  ja: 移動
+  ru: Переход
+  fr: Aller
+  ko: 이동
+  th: ไปที่
+  vi: Đi tới
+  it: Vai
+  pl: Przejdź
+  uk: Перехід
+classic_bar.tools:
+  en: Tools
+  zh-TW: 工具
+  zh-CN: 工具
+  de: Extras
+  es: Herramientas
+  pt-BR: Ferramentas
+  ja: ツール
+  ru: Инструменты
+  fr: Outils
+  ko: 도구
+  th: เครื่องมือ
+  vi: Công cụ
+  it: Strumenti
+  pl: Narzędzia
+  uk: Інструменти
+classic_bar.filter:
+  en: Quick filter
+  zh-TW: 快速篩選
+  zh-CN: 快速筛选
+  de: Schnellfilter
+  es: Filtro rápido
+  pt-BR: Filtro rápido
+  ja: クイックフィルター
+  ru: Быстрый фильтр
+  fr: Filtre rapide
+  ko: 빠른 필터
+  th: ตัวกรองด่วน
+  vi: Lọc nhanh
+  it: Filtro rapido
+  pl: Szybki filtr
+  uk: Швидкий фільтр

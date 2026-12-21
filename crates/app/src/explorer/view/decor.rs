@@ -284,7 +284,7 @@ impl Explorer {
                 .map_or(ItemIcon::Type, ItemIcon::Target),
         };
         let cut_off = marks.cut_off.get(k).copied().unwrap_or(false);
-        let name = self.shown_name_of(entry);
+        let name = self.list_name(entry);
         let found = marks
             .words
             .as_ref()
@@ -320,6 +320,28 @@ fn found_in(words: &NameWords, entry: &Entry, shown: &str) -> Vec<Range<usize>> 
         .filter(|found| found.start < shown.len())
         .map(|found| found.start..found.end.min(shown.len()))
         .collect()
+}
+
+/// In Classic, a filter match can straddle the Name and Extension columns. Look it up
+/// in the original name (including the dot), then rebase just the suffix's byte ranges.
+pub(in crate::explorer) fn extension_text(entry: &Entry, words: Option<&NameWords>) -> AnyElement {
+    let ext = super::super::details::shown_extension(entry);
+    let Some(words) = words.filter(|_| theme::classic() && !ext.is_empty()) else {
+        return ext.into_any_element();
+    };
+    let leaf = arke_core::tree::leaf(&entry.name);
+    let start = leaf.len() - ext.len();
+    let found: Vec<_> = words
+        .find(leaf)
+        .into_iter()
+        .filter(|r| r.end > start)
+        .map(|r| r.start.saturating_sub(start)..r.end - start)
+        .collect();
+    #[cfg(test)]
+    if !found.is_empty() {
+        drawn::mark(&entry.name, format!("found extension: {ext}"));
+    }
+    NameText::new(ext, found, theme::found_wash()).into_any_element()
 }
 
 /// The name a cut-off one's tooltip tells: the file's, extension included.
@@ -397,7 +419,7 @@ impl Decoration {
         let el = el.text_color(if self.hidden {
             theme::text_subtle()
         } else {
-            theme::text()
+            theme::list_ink()
         });
         if self.cut { el.opacity(FADED) } else { el }
     }

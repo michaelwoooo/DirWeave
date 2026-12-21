@@ -30,9 +30,8 @@ use super::super::{
 };
 use super::accept_drops_into;
 use super::cells::{
-    KnownHere, NamePress, RenamePlace, copy_flash, date_cell, hit_location, kind_icon,
-    lists_shares, location_box, name_cell, names_in, rename_box_h, row_wash, size_cell,
-    video_badge,
+    KnownHere, RenamePlace, RowName, copy_flash, date_cell, hit_location, kind_icon, lists_shares,
+    location_box, name_cell, names_in, rename_box_h, row_wash, size_cell, video_badge,
 };
 use super::decor::{Decoration, Marks};
 use super::name_text::NameText;
@@ -230,7 +229,7 @@ impl Explorer {
     pub(super) fn item_a11y_label(&self, entry: &Entry) -> String {
         // As it is shown: a folder's localized name (#370), no extension while they are hidden
         // (#880).
-        self.row_a11y_label(&self.shown_name_of(entry), entry, None)
+        self.row_a11y_label(&self.list_name(entry), entry, None)
     }
 
     /// What a screen reader reads of an item, in every view (#1687): its name as shown, then the
@@ -359,6 +358,11 @@ impl Explorer {
             .pl(layout::row_pad_l())
             .pr(layout::row_pad_r())
             .gap(layout::col_gap())
+            .when(width.is_some() && theme::classic(), |d| {
+                d.text_size(theme::fs_list())
+                    .line_height(gpui::relative(theme::LH_TIGHT))
+                    .children(self.row_dividers())
+            })
             .child(wash)
     }
 
@@ -470,8 +474,11 @@ impl Explorer {
                 // Single-click mode: resting on the item selects it (#46).
                 this.on_row_pointer_move(ix, event, window, cx);
             }))
-            .on_hover(cx.listener(move |this, hovered: &bool, _, _| {
+            .on_hover(cx.listener(move |this, hovered: &bool, window, cx| {
                 if !*hovered {
+                    if !window.last_input_was_keyboard() {
+                        this.leave_hover(ix, cx);
+                    }
                     this.on_row_pointer_left(ix);
                 }
             }))
@@ -495,12 +502,15 @@ impl Explorer {
         entry: &Entry,
         rename_input: Option<(Entity<TextInput>, Option<NameError>)>,
         decor: &Decoration,
+        color: Option<(gpui::Hsla, Option<gpui::Hsla>)>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let press: NamePress =
-            Box::new(cx.listener(move |this, _: &gpui::MouseDownEvent, _, _| {
+        let row = RowName {
+            color,
+            press: Box::new(cx.listener(move |this, _: &gpui::MouseDownEvent, _, _| {
                 this.on_name_pressed(ix);
-            }));
+            })),
+        };
         div()
             .flex_1()
             .min_w_0()
@@ -512,7 +522,7 @@ impl Explorer {
                 rename_input,
                 decor.name_text(),
                 RenamePlace::Row,
-                Some(press),
+                Some(row),
                 rename_box_h(self.row_height()),
             ))
             .children(super::super::compare::compare_badge(
@@ -521,15 +531,19 @@ impl Explorer {
             .children(decor.state_badge(ix))
     }
 
-    /// A row's Name column: checkbox, tree lead, icon and name, as wide as the header's Name
-    /// (filling the row in the column view).
-    fn name_block(&self) -> gpui::Div {
+    /// Name includes the optional number gutter, checkbox, tree lead and icon. Keep the
+    /// added gutter from pushing a deeply indented tree's icon into the next column.
+    fn name_block(&self, ix: usize) -> gpui::Div {
         div()
             .flex()
             .items_center()
             .gap(layout::col_gap())
+            .children(self.row_number(Some(ix)))
             .map(|d| match self.measured.cols {
-                Some(c) => d.w(c.name).flex_none(),
+                Some(c) => d
+                    .w(c.name)
+                    .flex_none()
+                    .when(theme::classic(), |d| d.overflow_hidden()),
                 None => d.flex_1().min_w_0(),
             })
     }
@@ -565,6 +579,9 @@ impl Explorer {
         let columns = self.columns_active();
         // The List view's rows are the name alone.
         let cells = !columns && !self.flow_active();
+        let colors =
+            (theme::classic() && self.view_mode == ViewMode::Details && !self.is_filtering())
+                .then(|| crate::prefs::classic_color(cx));
         let rows = range
             .filter_map(|ix| entries.get(ix).map(|entry| (ix, entry)))
             .enumerate()
@@ -576,6 +593,10 @@ impl Explorer {
                     .filter(|(name, _)| *name == entry.name)
                     .map(|(_, rename)| rename.clone());
                 let is_selected = self.selection.contains(&entry.name);
+                let color = colors
+                    .as_ref()
+                    .filter(|_| !is_selected && !entry.dimmed() && rename_input.is_none())
+                    .and_then(|color| color(entry));
                 let is_cursor = cursor == Some(ix) && !(single && is_selected);
                 let check = self
                     .display
@@ -584,7 +605,7 @@ impl Explorer {
                 // Where an input method's composition shows (`list_ime.rs`).
                 let ime_anchor = (focused && cursor == Some(ix)).then(|| self.ime_anchor_probe());
                 self.row_shell(ix, is_selected, is_cursor, focused, cx)
-                    .when_some(decor.tip(), |d, tip| {
+                    .when_some(decor.tip().filter(|_| !self.can_hover(entry)), |d, tip| {
                         d.tooltip(crate::workspace::tooltip(tip))
                     })
                     .a11y_item(ix, is_selected, cursor == Some(ix), || {
@@ -595,7 +616,7 @@ impl Explorer {
                     // Just copied: a flash over the row's wash, under its content.
                     .children(copied.map(|serial| copy_flash(serial, false)))
                     .child(
-                        self.name_block()
+                        self.name_block(ix)
                             .children(check)
                             .child(self.tree_lead(
                                 ix,
@@ -608,10 +629,11 @@ impl Explorer {
                                 ),
                                 cx,
                             ))
-                            .child(self.name_column(ix, entry, rename_input, &decor, cx)),
+                            .child(self.name_column(ix, entry, rename_input, &decor, color, cx))
+                            .map(|d| self.hover_zone(d, ix, entry, cx)),
                     )
                     .when(columns, |d| d.children(Self::column_row_tail(entry)))
-                    .when(cells, |d| d.children(self.detail_cells(entry)))
+                    .when(cells, |d| d.children(self.detail_cells(entry, marks.words.as_ref())))
                     .children(ime_anchor)
                     .into_any_element()
             })
@@ -1028,6 +1050,7 @@ impl Explorer {
                         let ime_anchor =
                             (focused && cursor == Some(ix)).then(|| self.ime_anchor_probe());
                         Self::item_shell(ix, is_selected, is_cursor, focused, drops, cx)
+                            .when(self.can_hover(entry), |tile| Self::hover_events(tile, ix, cx))
                             .a11y_item(ix, is_selected, cursor == Some(ix), || {
                                 self.item_a11y_label(entry)
                             })
@@ -1153,10 +1176,6 @@ impl Explorer {
         .track_scroll(&self.scroll)
         // A sideways swipe is back or forward (#70), not a scroll down the list.
         .map(sideways_is_not_down)
-        // Rows start a little in from the sidebar, so a marquee started beside it starts in
-        // empty space (#448).
-        .pl(theme::list_inset())
-        .pr(theme::s_8() + layout::list_gutter())
         .flex_1();
         self.with_scrollbars(list, &self.scroll)
     }
@@ -1169,11 +1188,14 @@ impl Explorer {
         list: gpui::UniformList,
         handle: &gpui::UniformListScrollHandle,
     ) -> AnyElement {
-        if self.measured.cols.is_none() {
-            return self.with_scrollbar(list, handle);
-        }
-        let list =
-            list.with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained);
+        // A marquee can start beside the rows in the inset (#448).
+        let list = list.pl(self.measured.row_inset());
+        let Some(cols) = self.measured.cols else {
+            return self.with_scrollbar(list.pr(theme::s_8() + layout::list_gutter()), handle);
+        };
+        let list = list
+            .pr(cols.right + cols.gutter)
+            .with_horizontal_sizing_behavior(gpui::ListHorizontalSizingBehavior::Unconstrained);
         let base = handle.0.borrow().base_handle.clone();
         div()
             .relative()
@@ -1597,7 +1619,7 @@ impl Explorer {
             // The Name column, as wide as the header's. A content match shows its line
             // after the name.
             .child(
-                self.name_block()
+                self.name_block(ix)
                     .children(check)
                     .child(decor.visual(
                         entry,
@@ -1636,7 +1658,8 @@ impl Explorer {
                             }))
                             // At the end of the column, where Details has it.
                             .children(decor.state_badge(ix).map(gpui::Styled::ml_auto)),
-                    ),
+                    )
+                    .map(|d| self.hover_zone(d, ix, entry, cx)),
             )
             .child(Self::location_cell(ix, &hit.rel, location, cx))
             .child(
@@ -1664,8 +1687,8 @@ impl Explorer {
         let rel = Arc::clone(rel);
         location_box(crate::prefs::width(crate::prefs::Col::Location))
             .debug_selector(move || format!("location:{rel}"))
-            .text_size(theme::fs_12())
-            .text_color(theme::text_muted())
+            .text_size(theme::fs_column())
+            .text_color(theme::column_ink())
             .cursor_pointer()
             .hover(|s| s.text_color(theme::text()).underline())
             .on_mouse_down(
@@ -1712,8 +1735,6 @@ impl Explorer {
                     .track_scroll(&self.search.scroll)
                     // A sideways swipe is back or forward (#70), not a scroll down the list.
                     .map(sideways_is_not_down)
-                    .pl(theme::list_inset())
-                    .pr(theme::s_8() + layout::list_gutter())
                     .flex_1();
                     self.with_scrollbars(list, &self.search.scroll)
                 }

@@ -42,6 +42,47 @@ fn long_text(cx: &mut TestAppContext) -> (Entity<Explorer>, &mut VisualTestConte
     (view, cx)
 }
 
+#[gpui::test]
+fn classic_quick_look_keeps_both_title_lines_inside_the_header(cx: &mut TestAppContext) {
+    use crate::theme;
+    let (_view, cx) = long_text(cx);
+    cx.simulate_scale_factor_change(119. / 96.);
+    for classic in [true, false] {
+        theme::set_classic(classic);
+        for scale in theme::SCALES {
+            theme::set_scale(scale);
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            let header = cx.debug_bounds("ql-header").unwrap();
+            let name = cx.debug_bounds("ql-name").unwrap();
+            let meta = cx.debug_bounds("ql-meta").unwrap();
+            let stage = cx.debug_bounds("ql-stage").unwrap();
+            let footer = cx.debug_bounds("ql-footer").unwrap();
+            let next = cx.debug_bounds("ql-next-item").unwrap();
+            let footer_h = theme::scaled_px(if classic { 32. } else { 44. });
+            assert!((header.size.height - theme::scaled_px(48.)).abs() < px(1.));
+            assert!((footer.size.height - footer_h).abs() < px(1.));
+            assert!(name.size.height > px(0.) && meta.size.height > px(0.));
+            assert!(
+                header.top() < name.top() && name.bottom() - meta.top() < px(0.01),
+                "classic={classic} {scale}%: {name:?} and {meta:?} in {header:?}"
+            );
+            assert!(
+                meta.bottom() < header.bottom(),
+                "classic={classic} {scale}%: {meta:?} in {header:?}"
+            );
+            assert!((header.bottom() - stage.top()).abs() < px(1.));
+            assert!((stage.bottom() - footer.top()).abs() < px(1.));
+            assert!(footer.top() <= next.top() && next.bottom() <= footer.bottom());
+            if classic {
+                assert_eq!(theme::h_bar(), theme::scaled_px(28.));
+                assert_eq!(theme::h_ctx(), theme::scaled_px(24.));
+            }
+        }
+    }
+    theme::set_scale(100);
+}
+
 /// The wheel over Quick Look's stage: `lines` (negative = down), with `modifiers`.
 fn wheel(cx: &mut VisualTestContext, lines: f32, modifiers: Modifiers) {
     let center = cx

@@ -836,7 +836,7 @@ impl Workspace {
             .mr(theme::paper_gap())
             .mb(theme::paper_gap())
             .rounded(theme::r_paper())
-            .bg(theme::paper())
+            .bg(view.read(cx).pane_paper())
             .shadow(theme::elev_2())
             .overflow_hidden()
             .child(path_row)

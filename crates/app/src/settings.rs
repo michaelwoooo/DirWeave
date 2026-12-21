@@ -17,7 +17,10 @@ use serde::{Deserialize, Serialize};
 use crate::explorer::groups::Grouping;
 use crate::explorer::{IconSize, ViewMode};
 
+mod profiles;
 mod read;
+
+pub(crate) use profiles::{FileColors, LayoutProfile, LayoutProfiles, PaneTone};
 
 /// Debounce for coalescing consecutive changes into one write.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -993,6 +996,18 @@ pub(crate) struct Settings {
     pub(crate) recycle_pinned: bool,
     /// Recent folders, newest first (for Ctrl+T).
     pub(crate) recent: Vec<PathBuf>,
+    /// The active profile's values stay in the regular fields, also for older versions of Arke.
+    #[serde(skip_serializing_if = "LayoutProfiles::is_unused")]
+    pub(crate) layout_profiles: LayoutProfiles,
+    pub(crate) classic_chrome: bool,
+    pub(crate) classic_menu: bool,
+    pub(crate) classic_toolbar: bool,
+    pub(crate) classic_numbers: bool,
+    pub(crate) classic_dividers: bool,
+    pub(crate) classic_hover: bool,
+    pub(crate) classic_colors: profiles::FileColors,
+    pub(crate) classic_tone: profiles::PaneTone,
+    pub(crate) classic_tab_switch: bool,
     pub(crate) tab_layout: TabLayout,
     /// Where the tab strip is drawn with the tabs on top (layout edit mode).
     pub(crate) tab_strip_place: TabStripPlace,
@@ -1380,6 +1395,16 @@ impl Default for Settings {
             quick_access_seen: None,
             recycle_pinned: true,
             recent: Vec::new(),
+            layout_profiles: LayoutProfiles::default(),
+            classic_chrome: false,
+            classic_menu: true,
+            classic_toolbar: true,
+            classic_numbers: true,
+            classic_dividers: true,
+            classic_hover: true,
+            classic_colors: profiles::FileColors::default(),
+            classic_tone: profiles::PaneTone::default(),
+            classic_tab_switch: true,
             tab_layout: TabLayout::default(),
             tab_strip_place: TabStripPlace::default(),
             one_tab_per_folder: true,

@@ -28,6 +28,93 @@ use crate::theme;
 /// and 12 Latin ones, so tabs on similar folders still read apart.
 pub(super) const TAB_MIN_W: f32 = 160.;
 
+/// Classic always reserves the close button. Leave at least three ideographs beside it and the icon.
+pub(super) const CLASSIC_TAB_MIN_W: f32 = 104.;
+
+/// In Classic each strip has its own current sheet. Only its thin top rule follows pane focus.
+#[derive(Clone, Copy)]
+pub(super) struct ClassicTab {
+    pub(super) accent: Option<gpui::Hsla>,
+}
+
+impl ClassicTab {
+    /// Paint inside the draggable row, not around it: the whole sheet slides with its title and
+    /// disappears when lifted. The sloping shoulders never change the rectangular hit targets.
+    pub(super) fn sheet(self, group: gpui::SharedString) -> gpui::Div {
+        let current = self.accent.is_some();
+        let top = if current {
+            theme::s_2()
+        } else {
+            theme::scaled_px(5.)
+        };
+        div()
+            .absolute()
+            .top(top)
+            .bottom_0()
+            .left_0()
+            .right_0()
+            .when(!current, |d| d.group_hover(group, |s| s.opacity(0.75)))
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, (), window, _| {
+                        Self::paint_sheet(bounds, current, window);
+                    },
+                )
+                .size_full(),
+            )
+            .when_some(self.accent, |d, color| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(theme::s_8())
+                        .right(theme::s_8())
+                        .h(theme::s_2())
+                        .bg(color),
+                )
+            })
+    }
+
+    fn paint_sheet(bounds: gpui::Bounds<Pixels>, current: bool, window: &mut Window) {
+        if !window.content_mask().bounds.intersects(&bounds) {
+            return;
+        }
+        let (fill, edge) = if theme::is_dark() {
+            let lift = |amount| theme::blend(theme::surface(), theme::text(), amount);
+            (
+                lift(if current { 0.17 } else { 0.045 }),
+                lift(if current { 0.55 } else { 0.32 }),
+            )
+        } else {
+            let paper = theme::list_paper(true);
+            let shade = |amount| theme::blend(paper, theme::heading_ink(), amount);
+            (
+                if current { paper } else { shade(0.18) },
+                shade(if current { 0.65 } else { 0.48 }),
+            )
+        };
+        // Two nested fills leave a one-pixel outline open at the path bar.
+        let slope = theme::s_4();
+        for (inset, color) in [(px(0.), edge), (px(1.), fill)] {
+            let left = bounds.left() + inset;
+            let right = bounds.right() - inset;
+            let top = bounds.top() + inset;
+            let mut path = gpui::PathBuilder::fill();
+            path.move_to(point(left, bounds.bottom()));
+            path.line_to(point(left + slope, top + slope));
+            path.curve_to(point(left + slope * 2., top), point(left + slope, top));
+            path.line_to(point(right - slope * 2., top));
+            path.curve_to(point(right - slope, top + slope), point(right - slope, top));
+            path.line_to(point(right, bounds.bottom()));
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, color);
+            }
+        }
+    }
+}
+
 /// The narrowest a tab in the title bar gets (logical pixels at 100%) before the "All tabs"
 /// button shows (U-2-4): its icon and, on the active one, its close button.
 pub(super) const TITLE_TAB_MIN_W: f32 = 56.;
@@ -154,7 +241,8 @@ pub(super) struct Strip {
     /// After a tab was closed with the mouse, the width the unpinned tabs keep until the pointer
     /// leaves the strip (#488), as in Chrome: the next tab's close button comes under the
     /// pointer, so several can be closed in a row.
-    pub(super) hold: std::cell::Cell<Option<Pixels>>,
+    /// `None` as the strip key is the single strip, `Some(side)` is a Classic deck.
+    hold: std::cell::Cell<Option<(Option<usize>, Pixels)>>,
 }
 
 /// Whether the tabs overflow the strip and which ways it can scroll, as last laid out.
@@ -333,10 +421,13 @@ impl Workspace {
     /// width of the tab just closed with the mouse while the pointer stays on the strip (#488),
     /// else the usual one.
     pub(super) fn unpinned_tab_width(&self) -> Pixels {
-        self.strip
-            .hold
-            .get()
+        self.held_tab_width(None)
             .unwrap_or_else(|| theme::scaled_px(200.))
+    }
+
+    pub(super) fn held_tab_width(&self, deck: Option<usize>) -> Option<Pixels> {
+        let (held, width) = self.strip.hold.get()?;
+        (held == deck).then_some(width)
     }
 
     /// The width of the pinned tab `ix` on top (#1513): what its title needs beside the icon and
@@ -379,16 +470,26 @@ impl Workspace {
     /// The tab `ix` on top is about to be closed with the mouse: the tabs left keep its width.
     /// Closing another one meanwhile keeps the first width, so the strip doesn't creep.
     pub(super) fn hold_tab_widths(&self, ix: usize) {
-        if self.strip.hold.get().is_some() {
+        // The decks filter the same tab list: its global index isn't the scroll item's index.
+        let (deck, scroll, at) = if self.classic_dual() {
+            let Some(tab) = self.tabs.get(ix) else { return };
+            let side = usize::from(tab.classic_right);
+            let at = self.tabs[..ix]
+                .iter()
+                .filter(|other| other.classic_right == tab.classic_right)
+                .count();
+            (Some(side), &self.decks.scroll[side], at)
+        } else {
+            (None, &self.strip.scroll, ix)
+        };
+        if self.held_tab_width(deck).is_some() {
             return;
         }
-        let width = self
-            .strip
-            .scroll
-            .bounds_for_item(ix)
+        let width = scroll
+            .bounds_for_item(at)
             .map(|b| b.size.width)
             .filter(|w| *w > Pixels::ZERO);
-        self.strip.hold.set(width);
+        self.strip.hold.set(width.map(|w| (deck, w)));
     }
 
     /// The tabs take their normal widths again. Whether they were held.

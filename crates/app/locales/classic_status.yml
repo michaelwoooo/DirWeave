@@ -1,0 +1,19 @@
+_version: 2
+
+# Current drive, used space (share of capacity used), and available space.
+classic_status.drive:
+  en: "%{drive}  %{used} used (%{percent}%) · %{free} free"
+  zh-TW: "%{drive}  已使用 %{used}（%{percent}%）· 可用 %{free}"
+  zh-CN: "%{drive}  已用 %{used}（%{percent}%）· 可用 %{free}"
+  de: "%{drive}  %{used} belegt (%{percent} %) · %{free} frei"
+  es: "%{drive}  %{used} usados (%{percent} %) · %{free} libres"
+  pt-BR: "%{drive}  %{used} usados (%{percent}%) · %{free} livres"
+  ja: "%{drive}  使用済み %{used}（%{percent}%）· 空き %{free}"
+  ru: "%{drive}  Занято %{used} (%{percent} %) · Свободно %{free}"
+  fr: "%{drive}  %{used} utilisés (%{percent} %) · %{free} libres"
+  ko: "%{drive}  사용 중 %{used}(%{percent}%) · 사용 가능 %{free}"
+  th: "%{drive}  ใช้ไป %{used} (%{percent}%) · ว่าง %{free}"
+  vi: "%{drive}  Đã dùng %{used} (%{percent}%) · Còn trống %{free}"
+  it: "%{drive}  %{used} usati (%{percent}%) · %{free} liberi"
+  pl: "%{drive}  Zajęte: %{used} (%{percent}%) · Wolne: %{free}"
+  uk: "%{drive}  Зайнято %{used} (%{percent} %) · Вільно %{free}"

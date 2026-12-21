@@ -54,6 +54,7 @@ mod frame;
 mod fresh;
 mod get_access;
 pub(crate) mod groups;
+mod hover_preview;
 mod icons;
 mod late_files;
 mod layout;
@@ -857,6 +858,8 @@ pub(crate) struct PaneInfo {
     pub(crate) split: bool,
     /// This is the active side.
     pub(crate) active: bool,
+    /// Side of the visible split, or the tab's retained side in single-pane Classic.
+    pub(crate) right: bool,
     /// Current folder of the other pane (copy/move destination).
     pub(crate) peer: Option<PathBuf>,
     /// Share of the list area width.
@@ -883,6 +886,7 @@ impl Default for PaneInfo {
         Self {
             split: false,
             active: true,
+            right: false,
             peer: None,
             share: 1.,
             reserve: px(0.),
@@ -1185,6 +1189,7 @@ pub(crate) struct Explorer {
     /// What the last presses and clicks on items left for the next one: a selection to narrow
     /// on release, a slow second click's rename, point to select's timer.
     press: Press,
+    hover_preview: Option<hover_preview::Hover>,
     /// The preview pane was just turned on: it slides in (only then, not on every redraw).
     pub(crate) preview_cue: crate::motion::Cue,
     /// The user just picked another layout: the list brightens in.
@@ -1298,6 +1303,7 @@ pub(crate) struct DisplayPrefs {
     pub(crate) show_thumbnails: bool,
     /// Read images and exe icons on network locations too (settings, off by default).
     pub(crate) network_thumbnails: bool,
+    classic_hover: bool,
     /// Names given to mapped drives and network places (settings), shown for their roots.
     pub(crate) place_names: crate::place_names::Names,
     /// Language currently used for input placeholders.
@@ -1325,6 +1331,7 @@ impl DisplayPrefs {
             group: settings.default_grouping(),
             show_thumbnails: settings.show_thumbnails,
             network_thumbnails: settings.network_thumbnails,
+            classic_hover: settings.classic_hover,
             place_names: settings.place_names.clone(),
             language: crate::settings::Language::System,
             show_hidden: settings.show_hidden,
@@ -1451,6 +1458,11 @@ impl Explorer {
             cx.new(|cx| preview::PreviewPane::new(services.clone(), events_tx.clone(), cx));
         let mut subscriptions = vec![
             cx.subscribe_in(&preview, window, Self::on_preview_event),
+            cx.on_release(|this, cx| {
+                if let Some(hover) = this.hover_preview.take() {
+                    hover.release(cx);
+                }
+            }),
             cx.observe(&media, |_, _, cx| cx.notify()),
             cx.observe(&settings, Self::on_settings_changed),
             cx.observe(&folder_views, Self::on_folder_views_changed),
@@ -1467,6 +1479,7 @@ impl Explorer {
             // never found still open (and taking over clicks) on return.
             cx.observe_window_activation(window, |this, window, cx| {
                 if !window.is_window_active() {
+                    this.dismiss_hover(cx);
                     this.close_quick_look(cx);
                 }
             }),
@@ -1576,6 +1589,7 @@ impl Explorer {
             pane: PaneInfo::default(),
             compare: None,
             press: Press::default(),
+            hover_preview: None,
             preview_cue: crate::motion::Cue::default(),
             view_cue: crate::motion::Cue::default(),
             quick_look: preview::QuickLook::default(),
@@ -1713,6 +1727,7 @@ impl Explorer {
         }
         self.display.show_thumbnails = settings.show_thumbnails;
         self.display.network_thumbnails = settings.network_thumbnails;
+        self.display.classic_hover = settings.classic_hover;
         self.display.place_names = settings.place_names.clone();
         self.tree_setting(settings.details_tree);
         if settings.language != self.display.language {

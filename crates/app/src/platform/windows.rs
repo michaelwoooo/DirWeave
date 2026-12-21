@@ -1398,11 +1398,15 @@ impl Shell for WinShell {
     }
 
     fn format_time(&self, time: SystemTime) -> String {
-        format_local_time(time, false).unwrap_or_default()
+        format_local_time(time, false, false).unwrap_or_default()
+    }
+
+    fn format_time_precise(&self, time: SystemTime) -> String {
+        format_local_time(time, false, true).unwrap_or_default()
     }
 
     fn format_time_long(&self, time: SystemTime) -> String {
-        format_local_time(time, true).unwrap_or_default()
+        format_local_time(time, true, false).unwrap_or_default()
     }
 
     fn format_time_short(&self, time: SystemTime) -> String {
@@ -1418,7 +1422,7 @@ impl Shell for WinShell {
         };
         // In the user's regional format (#467).
         crate::shell::short_time_text(wall(&then), wall(&now), |part| match part {
-            RegionalPart::Time => regional_time(&then),
+            RegionalPart::Time => regional_time(&then, false),
             RegionalPart::Date => regional_date(&then, false),
             RegionalPart::MonthDay => regional_month_day(&then),
         })
@@ -2760,14 +2764,8 @@ impl Shell for WinShell {
         page: u32,
         max: (u32, u32),
     ) -> Result<crate::shell::PdfRender, ShellError> {
-        crate::platform::windows::pdf::render_page(path, page, max)
-            .map_err(ShellError::from)
-            // What a preview finds out, the thumbnails need not ask again.
-            .inspect_err(|e| {
-                if e.pdf_component_missing() {
-                    crate::thumb_host::note_pdf_missing();
-                }
-            })
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        crate::thumb_host::pdf_page(path, page, max)
     }
 
     fn pdf_thumbnail(
@@ -2877,12 +2875,11 @@ fn utc_offset(now: SystemTime) -> Option<i64> {
 }
 
 /// Date and time in the user's regional format (#467, #897, #1073): Windows' short date (the long
-/// one when `long`) and its short time pattern, which carries the seconds if the user added them
-/// to it. Falls back to `2023-11-14 22:13` if the system can't format it.
-fn format_local_time(time: SystemTime, long: bool) -> Option<String> {
+/// one when `long`) and its short time pattern, or long time for precise columns.
+fn format_local_time(time: SystemTime, long: bool, precise: bool) -> Option<String> {
     let local = local_time(time)?;
     let date = regional_date(&local, long);
-    let clock = regional_time(&local);
+    let clock = regional_time(&local, precise);
     Some(match (date, clock) {
         (Some(date), Some(clock)) => format!("{date} {clock}"),
         _ => iso_time(&local),
@@ -2945,15 +2942,19 @@ fn regional_month_day(local: &SYSTEMTIME) -> Option<String> {
     Some(String::from_utf16_lossy(&buf[..n - 1]))
 }
 
-/// `local`'s time of day in the user's short time pattern (with seconds when that pattern has
-/// them, as set in Windows' regional settings).
-fn regional_time(local: &SYSTEMTIME) -> Option<String> {
+/// The user's regional time pattern, long for precise columns and short elsewhere.
+fn regional_time(local: &SYSTEMTIME, precise: bool) -> Option<String> {
     use windows::Win32::Globalization::{
-        GetLocaleInfoEx, GetTimeFormatEx, LOCALE_SSHORTTIME, TIME_FORMAT_FLAGS,
+        GetLocaleInfoEx, GetTimeFormatEx, LOCALE_SSHORTTIME, LOCALE_STIMEFORMAT, TIME_FORMAT_FLAGS,
     };
     let mut pattern = [0u16; 80];
+    let kind = if precise {
+        LOCALE_STIMEFORMAT
+    } else {
+        LOCALE_SSHORTTIME
+    };
     // SAFETY: a null locale name is the user's locale; `pattern` is a valid out buffer.
-    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), LOCALE_SSHORTTIME, Some(&mut pattern)) };
+    let n = unsafe { GetLocaleInfoEx(PCWSTR::null(), kind, Some(&mut pattern)) };
     // The pattern comes back NUL-terminated, as GetTimeFormatEx wants it.
     if n <= 1 {
         return None;

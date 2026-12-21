@@ -242,7 +242,20 @@ pub(crate) fn flush(wait: Duration) -> bool {
     QUEUE.get().is_some_and(|queue| flush_queue(queue, wait))
 }
 
-pub(crate) fn init() {
+// Windows may call the exception filter from DLL_PROCESS_DETACH, after Rust has destroyed
+// the main thread's handle and Windows has stopped the log writer.
+static EXITING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+#[must_use]
+pub(crate) struct Logging;
+
+impl Drop for Logging {
+    fn drop(&mut self) {
+        EXITING.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+pub(crate) fn init() -> Logging {
     let mut builder =
         env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
     builder.format(|buf, record| {
@@ -305,6 +318,7 @@ pub(crate) fn init() {
         default_hook(info);
     }));
     install_crash_filter();
+    Logging
 }
 
 /// Last-chance crash handler: log one line and let the system go on ending the process.
@@ -319,7 +333,10 @@ const CRASH_FRAMES: usize = 32;
 /// Writes what [`crate::platform::sys::on_crash`] reports, after what led up to it.
 fn log_crash(crash: &crate::platform::sys::Crash<'_>) {
     // What led up to it, before the crash line.
-    flush(CRASH_FLUSH);
+    let thread = (!EXITING.load(std::sync::atomic::Ordering::Acquire)).then(std::thread::current);
+    if thread.is_some() {
+        flush(CRASH_FLUSH);
+    }
     let Some(path) = LOG_PATH.get() else {
         return;
     };
@@ -330,7 +347,7 @@ fn log_crash(crash: &crate::platform::sys::Crash<'_>) {
     else {
         return;
     };
-    let _ = writeln!(file, "{}", crash_line(crash));
+    let _ = writeln!(file, "{}", crash_line(crash, thread.as_ref()));
     // On its own line, after the crash line is in the file: walking a damaged stack can fault.
     let stack = crash.stack(CRASH_FRAMES);
     if !stack.is_empty() {
@@ -340,14 +357,17 @@ fn log_crash(crash: &crate::platform::sys::Crash<'_>) {
 
 /// `[crash] exception 0x… at 0x… in module …+0x… (thread …)`, with what an access violation
 /// touched (#1356: a wild address there means data was already corrupted).
-fn crash_line(crash: &crate::platform::sys::Crash<'_>) -> String {
+fn crash_line(
+    crash: &crate::platform::sys::Crash<'_>,
+    thread: Option<&std::thread::Thread>,
+) -> String {
     use std::fmt::Write as _;
     let mut line = format!(
         "[crash] exception 0x{:08X} at 0x{:X} in module {} (thread {})",
         crash.code,
         crash.address,
         crash.module,
-        std::thread::current().name().unwrap_or("?")
+        thread.map_or("shutdown", |t| t.name().unwrap_or("?"))
     );
     if let Some((kind, target)) = crash.access {
         let _ = write!(line, ", {kind} of 0x{target:X}");
@@ -446,7 +466,7 @@ mod tests {
         if std::env::var_os(TEST_CHILD).is_none() {
             return;
         }
-        init();
+        let _logging = init();
         for i in 0..2000 {
             log::info!("before the panic {i}");
         }

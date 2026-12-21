@@ -66,6 +66,10 @@ pub(super) struct DetailsView {
     link_targets: LinkTargets,
     /// Dates as their columns show them (see [`DateTexts`]); drawing reads them through `&self`.
     dates: RefCell<DateTexts>,
+    /// Classic: the gutter inside Name and the rules' offsets from the row's left edge.
+    /// Measured once with the columns, never from the subset of rows on screen.
+    numbers: Option<Pixels>,
+    dividers: Vec<Pixels>,
 }
 
 impl DetailsView {
@@ -75,6 +79,8 @@ impl DetailsView {
             drag: None,
             link_targets: LinkTargets::default(),
             dates: RefCell::default(),
+            numbers: None,
+            dividers: Vec::new(),
         }
     }
 
@@ -126,6 +132,16 @@ impl Explorer {
 
     /// `col`'s width here: the folder's own (#732), or the app-wide one.
     pub(super) fn col_width(&self, col: Col) -> Pixels {
+        if theme::classic() && !self.search.mode && self.view_mode == ViewMode::Details {
+            return self
+                .col_user_width(col)
+                .unwrap_or_else(|| col.classic_width(self.measured.pane_width));
+        }
+        self.base_col_width(col)
+    }
+
+    /// Preview sizing precedes list layout, so it cannot depend on the previous frame's spare width.
+    pub(super) fn base_col_width(&self, col: Col) -> Pixels {
         self.folder_columns()
             .map_or_else(|| crate::prefs::width(col), |own| own.width(col))
     }
@@ -149,7 +165,8 @@ impl Explorer {
     pub(super) fn detail_columns(&self) -> impl Iterator<Item = Col> + use<> {
         let order = self.col_order();
         let shown = Col::ALL.map(|col| self.col_shown(col));
-        let drop_type = self.pane.split && {
+        // Classic keeps the requested columns in both panes, including when one scrolls.
+        let drop_type = self.pane.split && !theme::classic() && {
             let others = order
                 .iter()
                 .chain(&Col::OF_ZIP)
@@ -181,7 +198,13 @@ impl Explorer {
     /// The fixed-width columns of the Details view or search results in this pane (`None` in the
     /// grid and the column view, whose rows span the list). `held_name` keeps an automatic Name
     /// width as it is (see `before_render`).
-    pub(super) fn compute_columns(&self, held_name: Option<Pixels>) -> Option<layout::Columns> {
+    pub(super) fn compute_columns(
+        &mut self,
+        held_name: Option<Pixels>,
+        window: &Window,
+    ) -> Option<layout::Columns> {
+        self.details.numbers = None;
+        self.details.dividers.clear();
         let others: Vec<Pixels> = if self.search.mode {
             vec![
                 crate::prefs::width(Col::Location),
@@ -195,11 +218,96 @@ impl Explorer {
         } else {
             return None;
         };
-        Some(layout::columns(
+        let mut cols = layout::columns(
             self.measured.pane_width - layout::list_chrome(),
             self.col_user_width(Col::Name).or(held_name),
             &others,
-        ))
+        );
+        if theme::classic() {
+            cols.snap_to_pane(self.measured.pane_width, |w| window.pixel_snap(w));
+            if crate::prefs::classic_numbers() {
+                // At least three monospace digits. Keep the gutter inside Name, so a saved
+                // width, the last column's edge and the blank space after it stay put.
+                let digits = self.list_len().max(100).ilog10() + 1;
+                self.details.numbers = Some(theme::s_8() * digits as f32);
+            }
+            if crate::prefs::classic_dividers() {
+                // The middle of each gap, aligned with the header's resize handles.
+                let first = layout::row_pad_l() + layout::col_gap() / 2.;
+                if let Some(width) = self.details.numbers {
+                    self.details.dividers.push(first + width);
+                }
+                let mut left = first + cols.name;
+                for width in others {
+                    self.details.dividers.push(left);
+                    left += layout::col_gap() + width;
+                }
+            }
+        }
+        Some(cols)
+    }
+
+    /// Passive rules, behind the row wash; they take neither space nor pointer events.
+    pub(super) fn row_dividers(&self) -> impl Iterator<Item = gpui::Div> + '_ {
+        self.details.dividers.iter().enumerate().map(|(ix, &left)| {
+            div()
+                .debug_selector(move || format!("row-divider-{ix}"))
+                .absolute()
+                .left(left)
+                .top_0()
+                .bottom_0()
+                .w(px(1.))
+                .bg(theme::column_rule())
+        })
+    }
+
+    /// A number belongs to an item, never a group header or the "Similar results" separator.
+    /// Item indexes already follow the filter and sort, but include collapsed sections.
+    pub(super) fn row_number(&self, item: Option<usize>) -> Option<gpui::Div> {
+        let width = self.details.numbers?;
+        let number = item.map(|ix| {
+            let mut number = ix + 1;
+            if !self.search.mode
+                && self.sections.any_collapsed()
+                && let Some(groups) = self.groups()
+            {
+                number -= groups
+                    .hidden
+                    .iter()
+                    .take_while(|r| r.end <= ix)
+                    .map(|r| r.len())
+                    .sum::<usize>();
+            }
+            number
+        });
+        Some(
+            div()
+                .debug_selector(move || {
+                    number.map_or_else(|| "number-header".to_owned(), |n| format!("row-number-{n}"))
+                })
+                .w(width)
+                .flex_none()
+                .overflow_hidden()
+                .text_right()
+                .text_size(theme::fs_column())
+                .text_color(theme::text_subtle())
+                .child(number.map_or_else(|| "#".to_owned(), |n| n.to_string())),
+        )
+    }
+
+    /// Name as drawn and measured in the list, not the name used for editing or file operations.
+    pub(super) fn list_name(&self, entry: &Entry) -> SharedString {
+        if theme::classic()
+            && self.view_mode == ViewMode::Details
+            && !self.search.mode
+            && self.col_shown(Col::Extension)
+            && entry.shown.is_none()
+            && !entry.extension().is_empty()
+        {
+            super::view::cells::shown_name(entry, false)
+        } else {
+            self.shown_name_of(entry)
+        }
     }
 
     /// Width of `col` as laid out now (Name's follows the pane until the user sizes it).
@@ -327,11 +435,12 @@ impl Explorer {
             // Clipped where the rows are, at the list's left edge and 8 px short of its right one,
             // so the columns slide into the inset together with the rows; they start at the
             // inset when not scrolled.
-            .pl(theme::list_inset())
-            .mr(theme::s_8())
+            .pl(self.measured.row_inset())
+            .mr(self.measured.cols.map_or_else(theme::s_8, |c| c.right))
             .overflow_hidden()
-            .text_size(theme::fs_12())
-            .text_color(theme::text_muted())
+            .text_size(theme::fs_column())
+            .text_color(theme::heading_ink())
+            .when(theme::classic_sheets(), |d| d.bg(theme::list_paper(true)))
             // Moved with the list when it scrolls sideways (see `SideScroll`).
             .child(SideScroll {
                 child: row.into_any_element(),
@@ -356,10 +465,7 @@ impl Explorer {
             child: header,
             handle: self.header_list(),
             seen: Rc::default(),
-            content: self
-                .measured
-                .cols
-                .map(|c| c.row + theme::list_inset() + layout::list_gutter()),
+            content: self.measured.cols.map(|c| c.row + c.inset + c.gutter),
         }
         .into_any_element()
     }
@@ -375,6 +481,7 @@ impl Explorer {
                 .flex()
                 .items_center()
                 .gap(layout::col_gap())
+                .children(self.row_number(None))
                 .when(self.display.show_checkboxes, |d| {
                     d.child(self.header_checkbox(cx))
                 })
@@ -469,7 +576,7 @@ impl Explorer {
             .items_center()
             .gap(theme::s_4())
             .when(key.is_some(), |d| d.text_color(theme::text()))
-            .when(primary, |d| d.font_weight(theme::FW_STRONG))
+            .when(primary && !theme::classic(), |d| d.font_weight(theme::FW_STRONG))
             .child(div().min_w_0().truncate().child(label.clone()))
             .children(arrow)
             .children(place)
@@ -627,7 +734,7 @@ impl Explorer {
         }
         // The header: its label (semibold, as the primary sort key draws it) with room for the
         // sort arrow and the key's place.
-        let mut header = measure(&col.label(), theme::fs_12(), theme::FW_STRONG)
+        let mut header = measure(&col.label(), theme::fs_column(), theme::FW_STRONG)
             + (theme::s_4() + theme::icon_sm()) * 2.;
         if col == Col::Name {
             header += self.name_lead(self.tree_active().then_some(0));
@@ -637,10 +744,13 @@ impl Explorer {
         Some((widest + theme::s_4()).ceil())
     }
 
-    /// What comes before the name text in the Name column: the checkbox, the tree's indent and
-    /// chevron at `depth`, and the icon, each with its gap.
+    /// What comes before the name text in the Name column: the number, checkbox, tree's indent
+    /// and chevron at `depth`, and icon. Used for both autofit and marquee hit testing.
     pub(super) fn name_lead(&self, depth: Option<u16>) -> Pixels {
         let mut w = theme::icon() + layout::col_gap();
+        if let Some(width) = self.details.numbers {
+            w += width + layout::col_gap();
+        }
         if self.display.show_checkboxes {
             w += theme::icon() + layout::col_gap();
         }
@@ -660,6 +770,22 @@ impl Explorer {
             .dates
             .borrow_mut()
             .text(time, full, self.services.shell.as_ref())
+    }
+
+    fn column_date(&self, time: Option<SystemTime>, width: Pixels) -> SharedString {
+        let full = crate::prefs::full_dates();
+        if theme::classic()
+            && full
+            && width >= theme::scaled_px(150.)
+            && let Some(time) = time
+        {
+            return self.details.dates.borrow_mut().formatted(
+                time,
+                DateStyle::Precise,
+                self.services.shell.as_ref(),
+            );
+        }
+        self.date_text(time, full)
     }
 
     /// Widths of `col`'s cells in the Details rows on screen, measured with `text_w`.
@@ -701,7 +827,7 @@ impl Explorer {
         text_w: &dyn Fn(&str, Pixels) -> Pixels,
     ) -> Pixels {
         match col {
-            Col::Name => text_w(&self.shown_name_of(entry), theme::fs_14()),
+            Col::Name => text_w(&self.list_name(entry), theme::fs_list()),
             Col::Modified | Col::Created => {
                 let time = if col == Col::Modified {
                     entry.modified
@@ -709,27 +835,27 @@ impl Explorer {
                     entry.created
                 };
                 text_w(
-                    &self.date_text(time, crate::prefs::full_dates()),
-                    theme::fs_12(),
+                    &self.column_date(time, self.col_width(col)),
+                    theme::fs_column(),
                 )
             }
             Col::Size => {
                 let text = super::view::cells::size_text(entry, self.folder_size(&entry.name)).0;
-                text_w(&text, theme::fs_14())
+                text_w(&text, theme::fs_list())
             }
-            Col::Type => text_w(&arke_core::format::type_label(entry), theme::fs_12()),
-            Col::Extension => text_w(&shown_extension(entry), theme::fs_12()),
+            Col::Type => text_w(&arke_core::format::type_label(entry), theme::fs_column()),
+            Col::Extension => text_w(&shown_extension(entry), theme::fs_column()),
             // Permissions are always nine letters, in the monospace font: the column's own width.
             Col::Attributes if entry.mode != 0 => theme::col_permissions(),
-            Col::Attributes => text_w(entry.attributes_shown(), theme::fs_12()),
+            Col::Attributes => text_w(entry.attributes_shown(), theme::fs_column()),
             Col::LinkTarget => match self.details.link_targets.targets.get(&entry.name) {
-                Some(LinkState::Known(target)) => text_w(target, theme::fs_12()),
+                Some(LinkState::Known(target)) => text_w(target, theme::fs_column()),
                 _ => px(0.),
             },
-            Col::Dimensions => text_w(&self.dimensions_text(entry), theme::fs_12()),
-            Col::Length => text_w(&self.length_text(entry), theme::fs_12()),
-            Col::Packed => text_w(&self.packed_text(entry), theme::fs_14()),
-            Col::Ratio => text_w(&self.ratio_text(entry), theme::fs_14()),
+            Col::Dimensions => text_w(&self.dimensions_text(entry), theme::fs_column()),
+            Col::Length => text_w(&self.length_text(entry), theme::fs_column()),
+            Col::Packed => text_w(&self.packed_text(entry), theme::fs_list()),
+            Col::Ratio => text_w(&self.ratio_text(entry), theme::fs_list()),
             // Only search results have it.
             Col::Location => px(0.),
         }
@@ -756,14 +882,14 @@ impl Explorer {
             let entry = &hit.entry;
             widths.push(match col {
                 Col::Name => self.name_lead(None) + self.cell_text_width(col, entry, text_w),
-                Col::Modified => text_w(&self.date_text(entry.modified, true), theme::fs_12()),
+                Col::Modified => text_w(&self.date_text(entry.modified, true), theme::fs_column()),
                 Col::Location => text_w(
                     &super::view::cells::hit_location(base.as_deref(), hit),
-                    theme::fs_12(),
+                    theme::fs_column(),
                 ),
                 Col::Size => text_w(
                     &super::view::cells::size_text(entry, self.hit_size(hit)).0,
-                    theme::fs_14(),
+                    theme::fs_list(),
                 ),
                 _ => px(0.),
             });
@@ -791,7 +917,11 @@ impl Explorer {
     // ───────────────────────── Cells ─────────────────────────
 
     /// A Details row's cells after Name, in the header's order.
-    pub(super) fn detail_cells(&self, entry: &Entry) -> Vec<AnyElement> {
+    pub(super) fn detail_cells(
+        &self,
+        entry: &Entry,
+        words: Option<&arke_core::name_words::NameWords>,
+    ) -> Vec<AnyElement> {
         self.detail_columns()
             .map(|col| {
                 let width = self.col_width(col);
@@ -802,20 +932,21 @@ impl Explorer {
                         } else {
                             entry.created
                         };
-                        let text = self.date_text(time, crate::prefs::full_dates());
+                        let text = self.column_date(time, width);
                         date_cell(text, width).into_any_element()
                     }
                     Col::Size => {
                         size_cell(entry, self.folder_size(&entry.name), width).into_any_element()
                     }
                     Col::Type => text_cell(col, width, arke_core::format::type_label(entry)),
-                    Col::Extension => text_cell(col, width, shown_extension(entry)),
+                    Col::Extension => text_div(col, width)
+                        .child(super::view::decor::extension_text(entry, words))
+                        .into_any_element(),
                     // In the UI font a dash is narrow, and `rw-------` reads as a short smudge.
-                    Col::Attributes if entry.mode != 0 => {
-                        text_div(col, width, entry.attributes_shown())
-                            .font_family(theme::mono_font())
-                            .into_any_element()
-                    }
+                    Col::Attributes if entry.mode != 0 => text_div(col, width)
+                        .child(entry.attributes_shown())
+                        .font_family(theme::mono_font())
+                        .into_any_element(),
                     Col::Attributes => text_cell(col, width, entry.attributes_shown()),
                     Col::LinkTarget => self.link_target_cell(entry, width),
                     Col::Dimensions => text_cell(col, width, self.dimensions_text(entry)),
@@ -839,7 +970,7 @@ impl Explorer {
             Some(LinkState::Reading) => div()
                 .w(width)
                 .flex_none()
-                .text_size(theme::fs_12())
+                .text_size(theme::fs_column())
                 .text_color(theme::text_subtle())
                 .child("…")
                 .into_any_element(),
@@ -946,7 +1077,7 @@ impl Explorer {
     /// Each header column with its left edge (window x, scrolled sideways as drawn) and width.
     fn header_cells(&self) -> Vec<(Col, Pixels, Pixels)> {
         let mut left = self.list_bounds.get().left()
-            + theme::list_inset()
+            + self.measured.row_inset()
             + layout::row_pad_l()
             + self.measured.header_x.get().unwrap_or_default();
         std::iter::once(Col::Name)
@@ -981,6 +1112,13 @@ fn drop_side(moved: Col, target: Col, order: &[Col]) -> Option<bool> {
     Some(at(moved)? < at(target)?)
 }
 
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+enum DateStyle {
+    Short,
+    Full,
+    Precise,
+}
+
 /// Date texts as the date columns show them, kept for the minute they were made in. Drawing a
 /// frame used to format every date on screen again: a few Win32 time conversions per cell (one
 /// of them for the current time) and a translation.
@@ -990,8 +1128,7 @@ pub(super) struct DateTexts {
     /// ("Today 07:49") changes when the local day does, and local midnight always falls on a
     /// minute boundary (time zone offsets are whole minutes), so it can't change within one.
     made: Option<(u64, String)>,
-    /// By time, and whether it is the full form.
-    texts: HashMap<(SystemTime, bool), SharedString>,
+    texts: HashMap<(SystemTime, DateStyle), SharedString>,
 }
 
 impl DateTexts {
@@ -1002,6 +1139,23 @@ impl DateTexts {
         &mut self,
         time: SystemTime,
         full: bool,
+        shell: &dyn crate::shell::Shell,
+    ) -> SharedString {
+        self.formatted(
+            time,
+            if full {
+                DateStyle::Full
+            } else {
+                DateStyle::Short
+            },
+            shell,
+        )
+    }
+
+    fn formatted(
+        &mut self,
+        time: SystemTime,
+        style: DateStyle,
         shell: &dyn crate::shell::Shell,
     ) -> SharedString {
         let minute = SystemTime::now()
@@ -1017,45 +1171,45 @@ impl DateTexts {
             self.texts.clear();
             self.made = Some((minute, rust_i18n::locale().to_string()));
         }
-        if let Some(text) = self.texts.get(&(time, full)) {
+        if let Some(text) = self.texts.get(&(time, style)) {
             return text.clone();
         }
         if self.texts.len() >= Self::MAX {
             self.texts.clear();
         }
-        let text = SharedString::from(if full {
-            shell.format_time(time)
-        } else {
-            shell.format_time_short(time)
+        let text = SharedString::from(match style {
+            DateStyle::Short => shell.format_time_short(time),
+            DateStyle::Full => shell.format_time(time),
+            DateStyle::Precise => shell.format_time_precise(time),
         });
-        self.texts.insert((time, full), text.clone());
+        self.texts.insert((time, style), text.clone());
         text
     }
 }
 
-/// Small muted text in a column `width` wide.
+/// Text in a column `width` wide.
 fn text_cell(col: Col, width: Pixels, text: impl Into<SharedString>) -> AnyElement {
-    text_div(col, width, text).into_any_element()
+    text_div(col, width).child(text.into()).into_any_element()
 }
 
 /// A cell that reads like the Size column's: numbers, at its right edge.
 fn number_cell(col: Col, width: Pixels, text: String) -> AnyElement {
-    text_div(col, width, text)
-        .text_size(theme::fs_14())
+    text_div(col, width)
+        .child(text)
+        .text_size(theme::fs_list())
         .text_right()
         .into_any_element()
 }
 
 /// [`text_cell`] before it is drawn, for a cell styled further.
-fn text_div(col: Col, width: Pixels, text: impl Into<SharedString>) -> gpui::Div {
+fn text_div(col: Col, width: Pixels) -> gpui::Div {
     div()
         .debug_selector(move || format!("cell-{}", col.key()))
         .w(width)
         .flex_none()
         .truncate()
-        .text_size(theme::fs_12())
-        .text_color(theme::text_muted())
-        .child(text.into())
+        .text_size(theme::fs_column())
+        .text_color(theme::column_ink())
 }
 
 /// Width of `text` drawn in the UI font at `size` and `weight`.
@@ -1082,16 +1236,15 @@ pub(super) fn text_width(
         .width
 }
 
-/// The extension as written in the name, with its dot (".JPG"); empty for folders and names
-/// without one.
+/// The extension as written in the name (".JPG", or "JPG" in Classic's separate column);
+/// empty for folders and names without one.
 pub(super) fn shown_extension(entry: &Entry) -> SharedString {
     if entry.extension().is_empty() {
         return SharedString::default();
     }
-    entry
-        .name
-        .rfind('.')
-        .map_or_default(|dot| SharedString::from(entry.name[dot..].to_owned()))
+    entry.name.rfind('.').map_or_default(|dot| {
+        SharedString::from(entry.name[dot + usize::from(theme::classic())..].to_owned())
+    })
 }
 
 impl Explorer {
@@ -1109,8 +1262,12 @@ impl Explorer {
             .absolute()
             .top_0()
             .bottom_0()
-            .right(px(-10.))
-            .w(crate::theme::scaled_px(8.))
+            .right(if theme::classic() {
+                -(layout::col_gap() + theme::s_8()) / 2.
+            } else {
+                px(-10.)
+            })
+            .w(theme::s_8())
             .flex()
             .justify_center();
         let line = div()

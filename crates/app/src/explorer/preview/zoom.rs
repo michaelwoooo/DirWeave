@@ -589,7 +589,7 @@ mod zoom_tests {
         ));
         assert_eq!(
             stage.height,
-            theme::ql_max_h() - theme::h_bar() - theme::h_ctx() - px(2.)
+            theme::ql_max_h() - theme::ql_header_h() - theme::ql_footer_h() - px(2.)
         );
         // The stage takes the card's whole width.
         assert_eq!(stage.width, theme::ql_max_w());

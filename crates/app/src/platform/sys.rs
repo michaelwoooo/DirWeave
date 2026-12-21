@@ -368,6 +368,8 @@ pub(crate) use super::windows::icons::video_thumbnail_why as make_video_thumbnai
 // An online-only cloud file's, without downloading it (#1317).
 #[cfg(all(windows, not(test)))]
 pub(crate) use super::windows::icons::cloud_thumbnail as make_cloud_thumbnail;
+#[cfg(windows)]
+pub(crate) use super::windows::pdf::MAX_SIDE as PDF_MAX_SIDE;
 #[cfg(all(windows, not(test)))]
 pub(crate) use super::windows::pdf::render_page as render_pdf_page;
 // A video's or audio file's details (frame size, length, bitrate) from the system's property

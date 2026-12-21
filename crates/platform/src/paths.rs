@@ -118,7 +118,13 @@ pub fn portable_dir() -> Option<&'static Path> {
     PORTABLE
         .get_or_init(|| {
             let exe = std::env::current_exe().ok()?;
-            detect_portable(exe.parent()?)
+            let dir = exe.parent()?;
+            // A standalone build must not adopt another portable copy's existing `data`.
+            if cfg!(feature = "standalone") {
+                Some(dir.join("Arke-Classic.data"))
+            } else {
+                detect_portable(dir)
+            }
         })
         .as_deref()
 }

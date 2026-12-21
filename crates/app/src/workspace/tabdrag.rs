@@ -260,7 +260,14 @@ impl Workspace {
         let Some(over) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
-        if over == from || self.tab_drag.moved {
+        if over == from
+            || self.tab_drag.moved
+            || (self.classic_dual()
+                && self
+                    .tabs
+                    .get(from)
+                    .is_none_or(|t| t.classic_right != self.tabs[over].classic_right))
+        {
             return;
         }
         let horizontal = Self::horizontal_tabs(cx);

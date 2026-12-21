@@ -15,6 +15,8 @@
 //! "This PC" reuses the subfolder search result list with an empty root and the full path in `rel`,
 //! so open, open location, context menu and preview need no separate code.
 
+mod classic;
+
 use std::borrow::Cow;
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -1102,6 +1104,34 @@ impl Explorer {
 
     /// One segment of the scope row; `at`: the keyboard is on it; `key`: the shortcut that picks
     /// it, which a screen reader gets as the segment's key shortcut (#1033).
+    fn scope_choice(
+        scope: Scope,
+        on: bool,
+        at: bool,
+        key: Option<String>,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let id = match scope {
+            Scope::Here => "scope-here",
+            Scope::Subfolders => "scope-subfolders",
+            Scope::Computer => "scope-computer",
+        };
+        div()
+            .id(id)
+            .debug_selector(move || id.to_owned())
+            .a11y_lazy(gpui::Role::RadioButton, || scope.label().to_string())
+            .aria_toggled(crate::a11y::toggled(on))
+            .when_some(key, gpui::StatefulInteractiveElement::aria_keyshortcuts)
+            .when(at, gpui::StatefulInteractiveElement::aria_active_descendant)
+            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
+                this.set_scope(scope, cx);
+                this.panel.cursor = PanelItem::Scope(scope);
+                if !this.panel.focus.is_focused(window) {
+                    this.keep_filter_focus(window, cx);
+                }
+            }))
+    }
+
     fn scope_segment(
         scope: Scope,
         on: bool,
@@ -1109,16 +1139,7 @@ impl Explorer {
         key: Option<String>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        div()
-            .id(match scope {
-                Scope::Here => "scope-here",
-                Scope::Subfolders => "scope-subfolders",
-                Scope::Computer => "scope-computer",
-            })
-            .a11y_lazy(gpui::Role::RadioButton, || scope.label().to_string())
-            .aria_toggled(crate::a11y::toggled(on))
-            .when_some(key, gpui::StatefulInteractiveElement::aria_keyshortcuts)
-            .when(at, gpui::StatefulInteractiveElement::aria_active_descendant)
+        Self::scope_choice(scope, on, at, key, cx)
             .flex_1()
             .min_w_0()
             .h(theme::h_ctl_md())
@@ -1154,13 +1175,6 @@ impl Explorer {
                     }),
             )
             .child(div().min_w_0().truncate().child(scope.label().to_string()))
-            .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
-                this.set_scope(scope, cx);
-                this.panel.cursor = PanelItem::Scope(scope);
-                if !this.panel.focus.is_focused(window) {
-                    this.keep_filter_focus(window, cx);
-                }
-            }))
             .into_any_element()
     }
 
@@ -1295,7 +1309,7 @@ impl Explorer {
             .child(self.render_filter_section(cursor, cx))
             .child(footer)
             // Last, so it covers what is below its button.
-            .children(self.render_filter_menu(keyboard, cx));
+            .children(self.render_filter_menu(keyboard, false, cx));
         let panel = Self::bind_panel_actions(panel, cx);
         float_under_box(
             box_width,

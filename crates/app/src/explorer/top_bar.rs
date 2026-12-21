@@ -285,6 +285,23 @@ fn measure(cell: &Rc<Cell<Bounds<Pixels>>>) -> AnyElement {
 }
 
 impl Explorer {
+    /// The Classic quick filter replaces the folder query (including any previous tokens),
+    /// without moving the keyboard away from the window's input.
+    pub(crate) fn classic_set_filter(
+        &mut self,
+        text: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.scope() != Scope::Here {
+            self.reset_filter(cx);
+        }
+        self.filter_terms.clear();
+        let input = self.filter_input.clone();
+        input.update(cx, |input, cx| input.set_text(text, cx));
+        self.on_filter_event(&input, &crate::text_input::InputEvent::Changed, window, cx);
+    }
+
     /// What the search box is doing now.
     pub(super) fn search_box_state(&self, window: &Window, cx: &gpui::App) -> SearchBox {
         let in_box = self
@@ -451,25 +468,216 @@ impl Explorer {
             };
             cx.default_global::<PathBoxSlot>().title.set(Some(place));
         }
-        let mut controls: Vec<AnyElement> = Vec::new();
-        controls.push(
-            div()
-                .id("title-middle")
-                .relative()
-                .flex()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .items_center()
-                .child(measure(&title.middle))
-                .child(match lead {
-                    Some(lead) => Self::title_drag("search-lead", cx).w(lead),
-                    None => Self::title_drag("search-lead", cx).flex_1(),
-                })
-                .child(self.render_search(state, width, window, cx))
-                .child(Self::title_drag("search-trail", cx).flex_1())
-                .into_any_element(),
+        let middle = div()
+            .id("title-middle")
+            .relative()
+            .flex()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .items_center()
+            .child(measure(&title.middle))
+            .child(match lead {
+                Some(lead) => Self::title_drag("search-lead", cx).w(lead),
+                None => Self::title_drag("search-lead", cx).flex_1(),
+            })
+            .child(self.render_search(state, width, window, cx))
+            .child(Self::title_drag("search-trail", cx).flex_1())
+            .into_any_element();
+        self.title_with_middle(middle, title, window, cx)
+    }
+
+    pub(crate) fn render_classic_title(
+        &self,
+        title: &TitleLayout,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let label = self.display_path().map_or_else(
+            || "Arke".to_owned(),
+            |path| format!("{} - Arke", arke_core::path::shown_text(path)),
         );
+        let middle = Self::title_drag("classic-caption", cx)
+            .debug_selector(|| "classic-caption".to_owned())
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .pl(theme::s_8())
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(theme::fs_12())
+                    .child(label),
+            )
+            .into_any_element();
+        self.title_with_middle(middle, title, window, cx)
+    }
+
+    pub(crate) fn search_editor_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.search_box_state(window, cx) == SearchBox::Typing
+    }
+
+    pub(crate) fn render_classic_search(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let state = self.search_box_state(window, cx);
+        // A plain Here query already has an editor in the address row.
+        if state != SearchBox::Typing
+            && !self.search.mode
+            && self.filter_terms.is_empty()
+            && !self.filter_input.read(cx).menu_open()
+        {
+            return None;
+        }
+        // Unlike the title-bar flyout, inline options do not cover the results and
+        // can stay visible while typing. After submission only the query remains.
+        let editing = state == SearchBox::Typing && !self.panel.dismissed;
+        let width = (window.viewport_size().width - theme::s_12() * 2.).max(theme::h_ctl());
+        let row = if editing {
+            self.classic_query_row(width, window, cx)
+        } else {
+            self.sync_search_placeholder(width, window, cx);
+            div()
+                .flex()
+                .min_w_0()
+                .child(self.render_filter_box(state, width, true, window, cx))
+                .into_any_element()
+        };
+        Some(
+            div()
+                .id("classic-search")
+                .debug_selector(|| "classic-search".to_owned())
+                .key_context("Explorer")
+                .map(|d| Self::root_actions(d, cx))
+                // Also applies after Esc hid the options. Leave the edit menu, the
+                // Similar results row and Enter in the empty box to TextInput.
+                .capture_action(cx.listener(|this, _: &crate::text_input::Confirm, window, cx| {
+                    if !this.filter_input.read(cx).menu_open()
+                        && !this.similar_focused()
+                        && !this.nothing_to_search()
+                    {
+                        this.classic_submit_search(window, cx);
+                        cx.stop_propagation();
+                    }
+                }))
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(theme::s_8())
+                .px(theme::s_12())
+                .py(if editing { theme::s_8() } else { theme::s_2() })
+                .border_b_1()
+                .border_color(theme::line())
+                .bg(theme::wash())
+                .child(row)
+                .when(editing, |d| {
+                    d.child(self.classic_search_options(width, window, cx))
+                })
+                .into_any_element(),
+        )
+    }
+
+    /// Search is live, so submitting hands the current matches to the list. Never
+    /// open a file just because it happened to be the first match while typing.
+    fn classic_submit_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.panel.menu = None;
+        self.filter_to_list(&super::SelectNext, window, cx);
+        cx.notify();
+    }
+
+    fn classic_query_row(
+        &mut self,
+        width: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        use crate::components::{Button, ButtonSize, ButtonVariant, search_frame};
+        let label = t!("filter.placeholder").into_owned();
+        let submit_w = (text_width(&label, theme::fs_14(), theme::FW_STRONG, window)
+            + theme::s_32())
+        .max(theme::scaled_px(92.));
+        let field_w = width - submit_w - theme::h_ctl_xs() - theme::s_8() * 2.;
+        self.sync_search_placeholder(field_w, window, cx);
+        let chrome = theme::icon() + theme::s_32();
+        let counted =
+            !self.filter_terms.is_empty() && !self.tokens_fit(field_w, chrome, window, cx);
+        let ready = !self.nothing_to_search();
+        let editor = search_frame(true, ready)
+            .id("classic-search-field")
+            .debug_selector(|| "classic-search-field".to_owned())
+            .a11y_lazy(gpui::Role::Group, || self.search_in_label())
+            .key_context("FilterBar")
+            .on_action(cx.listener(Self::filter_to_list))
+            .capture_action(
+                cx.listener(|this, _: &crate::text_input::Backspace, _, cx| {
+                    if this.backspace_into_tokens(cx) {
+                        cx.stop_propagation();
+                    }
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, window, cx| {
+                    this.keep_filter_focus(window, cx);
+                }),
+            )
+            .flex_1()
+            .min_w_0()
+            .h(theme::h_ctl_md())
+            .border_color(if self.panel.focus.is_focused(window) {
+                theme::line_strong()
+            } else {
+                theme::signal()
+            })
+            .overflow_hidden()
+            .child(
+                gpui::svg()
+                    .path(Icon::Search.path())
+                    .size(theme::icon())
+                    .flex_none()
+                    .text_color(theme::heading_ink()),
+            )
+            .children(self.render_tokens(counted, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(self.filter_input.clone()),
+            );
+        div()
+            .flex()
+            .items_center()
+            .gap(theme::s_8())
+            .child(Self::bind_scope_actions(editor, cx))
+            .child(
+                Button::new("classic-search-submit", label)
+                    .variant(ButtonVariant::Primary)
+                    .size(ButtonSize::Regular)
+                    .disabled(!ready)
+                    .w(submit_w)
+                    .h(theme::h_ctl_md())
+                    .font_weight(theme::FW_STRONG)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.classic_submit_search(window, cx)
+                    })),
+            )
+            .child(Self::path_search_close(cx))
+            .into_any_element()
+    }
+
+    fn title_with_middle(
+        &self,
+        middle: AnyElement,
+        title: &TitleLayout,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut controls = vec![middle];
         controls.extend(
             self.render_op_center(window, cx)
                 .map(IntoElement::into_any_element),
@@ -591,6 +799,33 @@ impl Explorer {
     }
 
     // ───────────────────────── Pane row ─────────────────────────
+
+    /// Classic keeps the pane's real breadcrumb controls, input and popups, but not a second
+    /// copy of the window toolbar. Comparison results and archive extraction are pane-specific.
+    pub(super) fn render_classic_strip(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.path_bar.home = None;
+        self.row_fold.row = None;
+        let slot = self.path_bar.slot.get();
+        let compact = slot > px(0.) && slot < path_compact_below();
+        self.note_path_mode(None);
+        let path = self.render_path_slot(compact, false, window, cx);
+        div()
+            .id("pane-row")
+            .debug_selector(|| "pane-row".to_owned())
+            .a11y(gpui::Role::Toolbar, t!("a11y.toolbar"))
+            .flex()
+            .flex_none()
+            .items_center()
+            .h(theme::h_ctx())
+            .child(path)
+            .children(self.render_compare_chip(cx))
+            .children(self.extract_button(true, cx))
+            .into_any_element()
+    }
 
     /// The pane's first row: Up, the path bar, the folder's or the selection's buttons, and the
     /// view buttons. What the pane is searched for is the search box's (`search_tokens.rs`).
@@ -837,6 +1072,11 @@ impl Explorer {
         .size(crate::components::IconButtonSize::Compact)
         .into_div()
         .tooltip_below(t!("search.close_to_path").into_owned())
+        // Focusing the Classic summary on press swaps in the editor and moves
+        // the close button before the release can deliver its click.
+        .when(theme::classic(), |button| {
+            button.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        })
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
             // Not a click on the box, which would focus it again.
             cx.stop_propagation();

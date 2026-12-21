@@ -16,6 +16,7 @@ const CLOSED_TABS_MAX: usize = 20;
 
 /// A closed tab: folder of each pane, its index, and which pane was active.
 pub(super) struct ClosedTab {
+    classic_right: bool,
     paths: Vec<PathBuf>,
     at: usize,
     active_pane: usize,
@@ -117,8 +118,11 @@ impl Workspace {
         };
         let at = self.child_slot(opener, opener_id);
         let before = self.tabs.len();
+        let right = self.tabs[opener].classic_right;
         self.open_folder_tab(path, at, activate, window, cx);
         if self.tabs.len() > before {
+            let inserted = at.clamp(self.pinned_count(), self.tabs.len() - 1);
+            self.tabs[inserted].classic_right = right;
             self.opener_run = if activate {
                 None
             } else {
@@ -275,7 +279,9 @@ impl Workspace {
         // A new tab takes its share again.
         self.release_tab_widths();
         let at = at.clamp(self.pinned_count(), self.tabs.len());
-        self.tabs.insert(at, Tab::new(pane));
+        let mut tab = Tab::new(pane);
+        tab.classic_right = self.tabs.get(self.active).is_some_and(|t| t.classic_right);
+        self.tabs.insert(at, tab);
         if activate {
             self.activate(at, window, cx);
         } else {
@@ -398,9 +404,23 @@ impl Workspace {
             window.remove_window();
             return;
         }
+        let next = if self.classic_dual() && self.active == ix {
+            let indices = self.deck_indices(ix);
+            indices
+                .iter()
+                .copied()
+                .find(|&other| other > ix)
+                .or_else(|| indices.into_iter().rev().find(|&other| other < ix))
+                .or_else(|| self.classic_peer(ix))
+        } else {
+            None
+        };
         self.remember_closed(ix, cx);
         // Dropping the tab stops its directory service, watchers and searches.
         self.tabs.remove(ix);
+        if let Some(next) = next {
+            self.active = next;
+        }
         if self.active > ix || self.active >= self.tabs.len() {
             self.active = self.active.saturating_sub(1);
         }
@@ -432,6 +452,7 @@ impl Workspace {
             None => self.tab_has_home(ix).then_some(ClosedPage::Home),
         };
         Some(ClosedTab {
+            classic_right: tab.classic_right,
             page,
             active_pane: tab.active_pane.min(paths.len() - 1),
             ratio: tab.ratio,
@@ -517,6 +538,7 @@ impl Workspace {
             return;
         };
         let mut at = self.insert_tab(first, closed.at, true, window, cx);
+        self.tabs[at].classic_right = closed.classic_right;
         if closed.pinned {
             // Back among the pinned tabs, where it was.
             self.tabs[at].pinned = true;
@@ -559,7 +581,9 @@ impl Workspace {
         else {
             return;
         };
-        self.open_tab(path, ix + 1, true, window, cx);
+        let right = self.tabs[ix].classic_right;
+        let at = self.insert_tab(path, ix + 1, true, window, cx);
+        self.tabs[at].classic_right = right;
     }
 
     /// Tab context menu "Close other tabs": keeps only `keep`. Closed tabs can be restored with Ctrl+Shift+T.
@@ -578,7 +602,8 @@ impl Workspace {
     /// Tab context menu "Close all tabs": closes every tab that isn't pinned. With nothing
     /// pinned, one tab on the home folder stays so the window doesn't close.
     pub(crate) fn close_all_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.pinned_count() == 0 {
+        let group = self.deck_indices(self.active);
+        if !group.iter().any(|&i| self.tabs[i].pinned) {
             let at = self.tabs.len();
             let at = self.insert_tab(home(), at, false, window, cx);
             let id = self.tabs[at].id;
@@ -599,11 +624,12 @@ impl Workspace {
         let Some(keep) = self.tabs.get(from).map(|t| t.id) else {
             return;
         };
+        let dual = self.classic_dual();
         let doomed: Vec<u64> = self
             .tabs
             .iter()
             .skip(from + 1)
-            .filter(|t| !t.pinned)
+            .filter(|t| !t.pinned && (!dual || t.classic_right == self.tabs[from].classic_right))
             .map(|t| t.id)
             .collect();
         self.close_tabs_by_id(&doomed, Some(keep), window, cx);
@@ -615,12 +641,14 @@ impl Workspace {
     /// differently (`C:\Work`, `c:\work\`) counts as one. A split tab, and a tab with a page
     /// over its folder, neither count nor close.
     pub(crate) fn duplicate_tabs(&self, cx: &App) -> Vec<u64> {
+        let dual = self.classic_dual();
         let keys: Vec<Option<String>> = self
             .tabs
             .iter()
             .enumerate()
             .map(|(ix, tab)| {
                 if tab.is_split()
+                    || (dual && tab.classic_right != self.tabs[self.active].classic_right)
                     || self.page_title(tab.view().entity_id()).is_some()
                     || self.tab_has_home(ix)
                 {
@@ -667,10 +695,15 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let right = keep
+            .and_then(|id| self.tabs.iter().find(|t| t.id == id))
+            .unwrap_or(&self.tabs[self.active])
+            .classic_right;
+        let dual = self.classic_dual();
         let doomed: Vec<u64> = self
             .tabs
             .iter()
-            .filter(|t| Some(t.id) != keep)
+            .filter(|t| Some(t.id) != keep && (!dual || t.classic_right == right))
             .map(|t| t.id)
             .collect();
         self.close_tabs_by_id(&doomed, keep, window, cx);
@@ -853,6 +886,7 @@ impl Workspace {
         {
             // Reopens next to the tab, on the side it was on.
             self.push_closed(ClosedTab {
+                classic_right: tab.classic_right,
                 paths: vec![path],
                 at: tab_ix + side,
                 active_pane: 0,
@@ -883,13 +917,11 @@ impl Workspace {
     }
 
     pub(super) fn next_tab(&mut self, _: &NextTab, window: &mut Window, cx: &mut Context<Self>) {
-        let ix = (self.active + 1) % self.tabs.len();
-        self.activate(ix, window, cx);
+        self.cycle_deck(true, window, cx);
     }
 
     pub(super) fn prev_tab(&mut self, _: &PrevTab, window: &mut Window, cx: &mut Context<Self>) {
-        let ix = (self.active + self.tabs.len() - 1) % self.tabs.len();
-        self.activate(ix, window, cx);
+        self.cycle_deck(false, window, cx);
     }
 
     /// Ctrl+1..8 switches to tab N, Ctrl+9 to the last tab, as in browsers.
@@ -899,6 +931,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.classic_key(event, window, cx) {
+            return;
+        }
         let ks = &event.keystroke;
         if !ks.modifiers.control || ks.modifiers.alt || ks.modifiers.shift {
             return;
@@ -906,12 +941,15 @@ impl Workspace {
         let Ok(n) = ks.key.parse::<usize>() else {
             return;
         };
+        let tabs = self.deck_indices(self.active);
         let ix = match n {
             1..=8 => n - 1,
-            9 => self.tabs.len() - 1,
+            9 => tabs.len() - 1,
             _ => return,
         };
-        self.activate(ix, window, cx);
+        if let Some(&ix) = tabs.get(ix) {
+            self.activate(ix, window, cx);
+        }
         cx.stop_propagation();
     }
 
@@ -1002,7 +1040,9 @@ impl Workspace {
         if self.open_favorite_file(&path, cx) {
             return;
         }
-        if modifiers.control {
+        if modifiers.alt && self.classic_can_split(cx) {
+            self.open_classic_peer(path, modifiers.shift, false, window, cx);
+        } else if modifiers.control {
             let at = self.tabs.len();
             self.open_folder_tab(path, at, modifiers.shift, window, cx);
         } else {

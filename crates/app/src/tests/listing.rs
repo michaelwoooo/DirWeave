@@ -1143,6 +1143,308 @@ fn details_rows_end_with_their_columns(cx: &mut TestAppContext) {
     assert!(view.update(cx, |v, _| v.selection.is_empty()));
 }
 
+/// These pane-only tests have no workspace to apply the profile and column settings.
+fn list_settings(cx: &mut VisualTestContext, edit: impl FnOnce(&mut crate::settings::Settings)) {
+    use crate::settings::SettingsStore;
+    cx.update(|window, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(edit, cx));
+        let settings = SettingsStore::global(cx).read(cx).settings.clone();
+        crate::theme::set_classic(settings.classic());
+        crate::prefs::apply(&settings, cx);
+        window.refresh();
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn classic_details_resize_only_automatic_columns_and_restore_arke(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    use crate::theme;
+    use gpui::{px, size};
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\readable", 3);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\readable");
+    wait_until(cx, &view, "load", loaded(r"C:\readable"));
+    let original = view.update(cx, |v, _| v.row_height());
+    cx.simulate_resize(size(px(1500.), px(800.)));
+    list_settings(cx, |s| {
+        s.select_layout_profile(LayoutProfile::Classic);
+        s.column_widths.kind = Some(103);
+    });
+    assert_eq!(theme::fs_column(), theme::fs_list());
+    if cfg!(windows) {
+        assert_eq!(theme::default_ui_font().as_ref(), "Microsoft YaHei");
+        assert!((theme::fs_list() - px(9.08 * 96. / 72.)).abs() < px(0.01));
+    }
+    assert_eq!(theme::fs_14(), theme::scaled_px(13.));
+    let row = cx.debug_bounds("row-0").unwrap();
+    assert_eq!(row.size.height, theme::scaled_px(22.));
+    assert_eq!(cx.debug_bounds("row-1").unwrap().top(), row.bottom());
+    let type_width = |cx: &mut VisualTestContext| cx.debug_bounds("cell-type").unwrap().size.width;
+    let date_width = |cx: &mut VisualTestContext| {
+        cx.debug_bounds("details-header-modified")
+            .unwrap()
+            .size
+            .width
+    };
+    let wide = date_width(cx);
+    assert_eq!(type_width(cx), px(103.));
+    cx.simulate_resize(size(px(710.), px(800.)));
+    cx.run_until_parked();
+    assert!(date_width(cx) < wide);
+    assert_eq!(type_width(cx), px(103.));
+    list_settings(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+    assert_eq!(theme::fs_column(), theme::fs_12());
+    assert_eq!(theme::fs_14(), theme::scaled_px(14.));
+    assert_eq!(theme::list_paper(false), theme::paper());
+    assert_eq!(view.update(cx, |v, _| v.row_height()), original);
+}
+
+#[gpui::test]
+fn classic_scrolls_only_for_real_column_overflow_at_fractional_dpi(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    use crate::theme;
+    use gpui::{ScrollDelta, ScrollEvent, point, px, size};
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\scroll", 100);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\scroll");
+    wait_until(cx, &view, "load", loaded(r"C:\scroll"));
+    list_settings(cx, |s| s.select_layout_profile(LayoutProfile::Classic));
+    let range = |cx: &mut VisualTestContext| view.update(cx, |v, _| v.list_scroll_max_for_test());
+    let resize = |cx: &mut VisualTestContext, width| {
+        cx.simulate_resize(size(px(width), px(600.)));
+        cx.run_until_parked();
+    };
+    cx.simulate_scale_factor_change(119. / 96.);
+    for percent in theme::SCALES {
+        theme::set_scale(percent);
+        resize(cx, 1800. * percent as f32 / 100.);
+        let max = range(cx);
+        assert_eq!(max.x, px(0.), "unexpected horizontal range at {percent}%");
+        assert!(max.y > px(0.), "the long list still scrolls down");
+    }
+    theme::set_scale(100);
+    resize(cx, 560.);
+    assert!(range(cx).x > px(100.));
+    let list = view.update(cx, |v, _| v.list_bounds_for_test());
+    cx.simulate_event(ScrollEvent {
+        position: list.origin + point(px(80.), px(40.)),
+        delta: ScrollDelta::Pixels(point(px(-5000.), px(0.))),
+        ..ScrollEvent::default()
+    });
+    cx.run_until_parked();
+    let end = view.update(cx, |v, _| v.list_scroll_for_test().x);
+    assert_eq!(end, -range(cx).x);
+    assert_eq!(
+        view.update(cx, |v, _| v.header_offset_for_test()),
+        Some(end)
+    );
+    resize(cx, 1800.);
+    assert_eq!(range(cx).x, px(0.));
+    assert_eq!(view.update(cx, |v, _| v.list_scroll_for_test().x), px(0.));
+    assert_eq!(
+        view.update(cx, |v, _| v.header_offset_for_test()),
+        Some(px(0.))
+    );
+    list_settings(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[gpui::test]
+fn classic_numbers_follow_visible_items_and_keep_column_hits(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    use gpui::{Modifiers, px};
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\numbers",
+        vec![
+            file("apple.txt", 1),
+            file("avocado.txt", 1),
+            file("banana.txt", 1),
+        ],
+    );
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\numbers");
+    wait_until(cx, &view, "load", loaded(r"C:\numbers"));
+    cx.simulate_resize(gpui::size(px(1500.), px(800.)));
+    list_settings(cx, |s| {
+        s.select_layout_profile(LayoutProfile::Classic);
+        s.show_checkboxes = true;
+        s.group_rows = true;
+    });
+    let first = cx.debug_bounds("row-number-1").unwrap();
+    let last = cx.debug_bounds("row-number-3").unwrap();
+    assert_eq!(
+        first.left(),
+        cx.debug_bounds("number-header").unwrap().left()
+    );
+    assert_eq!(first.right(), last.right());
+    let wash = cx.debug_bounds("row-wash-0").unwrap();
+    assert!(wash.contains(&first.center()));
+    assert_eq!(wash.right(), cx.debug_bounds("row-0").unwrap().right());
+    assert_eq!(
+        cx.debug_bounds("name:apple.txt").unwrap().left(),
+        cx.debug_bounds("details-header-name").unwrap().left()
+    );
+    let ext = cx.debug_bounds("cell-extension").unwrap();
+    assert_eq!(
+        ext.left(),
+        cx.debug_bounds("details-header-extension").unwrap().left()
+    );
+    let divider = cx.debug_bounds("row-divider-1").unwrap();
+    assert!((ext.left() - divider.left() - crate::theme::s_6()).abs() < px(1.));
+    cx.simulate_click(first.center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["apple.txt"]);
+    let check = cx.debug_bounds("item-check-1").unwrap();
+    assert!(first.right() < check.left());
+    cx.simulate_click(check.center(), Modifiers::none());
+    assert_eq!(
+        view.update(cx, |v, _| selected_names(v)),
+        ["apple.txt", "avocado.txt"]
+    );
+    view.update(cx, |v, cx| {
+        v.toggle_group(&gpui::SharedString::from("A"), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("row-number-2").is_none());
+    let remaining = cx.debug_bounds("row-number-1").unwrap();
+    cx.simulate_click(remaining.center(), Modifiers::none());
+    assert_eq!(view.update(cx, |v, _| selected_names(v)), ["banana.txt"]);
+    list_settings(cx, |s| {
+        s.classic_numbers = false;
+        s.classic_dividers = false;
+    });
+    assert!(cx.debug_bounds("number-header").is_none());
+    assert!(cx.debug_bounds("row-divider-0").is_none());
+    assert_eq!(
+        ext.left(),
+        cx.debug_bounds("cell-extension").unwrap().left()
+    );
+    list_settings(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[gpui::test]
+fn classic_modified_colors_only_recent_names_and_keeps_type_fallback(cx: &mut TestAppContext) {
+    use crate::explorer::drawn;
+    use crate::settings::{FileColors, LayoutProfile};
+    let fs = FakeFs::new();
+    let now = SystemTime::now();
+    fs.insert_dir(
+        r"C:\modified",
+        vec![
+            Entry::new("docs", EntryKind::Dir, 0, Some(now), 0),
+            Entry::new("tool.EXE", EntryKind::File, 1, Some(now), 0),
+            Entry::new(
+                "old.TXT",
+                EntryKind::File,
+                1,
+                Some(SystemTime::UNIX_EPOCH),
+                0,
+            ),
+            file("unknown", 1),
+        ],
+    );
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\modified");
+    wait_until(cx, &view, "load", loaded(r"C:\modified"));
+    list_settings(cx, |s| {
+        s.select_layout_profile(LayoutProfile::Classic);
+        s.classic_colors = FileColors::Modified;
+    });
+    let frame = |cx: &mut VisualTestContext| {
+        drawn::take();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        drawn::take()
+    };
+    let marks = frame(cx);
+    assert!(marks["docs"].contains("classic background"));
+    assert!(marks["tool.EXE"].contains("classic background"));
+    assert!(marks["old.TXT"].contains("classic color"));
+    assert!(!marks["old.TXT"].contains("classic background"));
+    assert!(!marks["unknown"].contains("classic color"));
+    let name = cx.debug_bounds("name:tool.EXE").unwrap();
+    assert!(name.right() < cx.debug_bounds("details-header-extension").unwrap().left());
+    cx.simulate_click(name.center(), gpui::Modifiers::none());
+    assert!(!frame(cx)["tool.EXE"].contains("classic background"));
+    cx.simulate_keystrokes("f2");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("rename-box").is_some());
+    cx.simulate_keystrokes("escape");
+    cx.dispatch_action(FocusFilter);
+    cx.simulate_input("docs");
+    wait_until(cx, &view, "filtered", |v| view_names(v) == ["docs"]);
+    let marks = frame(cx);
+    assert!(marks["docs"].contains("found: docs"));
+    assert!(!marks["docs"].contains("classic background"));
+    cx.simulate_keystrokes("escape");
+    list_settings(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+    assert!(!frame(cx)["docs"].contains("classic background"));
+}
+
+#[gpui::test]
+fn classic_extension_and_color_yield_to_rename_selection_and_filter(cx: &mut TestAppContext) {
+    use crate::explorer::drawn;
+    use crate::settings::{FileColors, LayoutProfile};
+    use gpui::Modifiers;
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\colors",
+        vec![
+            dir("docs.v2"),
+            file(".gitignore", 1),
+            file("tool.EXE", 1),
+            file("archive.tar.gz", 1),
+        ],
+    );
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\colors");
+    wait_until(cx, &view, "load", loaded(r"C:\colors"));
+    list_settings(cx, |s| {
+        s.select_layout_profile(LayoutProfile::Classic);
+        s.classic_colors = FileColors::Highlight;
+        s.show_extensions = true;
+    });
+    let frame = |cx: &mut VisualTestContext| {
+        drawn::take();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        drawn::take()
+    };
+    let marks = frame(cx);
+    assert!(marks["docs.v2"].contains("name: docs.v2"));
+    assert!(marks[".gitignore"].contains("name: .gitignore"));
+    assert!(marks["archive.tar.gz"].contains("name: archive.tar"));
+    assert!(marks["tool.EXE"].contains("name: tool"));
+    assert!(marks["tool.EXE"].contains("classic color"));
+    let name = cx.debug_bounds("name:tool.EXE").unwrap();
+    cx.simulate_click(name.center(), Modifiers::none());
+    assert!(!frame(cx)["tool.EXE"].contains("classic color"));
+    cx.simulate_keystrokes("f2");
+    view.update(cx, |v, cx| {
+        let rename = v.renaming.as_ref().expect("renaming");
+        assert_eq!(rename.input.read(cx).text(), "tool.EXE");
+        assert_eq!(rename.hidden_ext, "");
+    });
+    cx.simulate_keystrokes("escape");
+    cx.dispatch_action(FocusFilter);
+    cx.simulate_input("tool.exe");
+    wait_until(cx, &view, "filtered", |v| view_names(v) == ["tool.EXE"]);
+    let marks = frame(cx);
+    assert!(marks["tool.EXE"].contains("found: tool"));
+    assert!(marks["tool.EXE"].contains("found extension: EXE"));
+    assert!(!marks["tool.EXE"].contains("classic color"));
+    cx.simulate_keystrokes("escape");
+    list_settings(cx, |s| s.show_extension = false);
+    assert!(frame(cx)["tool.EXE"].contains("name: tool.EXE"));
+    list_settings(cx, |s| {
+        s.select_layout_profile(LayoutProfile::Arke);
+        s.show_extension = true;
+    });
+    let marks = frame(cx);
+    assert!(marks["tool.EXE"].contains("name: tool.EXE"));
+    assert!(!marks["archive.tar.gz"].contains("classic color"));
+    assert!(cx.debug_bounds("row-number-1").is_none());
+    list_settings(cx, |s| s.show_extension = false);
+}
+
 #[gpui::test]
 #[cfg_attr(not(windows), ignore = "written with Windows paths")]
 fn column_view_moves_with_arrows_and_lists_the_parent(cx: &mut TestAppContext) {

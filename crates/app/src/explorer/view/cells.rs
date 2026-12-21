@@ -139,8 +139,14 @@ pub(super) fn names_in(entries: &[Entry], range: Range<usize>) -> Vec<Arc<str>> 
         .collect()
 }
 
-/// Listener for a press on an item's name.
-pub(super) type NamePress = Box<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut App)>;
+type NamePress = Box<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut App)>;
+
+/// Only the row's text (not the rest of Name, its badges or an inline editor) takes the
+/// click-to-rename listener and any file-type or modification-date colors.
+pub(super) struct RowName {
+    pub(super) press: NamePress,
+    pub(super) color: Option<(gpui::Hsla, Option<gpui::Hsla>)>,
+}
 
 /// The most rows the rename box under an icon grows to; a longer name scrolls inside it (#982).
 /// Ten rows of a tile's 12 px text show a name of about 120 characters whole at medium icons.
@@ -167,13 +173,13 @@ pub(super) enum RenamePlace {
 /// ([`OverItems`]); the text wraps there only while the input is set to (`TextInput::set_wrap`,
 /// see `Explorer::rename_wrap`).
 ///
-/// `on_press`: a press on the name itself (not the space after it), for click-to-rename (#89).
+/// `row`: only the name itself (not the space after it) takes a click-to-rename (#89).
 pub(super) fn name_cell(
     entry: &Entry,
     rename: Option<(Entity<TextInput>, Option<NameError>)>,
     shown: impl IntoElement,
     place: RenamePlace,
-    on_press: Option<NamePress>,
+    row: Option<RowName>,
     box_h: Pixels,
 ) -> AnyElement {
     match rename {
@@ -251,8 +257,21 @@ pub(super) fn name_cell(
                     .min_w_0()
                     .truncate()
                     .child(shown)
-                    .when_some(on_press, |d, press| {
-                        d.on_mouse_down(MouseButton::Left, press)
+                    .when_some(row, |d, row| {
+                        d.on_mouse_down(MouseButton::Left, row.press).when_some(
+                            row.color,
+                            |d, (ink, wash)| {
+                                #[cfg(test)]
+                                super::decor::drawn::mark(&entry.name, "classic color");
+                                d.text_color(ink).when_some(wash, |d, wash| {
+                                    #[cfg(test)]
+                                    super::decor::drawn::mark(&entry.name, "classic background");
+                                    d.bg(wash).when(wash.a >= 1., |d| {
+                                        d.line_height(box_h).px(theme::s_2()).mx(-theme::s_2())
+                                    })
+                                })
+                            },
+                        )
                     }),
             )
             .into_any_element(),
@@ -771,7 +790,7 @@ pub(in crate::explorer) fn size_cell(
         .text_color(if subtle {
             theme::text_subtle()
         } else {
-            theme::text_muted()
+            theme::column_ink()
         })
         .child(text)
 }
@@ -800,8 +819,8 @@ pub(crate) fn date_cell(text: SharedString, width: Pixels) -> gpui::Div {
         .flex_none()
         // A narrow column cuts the text; it never draws over the next one.
         .truncate()
-        .text_size(theme::fs_12())
-        .text_color(theme::text_muted())
+        .text_size(theme::fs_column())
+        .text_color(theme::column_ink())
         .child(text)
 }
 

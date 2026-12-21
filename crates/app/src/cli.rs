@@ -90,7 +90,7 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
         path: None,
         bench: None,
         bench_out: None,
-        resident: true,
+        resident: !cfg!(feature = "standalone"),
         quit: false,
         background: false,
         page: None,

@@ -111,7 +111,7 @@ impl SettingsPanel {
         cx.notify();
     }
 
-    fn stop_recording(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn stop_recording(&mut self, cx: &mut Context<Self>) {
         self.shortcuts.recording = None;
         cx.notify();
     }

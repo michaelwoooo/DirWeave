@@ -1585,18 +1585,15 @@ impl Workspace {
         // Its key (Ctrl+W) is on the right of the row (`menu_shortcut`).
         items.push(row(t!("sidebar.close_tab"), SidebarAction::CloseTab(ix)));
         // Pinned tabs are spared by both, so offer them only when they would close something.
-        let others = self
-            .tabs
-            .iter()
-            .enumerate()
-            .any(|(i, t)| i != ix && !t.pinned);
+        let group = self.deck_indices(ix);
+        let others = group.iter().any(|&i| i != ix && !self.tabs[i].pinned);
         if others {
             items.push((
                 t!("sidebar.close_other_tabs").to_string().into(),
                 SidebarAction::CloseOtherTabs(ix),
             ));
         }
-        if self.tabs.iter().skip(ix + 1).any(|t| !t.pinned) {
+        if group.iter().any(|&i| i > ix && !self.tabs[i].pinned) {
             // The vertical list has them below the tab, the strip to its right.
             let label = if Self::horizontal_tabs(cx) {
                 t!("sidebar.close_tabs_right")
@@ -1611,7 +1608,7 @@ impl Workspace {
                 SidebarAction::CloseDuplicateTabs,
             ));
         }
-        if self.tabs.iter().any(|t| !t.pinned) && self.tabs.len() > 1 {
+        if group.len() > 1 && group.iter().any(|&i| !self.tabs[i].pinned) {
             items.push((
                 t!("sidebar.close_all_tabs").to_string().into(),
                 SidebarAction::CloseAllTabs,

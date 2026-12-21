@@ -259,7 +259,11 @@ impl Explorer {
     }
 
     /// "Extract" in an archive, where File Explorer has "Extract all".
-    fn extract_button(&self, compact: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(in crate::explorer) fn extract_button(
+        &self,
+        compact: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         self.archive_to_extract()?;
         let button = action_button(
             "extract-all",

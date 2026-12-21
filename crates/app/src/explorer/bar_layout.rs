@@ -59,7 +59,17 @@ impl Explorer {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let bar = if self.display.bar.nav_in_pane(marks::on()) {
+        // Classic has a window toolbar. Keep the real pane buttons for arranging them, and
+        // while F6 (or one of the flyouts opened from it) has the keyboard.
+        let strip = theme::classic()
+            && !self.display.search_in_path
+            && !marks::on()
+            && !self.toolbar.focus.is_focused(window)
+            && !self.sort_options.is_open()
+            && !self.view_options.is_open();
+        let bar = if strip {
+            self.render_classic_strip(window, cx)
+        } else if self.display.bar.nav_in_pane(marks::on()) {
             let held = self.toolbar.focus.is_focused(window);
             self.toolbar
                 .begin_lead(held, held && window.last_input_was_keyboard());

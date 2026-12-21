@@ -125,6 +125,10 @@ pub(crate) struct Measured {
 }
 
 impl Measured {
+    pub(super) fn row_inset(&self) -> Pixels {
+        self.cols.map_or_else(theme::list_inset, |cols| cols.inset)
+    }
+
     pub(super) fn new() -> Self {
         Self {
             screen: (
@@ -194,6 +198,7 @@ impl Explorer {
     /// Floating layers over the list: path bar menus, context menu, Quick Look.
     fn render_floating(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         [
+            self.render_hover(window, cx),
             self.render_path_overlays(window, cx),
             self.render_context_menu(cx),
             self.preview
@@ -208,6 +213,10 @@ impl Explorer {
 }
 
 impl Explorer {
+    pub(crate) fn pane_paper(&self) -> gpui::Rgba {
+        theme::list_paper(!self.pane.split || self.pane.active)
+    }
+
     /// Split view: a press in this side makes it the active one. Dividers stop their presses,
     /// so they call this themselves.
     pub(super) fn activate_on_press(&self, cx: &mut Context<Self>) {
@@ -259,7 +268,7 @@ impl Explorer {
             .holds_name()
             .then(|| self.measured.cols.map(|c| c.name))
             .flatten();
-        self.measured.cols = self.compute_columns(held_name);
+        self.measured.cols = self.compute_columns(held_name, window);
         self.measured.header_x.set(None);
         self.poll_pending_create(cx);
         self.poll_pending_rename(window, cx);
@@ -330,12 +339,12 @@ impl Render for Explorer {
                     .mr(self.paper_margin_right())
                     .mb(theme::paper_gap())
                     .rounded(theme::r_paper())
-                    .bg(theme::paper())
+                    .bg(self.pane_paper())
                     .shadow(theme::elev_2())
                     .children(backdrop_layer())
                     // Split view: the active side's paper is faintly tinted too, under its rows,
                     // beside its accent edge (D779).
-                    .children((self.pane.split && self.pane.active).then(active_tint))
+                    .children((self.pane.split && self.pane.active && !theme::classic()).then(active_tint))
                     .child(self.render_pane_bar(window, cx))
                     .child(
                         div()
@@ -366,7 +375,7 @@ impl Render for Explorer {
                             )
                             .children(self.render_preview_appearing(window, cx)),
                     )
-                    .children((self.pane.split && self.pane.active).then(active_outline))
+                    .children((self.pane.split && self.pane.active && !theme::classic()).then(active_outline))
                     .children(searching.then(search_outline))
                     .children(self.render_toast_stack(cx)),
             )
@@ -518,7 +527,7 @@ impl Explorer {
                     crate::prefs::Col::Created => self.col_shown(col) && !self.search.mode,
                     _ => self.col_shown(col),
                 };
-                on.then(|| self.col_width(col))
+                on.then(|| self.base_col_width(col))
             }),
             name_w: self.col_user_width(crate::prefs::Col::Name),
         };

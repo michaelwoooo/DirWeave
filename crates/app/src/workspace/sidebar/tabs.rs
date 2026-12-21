@@ -17,6 +17,7 @@ use crate::components::{IconButton, IconButtonSize};
 use crate::explorer::TakesDrops as _;
 use crate::settings::SettingsStore;
 use crate::theme;
+use crate::workspace::tabstrip::ClassicTab;
 use crate::workspace::{DraggedTab, TooltipBelowExt as _, Workspace};
 
 /// How far the edges of the stacked tabs show under its card (#318).
@@ -478,21 +479,31 @@ impl Sidebar {
     /// One tab, in the sidebar's list or on the strip on top (tabs on top: the strip's style,
     /// wider, joined to the paper at the bottom). `strip_close` says the strip shows its close
     /// button (it is the active tab, or under the pointer).
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one tab's look, drag and menu together"
-    )]
     pub(in crate::workspace) fn render_tab(
         &self,
         ix: usize,
         strip_close: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.tab_row(ix, strip_close, None, cx)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one tab's look, drag and menu together"
+    )]
+    pub(in crate::workspace) fn tab_row(
+        &self,
+        ix: usize,
+        strip_close: bool,
+        classic: Option<ClassicTab>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let tabs = &self.props.tabs;
         let Some(tab) = tabs.rows.get(ix) else {
             return div().into_any_element();
         };
-        let active = ix == tabs.active;
+        let active = classic.map_or(ix == tabs.active, |face| face.accent.is_some());
         let split = tab.is_split();
         let group = SharedString::from(format!("tab-{ix}"));
         let close_button = self.tab_close_button(ix);
@@ -504,7 +515,11 @@ impl Sidebar {
         let close_shown = floating_close && strip_close;
         // Sidebar tabs follow the density like the other sidebar rows (#438); the top strip's
         // tabs fill its bar and keep their height.
-        let row_h = if horizontal {
+        let row_h = if classic.is_some() {
+            theme::h_bar()
+        } else if horizontal && theme::classic() {
+            theme::scaled_px(23.)
+        } else if horizontal {
             theme::h_row()
         } else {
             theme::h_row_side()
@@ -516,7 +531,7 @@ impl Sidebar {
             .id(gpui::ElementId::from(("tab", tab.id)))
             .debug_selector(|| format!("tab-{ix}"))
             .group(group.clone())
-            .h(if split {
+            .h(if split && !theme::classic() {
                 row_h + theme::s_8()
             } else if tab.pinned {
                 // Pinned tabs are a tighter group at the top (compact rows are already as tight).
@@ -539,8 +554,18 @@ impl Sidebar {
             .cursor_pointer()
             // Slides from the old position after a reorder (the offset is relative).
             .relative()
-            // The active tab shares the paper surface with the list.
-            .when(active, |d| {
+            // Classic's ink stays on the paper, even when the path bar below uses white text.
+            .when_some(classic, |d, face| {
+                d.pt(theme::s_4())
+                    .pl(if split { theme::s_8() } else { theme::s_12() })
+                    .child(face.sheet(group.clone()).debug_selector(|| format!("classic-sheet-{ix}")))
+                    .when(active, |d| d.text_color(theme::text()).font_weight(theme::FW_STRONG))
+                    .when(!active, |d| {
+                        d.text_color(theme::heading_ink())
+                            .hover(|s| s.text_color(theme::text()))
+                    })
+            })
+            .when(active && classic.is_none(), |d| {
                 // Drawn by the tab once its highlight has travelled here (#605).
                 let glide = &self.tabs_glide;
                 d.when(!glide.moving(), |d| d.child(here_layer()))
@@ -561,7 +586,7 @@ impl Sidebar {
                         ),
                 )
             })
-            .when(!active, |d| {
+            .when(!active && classic.is_none(), |d| {
                 d.text_color(theme::text_muted())
                     .hover(|s| s.bg(theme::wash()).text_color(theme::text()))
             })
@@ -586,7 +611,13 @@ impl Sidebar {
             )
             .on_mouse_down(
                 MouseButton::Right,
-                self.on_window(move |this, e: &MouseDownEvent, _, cx| {
+                self.on_window(move |this, e: &MouseDownEvent, window, cx| {
+                    // Group commands without a tab index act on the focused strip.
+                    if let Some(pair) = this.classic_pair()
+                        && let Some(tab) = this.tabs.get(ix)
+                    {
+                        this.activate(pair[usize::from(tab.classic_right)], window, cx);
+                    }
                     let items = this.tab_menu(ix, cx);
                     this.open_sidebar_menu(e.position, items, cx);
                 }),
@@ -652,7 +683,13 @@ impl Sidebar {
                     .child(title)
                     .into_any_element(),
             };
-            row.gap(theme::s_8()).child(icon).child(title)
+            row.gap(if theme::classic() {
+                theme::s_4()
+            } else {
+                theme::s_8()
+            })
+            .child(icon)
+            .child(title)
         };
         let row = if tab.pinned {
             // Pinned: a pin instead of the close button, always shown; clicking it unpins.
@@ -661,7 +698,7 @@ impl Sidebar {
             row.child(
                 div()
                     .absolute()
-                    .top_0()
+                    .top(if classic.is_some() { theme::s_4() } else { px(0.) })
                     .bottom_0()
                     .right(theme::s_6())
                     .flex()
