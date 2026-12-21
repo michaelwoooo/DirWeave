@@ -1187,6 +1187,17 @@ impl Render for Sidebar {
         // sidebar slides, so the panes are laid out once, at their new size.
         let column = div()
             .size_full()
+            .when(theme::classic(), |d| {
+                let style = crate::xy_style::current();
+                d.bg(style
+                    .color("tree_bg")
+                    .map_or_else(|| theme::list_paper(true), gpui::rgb))
+                    .text_color(
+                        style
+                            .color("tree_fg")
+                            .map_or_else(theme::list_ink, gpui::rgb),
+                    )
+            })
             .relative()
             .flex()
             .flex_col()

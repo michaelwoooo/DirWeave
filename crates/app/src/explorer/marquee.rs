@@ -602,6 +602,14 @@ pub(crate) fn marquee_box(
         clamp(start.y.max(end.y), size.height),
     );
     (x1 > x0 && y1 > y0).then(|| {
+        let style = theme::classic().then(crate::xy_style::current);
+        let fill = style
+            .as_ref()
+            .is_none_or(|s| s.flag("translucent_box", true));
+        let line = style
+            .as_ref()
+            .and_then(|s| s.color("box_border"))
+            .map_or_else(theme::signal_line, gpui::rgb);
         div()
             .debug_selector(|| "marquee-box".to_owned())
             .absolute()
@@ -610,9 +618,9 @@ pub(crate) fn marquee_box(
             .w(x1 - x0)
             .h(y1 - y0)
             .rounded(theme::r_4())
-            .bg(theme::signal_wash())
+            .when(fill, |d| d.bg(theme::signal_wash()))
             .border_1()
-            .border_color(theme::signal_line())
+            .border_color(line)
             .into_any_element()
     })
 }

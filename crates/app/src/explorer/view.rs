@@ -214,7 +214,13 @@ impl Explorer {
 
 impl Explorer {
     pub(crate) fn pane_paper(&self) -> gpui::Rgba {
-        theme::list_paper(!self.pane.split || self.pane.active)
+        let active = !self.pane.split || self.pane.active;
+        let color = if active {
+            self.details.style.bg
+        } else {
+            self.details.style.inactive
+        };
+        color.unwrap_or_else(|| theme::list_paper(active))
     }
 
     /// Split view: a press in this side makes it the active one. Dividers stop their presses,
@@ -228,6 +234,8 @@ impl Explorer {
     /// Before each render: measure widths, collect background results, start background work as
     /// needed (preview, parent, folder sizes).
     fn before_render(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_list_style();
+        self.follow_shared_view(cx);
         self.on_frame(window, cx);
         // Before the columns are laid out: a zip has two of its own.
         self.sync_archive_facts();

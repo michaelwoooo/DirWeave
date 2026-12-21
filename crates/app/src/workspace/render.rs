@@ -545,7 +545,7 @@ impl Workspace {
         }
         let tab = &self.tabs[self.active];
         let (title, icon) = self.page_title(tab.view().entity_id())?;
-        let ink = crate::prefs::classic_pane_ink();
+        let ink = crate::prefs::classic_pane_ink(true, tab.classic_right);
         Some(
             div()
                 .flex_none()

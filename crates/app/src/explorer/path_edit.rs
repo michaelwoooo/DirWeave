@@ -337,7 +337,15 @@ impl Explorer {
         };
         let shell = Arc::clone(&self.services.shell);
         let tx = self.events_tx.clone();
+        let custom = if cfg!(windows) && crate::theme::classic() && !arke_core::site::off_disk(&dir)
+        {
+            crate::xy_style::templates::interpreter(&crate::xy_style::current(), &command)
+        } else {
+            None
+        };
         spawn_thread("run-command", move || {
+            // run_in splits the quoted executable before dispatch; no template data goes into arguments.
+            let command = custom.map_or(command, |exe| format!("\"{}\"", exe.display()));
             if let Err(e) = shell.run_in(&command, &dir) {
                 let program = command
                     .split_whitespace()

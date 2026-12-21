@@ -213,6 +213,53 @@ fn classic_search_expands_below_the_address_only_on_request(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn classic_address_click_selects_the_active_path_once(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    let copy = |cx: &mut VisualTestContext| {
+        cx.simulate_keystrokes("ctrl-c");
+        cx.update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+    };
+    let bar = cx.debug_bounds("classic-address").unwrap();
+    let text = gpui::point(bar.left() + px(42.), bar.center().y);
+    cx.simulate_click(text, gpui::Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(copy(cx).as_deref(), Some(HERE));
+    click_drawn(cx, "classic-address");
+    cx.simulate_input("x");
+    cx.simulate_keystrokes("ctrl-a");
+    assert_eq!(copy(cx).as_deref(), Some(r"C:\workx"));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    click_drawn(cx, "classic-address");
+    cx.simulate_input(THERE);
+    cx.simulate_keystrokes("enter");
+    let left = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &left, "changed left address", loaded(THERE));
+    click_drawn(cx, "classic-address");
+    assert_eq!(copy(cx).as_deref(), Some(THERE));
+    cx.simulate_keystrokes("escape");
+    cx.dispatch_action(FocusOtherPane);
+    cx.run_until_parked();
+    click_drawn(cx, "classic-address");
+    assert_eq!(copy(cx).as_deref(), Some(HERE));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+
+    let button = gpui::MouseButton::Left;
+    let plain = gpui::Modifiers::none();
+    cx.simulate_mouse_down(text, button, plain);
+    cx.run_until_parked();
+    cx.simulate_mouse_move(bar.center(), button, plain);
+    cx.simulate_mouse_up(bar.center(), button, plain);
+    cx.run_until_parked();
+    let part = copy(cx).expect("dragged part of the path");
+    assert!(!part.is_empty() && part != HERE && HERE.ends_with(&part));
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[gpui::test]
 fn live_filter_toolbar_and_address_follow_the_active_side(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     let first = ws.update(cx, |ws, _| ws.active_view().clone());

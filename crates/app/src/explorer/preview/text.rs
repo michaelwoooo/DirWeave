@@ -1231,11 +1231,12 @@ pub(super) fn code_view(
 ) -> AnyElement {
     let large = zoom.is_some();
     let zoom = zoom.unwrap_or(1.);
-    let font = if large {
-        theme::fs_13() * zoom
+    let base = if large {
+        theme::fs_13()
     } else {
         theme::fs_12()
     };
+    let font = theme::fs_code(base) * zoom;
     // In pixels the way GPUI works out a line height, so the rows are exactly this tall.
     let spacing = if large {
         gpui::relative(LOOK_LINE_HEIGHT)
@@ -1249,7 +1250,7 @@ pub(super) fn code_view(
     let look = RowLook {
         large,
         wrap,
-        numbers: px((8. * digits as f32 + 8.) * zoom),
+        numbers: px((8. * digits as f32 + 8.) * (font / base)),
         line_h,
     };
     let layout = Rc::clone(doc.layout(large));

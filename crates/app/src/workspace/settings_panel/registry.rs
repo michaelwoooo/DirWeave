@@ -604,6 +604,15 @@ pub(super) static ROWS: &[Row] = &[
     // The window background: the material (Windows 11), and the tint as its line, or the card's
     // own row where there is no material.
     Row::new(
+        (P::Appearance, G::Colors, 35),
+        "colors-styles",
+        "brand.colors_styles",
+        appearance::colors_styles,
+    )
+    .when(|_| cfg!(all(windows, feature = "standalone")))
+    .words(&["filters", "templates", "fonts", "RGB"])
+    .holds(plain!(xy_style, |_| t!("brand.style_sections"))),
+    Row::new(
         (P::Appearance, G::Colors, 40),
         "material",
         "settings.material",
@@ -779,7 +788,24 @@ pub(super) static ROWS: &[Row] = &[
     )
     .sub()
     .when(|p| p.s.classic())
-    .holds(Holds::UserData),
+    .words(&["settings.classic_modified", "settings.age_palette", "XY"])
+    .holds(plain!(classic_colors, |s| label_of(
+        &arrangement::file_color_options(),
+        &s.classic_colors
+    ))),
+    Row::new(
+        (P::Appearance, G::Profiles, 95),
+        "classic-age-palette",
+        "settings.age_palette",
+        arrangement::age_palette,
+    )
+    .sub()
+    .when(|p| p.s.classic() && p.s.classic_colors == crate::settings::FileColors::Modified)
+    .words(&["settings.age_recent", "settings.age_earlier", "RGB", "XY"])
+    .holds(plain!(classic_age_palette, |s| label_of(
+        &arrangement::palette_options(s.classic_age_palette),
+        &s.classic_age_palette
+    ))),
     Row::new(
         (P::Appearance, G::Profiles, 100),
         "classic-tone",
@@ -1314,6 +1340,15 @@ pub(super) static ROWS: &[Row] = &[
     )
     .words(&["node_modules", "target"])
     .holds(on_off!(search_skip_build_dirs)),
+    Row::new(
+        (P::Search, G::Index, 15),
+        "search-everything",
+        "brand.everything",
+        search_page::everything,
+    )
+    .when(|_| cfg!(all(windows, feature = "standalone")))
+    .words(&["Everything", "NTFS"])
+    .holds(on_off!(search_everything)),
     Row::new(
         (P::Search, G::Index, 20),
         "search-service",

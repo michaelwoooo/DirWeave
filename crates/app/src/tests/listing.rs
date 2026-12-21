@@ -1159,6 +1159,106 @@ fn list_settings(cx: &mut VisualTestContext, edit: impl FnOnce(&mut crate::setti
 }
 
 #[gpui::test]
+fn classic_global_view_follows_navigation_without_replacing_saved_folders(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    let fs = FakeFs::new();
+    fs.insert_many(r"C:\shared_a", 1);
+    fs.insert_many(r"C:\shared_b", 1);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\shared_a");
+    wait_until(cx, &view, "load", loaded(r"C:\shared_a"));
+    list_settings(cx, |s| {
+        s.select_layout_profile(LayoutProfile::Classic);
+        s.remember_folder_views = true;
+        Arc::make_mut(&mut s.xy_style)
+            .values
+            .insert("global_style".into(), "1".into());
+    });
+    view.update(cx, |v, cx| {
+        v.set_sort(
+            arke_core::SortSpec::by(arke_core::SortColumn::Size, false, false),
+            cx,
+        )
+    });
+    view.update(cx, |v, cx| {
+        v.navigate(PathBuf::from(r"C:\shared_b"), NavKind::New, cx)
+    });
+    wait_until(cx, &view, "load second", loaded(r"C:\shared_b"));
+    cx.run_until_parked();
+    assert_eq!(
+        view.update(cx, |v, _| v.sort.column),
+        arke_core::SortColumn::Size
+    );
+    assert_eq!(
+        cx.update(|_, cx| crate::folder_views::FolderViewStore::global(cx)
+            .read(cx)
+            .len()),
+        0
+    );
+    list_settings(cx, |s| {
+        s.xy_style = Arc::default();
+        s.select_layout_profile(LayoutProfile::Arke);
+    });
+}
+
+#[gpui::test]
+fn classic_style_changes_geometry_without_overwriting_manual_widths(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    use gpui::{px, size};
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\styled", vec![file("one.txt", 1), file("two.txt", 2)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\styled");
+    wait_until(cx, &view, "load", loaded(r"C:\styled"));
+    cx.simulate_resize(size(px(1600.), px(800.)));
+    list_settings(cx, |s| {
+        s.select_layout_profile(LayoutProfile::Classic);
+        s.column_widths.kind = Some(103);
+        s.classic_dividers = true;
+        let style = Arc::make_mut(&mut s.xy_style);
+        for (key, value) in [
+            ("row_spacing", "8"),
+            ("spacing", "6"),
+            ("vertical_grid", "0"),
+            ("list_bg", "#e1f2fa"),
+            ("autofit_name", "1"),
+            ("name_min", "250"),
+            ("name_max", "250"),
+            ("autofit_columns", "1"),
+            ("column_min", "91"),
+            ("column_max", "91"),
+        ] {
+            style.values.insert(key.into(), value.into());
+        }
+    });
+    let first = cx.debug_bounds("row-0").unwrap();
+    assert_eq!(first.size.height, crate::theme::scaled_px(28.));
+    assert_eq!(first.bottom(), cx.debug_bounds("row-1").unwrap().top());
+    assert!(cx.debug_bounds("row-divider-0").is_none());
+    assert_eq!(view.update(cx, |v, _| v.pane_paper()), gpui::rgb(0xe1f2fa));
+    let header = view.update(cx, |v, _| v.header_columns_for_test());
+    assert_eq!(header[0].2, crate::theme::scaled_px(250.));
+    assert_eq!(
+        header[1].1 - header[0].1 - header[0].2,
+        crate::theme::scaled_px(16.)
+    );
+    assert_eq!(
+        cx.debug_bounds("cell-type").unwrap().size.width,
+        crate::theme::scaled_px(91.)
+    );
+    assert_eq!(
+        cx.debug_bounds("cell-type").unwrap().left(),
+        cx.debug_bounds("details-header-type").unwrap().left()
+    );
+    list_settings(cx, |s| s.xy_style = Arc::default());
+    assert!(cx.debug_bounds("row-divider-0").is_some());
+    assert_eq!(cx.debug_bounds("cell-type").unwrap().size.width, px(103.));
+    assert_eq!(
+        cx.debug_bounds("row-0").unwrap().size.height,
+        crate::theme::scaled_px(22.)
+    );
+    list_settings(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[gpui::test]
 fn classic_details_resize_only_automatic_columns_and_restore_arke(cx: &mut TestAppContext) {
     use crate::settings::LayoutProfile;
     use crate::theme;
@@ -1364,7 +1464,13 @@ fn classic_modified_colors_only_recent_names_and_keeps_type_fallback(cx: &mut Te
     assert!(!marks["old.TXT"].contains("classic background"));
     assert!(!marks["unknown"].contains("classic color"));
     let name = cx.debug_bounds("name:tool.EXE").unwrap();
-    assert!(name.right() < cx.debug_bounds("details-header-extension").unwrap().left());
+    let background = cx.debug_bounds("name-background:tool.EXE").unwrap();
+    assert!((name.left() - background.left() - crate::theme::scaled_px(3.)).abs() < gpui::px(1.));
+    assert!(
+        (background.right() - name.right() - crate::theme::scaled_px(14.)).abs() < gpui::px(1.)
+    );
+    assert_eq!(background.size.height, name.size.height);
+    assert!(background.right() < cx.debug_bounds("details-header-extension").unwrap().left());
     cx.simulate_click(name.center(), gpui::Modifiers::none());
     assert!(!frame(cx)["tool.EXE"].contains("classic background"));
     cx.simulate_keystrokes("f2");

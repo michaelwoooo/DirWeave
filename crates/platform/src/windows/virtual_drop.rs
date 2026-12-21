@@ -227,6 +227,60 @@ pub struct Extraction {
 }
 
 impl VirtualDrop {
+    /// Read just the Unicode MAPI name streams from an extracted compound file. No handlers
+    /// are activated and no message body or attachments are opened.
+    pub fn message_fields(path: &Path) -> Option<(String, String, String)> {
+        use windows::Win32::System::Com::{STGM_READ, StructuredStorage::StgOpenStorage};
+        let _com = ComThread::init();
+        let path = arke_core::wide(path);
+        let mode = STGM_READ | STGM_SHARE_EXCLUSIVE;
+        // SAFETY: `path` is nul-terminated; the returned storage lives through the reads.
+        let storage = unsafe { StgOpenStorage(PCWSTR(path.as_ptr()), None, mode, None, 0) }.ok()?;
+        let read = |name: PCWSTR| -> Option<String> {
+            // SAFETY: the stream names below are static nul-terminated literals.
+            let stream = unsafe { storage.OpenStream(name, None, mode, 0) }.ok()?;
+            let mut buf = [0u16; 1024];
+            let mut count = 0;
+            // SAFETY: `buf` holds this many bytes, and the byte count is writable.
+            if unsafe {
+                stream.Read(
+                    buf.as_mut_ptr().cast(),
+                    std::mem::size_of_val(&buf) as u32,
+                    Some(&mut count),
+                )
+            }
+            .is_err()
+            {
+                return None;
+            }
+            let units = buf.get(..count as usize / 2)?;
+            let text = String::from_utf16_lossy(units)
+                .trim_end_matches('\0')
+                .trim()
+                .to_owned();
+            (!text.is_empty()).then_some(text)
+        };
+        Some((
+            read(w!("__substg1.0_0C1A001F"))
+                .or_else(|| read(w!("__substg1.0_0042001F")))
+                .unwrap_or_default(),
+            read(w!("__substg1.0_0E04001F")).unwrap_or_default(),
+            read(w!("__substg1.0_0037001F")).unwrap_or_default(),
+        ))
+    }
+
+    /// Rename within the staging directory, never replacing a sibling from this drop.
+    pub fn rename_staged(path: &Path, name: &str) -> Option<PathBuf> {
+        use windows::Win32::Storage::FileSystem::MoveFileW;
+        arke_core::path::validate_file_name(name).ok()?;
+        let target = path.with_file_name(name);
+        let from = arke_core::wide(path);
+        let to = arke_core::wide(&target);
+        // SAFETY: both paths are nul-terminated and live for the call.
+        unsafe { MoveFileW(PCWSTR(from.as_ptr()), PCWSTR(to.as_ptr())) }.ok()?;
+        Some(target)
+    }
+
     /// Reads the drop. Call on the thread that received it, while it is handled.
     pub fn take(data: &IDataObject) -> Result<Self, PlatformError> {
         let described = read_descriptor(data);

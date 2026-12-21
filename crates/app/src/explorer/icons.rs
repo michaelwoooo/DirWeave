@@ -368,6 +368,20 @@ impl Explorer {
             ScrollDelta::Lines(p) => p.y,
             ScrollDelta::Pixels(p) => f32::from(p.y) / PIXELS_PER_STEP,
         };
+        if theme::classic()
+            && !self.quick_look.open
+            && !self.search.mode
+            && matches!(self.view_mode, ViewMode::Details | ViewMode::List)
+            && crate::xy_style::current().flag("font_zoom", true)
+        {
+            self.icons.wheel += notches;
+            let whole = self.icons.wheel.trunc();
+            self.icons.wheel -= whole;
+            if whole != 0. {
+                crate::xy_style::fonts::zoom(whole.clamp(-16., 16.) as i32, cx);
+            }
+            return true;
+        }
         self.zoom_by_notches(notches, cx)
     }
 

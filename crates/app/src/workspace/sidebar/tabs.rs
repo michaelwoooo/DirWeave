@@ -554,7 +554,6 @@ impl Sidebar {
             .cursor_pointer()
             // Slides from the old position after a reorder (the offset is relative).
             .relative()
-            // Classic's ink stays on the paper, even when the path bar below uses white text.
             .when_some(classic, |d, face| {
                 d.pt(theme::s_4())
                     .pl(if split { theme::s_8() } else { theme::s_12() })
@@ -564,6 +563,7 @@ impl Sidebar {
                         d.text_color(theme::heading_ink())
                             .hover(|s| s.text_color(theme::text()))
                     })
+                    .when_some(face.colors(), |d,(ink,_)|d.text_color(ink).hover(|s|s.text_color(ink)))
             })
             .when(active && classic.is_none(), |d| {
                 // Drawn by the tab once its highlight has travelled here (#605).

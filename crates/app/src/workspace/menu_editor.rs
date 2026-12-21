@@ -802,6 +802,7 @@ fn menu_panel(
     }
     let weak = weak.clone();
     let left = weak.clone();
+    let page = editor.page.clone();
     div()
         .id("menu-editor-menu")
         .debug_selector(|| "menu-editor-menu".to_owned())
@@ -827,23 +828,30 @@ fn menu_panel(
                 aim(&left, None, cx);
             }
         })
-        .on_drop(move |row: &DraggedRow, _, cx| {
+        .on_drop(move |row: &DraggedRow, window, cx| {
             let target = weak
                 .upgrade()
                 .and_then(|p| p.read(cx).menu_editor.as_ref().and_then(|e| e.target));
-            let row = row.clone();
-            edit(&weak, cx, move |s, kind| {
+            let mut focus_page = false;
+            edit(&weak, cx, |s, kind| {
                 match target {
                     _ if row.goes_home() => {
                         show_hidden(s, &row.owner);
+                        // The shell item may belong to a different menu or a collapsed submenu.
+                        focus_page = !menu_sample(kind, s).iter().any(|shown| {
+                            matches!(shown, Shown::Row(item) if item.owner.as_ref() == Some(&row.owner))
+                        });
                         return Some(t!("menuorder.shown").into_owned());
                     }
-                    Some(Target::Row(at)) => drop_row(s, kind, &row, at),
-                    Some(Target::Icon(at)) => drop_button(s, kind, &row, at),
+                    Some(Target::Row(at)) => drop_row(s, kind, row, at),
+                    Some(Target::Icon(at)) => drop_button(s, kind, row, at),
                     None => {}
                 }
                 None
             });
+            if focus_page {
+                window.focus(&page, cx);
+            }
         })
         .into_any_element()
 }
@@ -1282,6 +1290,8 @@ fn hidden_box(
         .debug_selector(|| "menu-editor-hidden".to_owned())
         .a11y(gpui::Role::List, t!("menuorder.hidden"))
         .flex_none()
+        // The drop target must reach the last menu row even after its heading scrolls away.
+        .self_stretch()
         .w(crate::theme::scaled_px(240.))
         .min_h(crate::theme::scaled_px(160.))
         .py(theme::s_8())

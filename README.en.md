@@ -16,19 +16,21 @@ Keep your source folder on the left and the destination on the right. Each pane 
 
 ## Download and install
 
-DirWeave supports **Windows 10 version 1809 or later and Windows 11 (x64)**. Choose one executable under **Assets** on the [DirWeave releases page](https://github.com/michaelwoooo/DirWeave/releases). The list is empty until the first release is published.
+DirWeave supports **Windows 10 version 1809 or later and Windows 11 (x64)**. Choose one executable under **Assets** on the [DirWeave releases page](https://github.com/michaelwoooo/DirWeave/releases).
 
-| Edition | File for 1.0.0 | How to use it |
+| Edition | File for 1.0.1 | How to use it |
 | --- | --- | --- |
-| **Installer (recommended)** | `DirWeave-1.0.0-x64-Setup.exe` | Choose an empty local folder for your account. Repairs and upgrades reuse the installed path. |
-| **Portable** | `DirWeave-1.0.0-x64-Portable.exe` | Run it in its own writable folder. Take the adjacent `DirWeave.data` folder with you when moving it. |
+| **Installer (recommended)** | `DirWeave-1.0.1-x64-Setup.exe` | Choose an empty local folder for your account. Repairs and upgrades reuse the installed path. |
+| **Portable** | `DirWeave-1.0.1-x64-Portable.exe` | Run it in its own writable folder. Take the adjacent `DirWeave.data` folder with you when moving it. |
 
 The two editions store settings separately. Windows File Explorer remains the default unless you opt in.
 
 ## Using the Classic layout
 
 - **Panes:** Press `F10` to switch between one and two panes. In dual-pane mode, `Alt`-click a folder in the tree to open it on the opposite side.
-- **Visual cues:** The active pane has a white background and a blue (left) or brown (right) path bar. Green highlights distinguish files modified in the last hour from other changes today.
+- **Visual cues:** The active pane has a white background and a blue (left) or brown (right) path bar. Dark green marks changes in the last 30 minutes and light green marks earlier changes today.
+- **Settings → Appearance → Colors and styles:** Customize tree, tabs, panes, lists, highlights, dark mode, ordered color filters, fonts and templates. Choose one of four palettes, enter RGB values or turn highlighting off.
+- **Whole-PC search:** When enabled, DirWeave can reuse a running Everything 1.4-compatible index. Other local drives use the built-in scanner. DirWeave never installs or starts Everything. You can disable the integration.
 - **Filenames:** The Name column shows full filenames such as `manual.pdf` by default. Show or hide the separate Extension column independently.
 - **Navigation:** Press `Ctrl+L` to enter a path, `Ctrl+J` to filter the current list, or `Ctrl+F` to search by scope, type, date or size.
 - **Previews:** Hover for half a second to preview supported local text files, images or the first page of a PDF. Press Space for Quick Look and `Esc` to close it.

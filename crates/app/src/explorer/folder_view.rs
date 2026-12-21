@@ -115,6 +115,48 @@ pub(super) struct State {
 /// The Settings defaults of a folder's view: sort, view, and the size icons come in.
 pub(super) type Defaults = (SortSpec, ViewMode, IconSize);
 
+/// An explicit list choice, separate from saved folder records. Applying another profile
+/// invalidates it, so a previous profile cannot override the new one's defaults.
+struct SharedView {
+    source: std::sync::Weak<crate::xy_style::Style>,
+    view: Defaults,
+    group: Grouping,
+}
+
+impl gpui::Global for SharedView {}
+
+impl Explorer {
+    fn sharing_view(&self) -> bool {
+        let style = &self.details.style;
+        !self.search.mode && self.bench.is_none() && (style.global || style.forget_tab)
+    }
+
+    pub(super) fn follow_shared_view(&mut self, cx: &mut Context<Self>) {
+        if !self.sharing_view()
+            || self.pending.is_some()
+            || (!self.details.style.global && self.folder_view.applied)
+        {
+            return;
+        }
+        let Some(shared) = cx
+            .try_global::<SharedView>()
+            .filter(|v| self.details.style.same_source(&v.source))
+        else {
+            return;
+        };
+        let (sort, view, icons) = shared.view;
+        let group = shared.group;
+        let regroup = group != self.group_choice();
+        if regroup {
+            self.folder_view.picked.group = Some(group);
+            self.reset_collapsed_groups();
+        }
+        if regroup || (self.sort, self.view_mode, self.icons.size) != (sort, view, icons) {
+            self.show_view(sort, view, icons, cx);
+        }
+    }
+}
+
 impl State {
     pub(super) const fn new(enabled: bool, store: &FolderViewStore, defaults: Defaults) -> Self {
         Self {
@@ -404,6 +446,17 @@ impl Explorer {
 
     /// The user picked a view or sort: remember it for the folder shown.
     pub(super) fn remember_folder_view(&mut self, cx: &mut Context<Self>) {
+        if self.sharing_view() {
+            cx.set_global(SharedView {
+                source: std::sync::Arc::downgrade(&crate::xy_style::current()),
+                view: (self.sort, self.view_mode, self.icons.size),
+                group: self.group_choice(),
+            });
+            cx.refresh_windows();
+            if self.details.style.global {
+                return;
+            }
+        }
         if !self.folder_view.enabled || self.search.mode {
             return;
         }
@@ -472,7 +525,11 @@ impl Explorer {
     /// (not search results), they become the folder's own, started from what it shows now, and
     /// are returned to change. `None`: the app-wide columns change, as before.
     pub(super) fn own_columns_mut(&mut self) -> Option<&mut FolderColumns> {
-        if !self.folder_view.enabled || self.search.mode || self.current_path().is_none() {
+        if self.details.style.global
+            || !self.folder_view.enabled
+            || self.search.mode
+            || self.current_path().is_none()
+        {
             return None;
         }
         Some(
@@ -494,7 +551,7 @@ impl Explorer {
 
     /// The Details columns of the folder shown when it has its own (search results never do).
     pub(super) fn folder_columns(&self) -> Option<&FolderColumns> {
-        if self.search.mode {
+        if self.search.mode || self.details.style.global {
             return None;
         }
         self.folder_view.columns()

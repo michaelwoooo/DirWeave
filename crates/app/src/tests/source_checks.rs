@@ -1265,6 +1265,14 @@ const SHARED_STATE: &[(&str, &str)] = &[
         "column rules set only in prefs::apply, which bumps prefs::Revision",
     ),
     (
+        "xy_style.rs ACTIVE",
+        "compiled filters and style set only in prefs::apply, observed via prefs::Revision",
+    ),
+    (
+        "xy_style/list.rs SPACING",
+        "column spacing set only in prefs::apply, observed via prefs::Revision",
+    ),
+    (
         "prefs/classic.rs COLORS",
         "file and pane colors set only in prefs::apply, which bumps prefs::Revision",
     ),

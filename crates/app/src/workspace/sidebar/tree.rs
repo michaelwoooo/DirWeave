@@ -111,6 +111,7 @@ impl Hiding {
 /// reads or changes it; tests read it through its methods.
 #[derive(Default)]
 pub(crate) struct Tree {
+    metadata: std::collections::HashMap<PathBuf, arke_core::Entry>,
     /// Folders open under This PC and Network.
     open: HashSet<PathBuf>,
     /// The folders opened under the favorites list (#424): the same folder under This PC opens on
@@ -243,6 +244,7 @@ impl Tree {
         }
         self.hiding = now;
         self.leaf.clear();
+        self.metadata.clear();
         let open: Vec<PathBuf> = self.open.union(&self.fav_open).cloned().collect();
         self.children
             .retain(|path, _| self.open.contains(path) || self.fav_open.contains(path));
@@ -293,6 +295,7 @@ impl Tree {
         self.open.retain(|p| !p.starts_with(path));
         self.fav_open.retain(|p| !p.starts_with(path));
         self.children.retain(|p, _| !p.starts_with(path));
+        self.metadata.retain(|p, _| !p.starts_with(path));
         self.leaf.retain(|p| !p.starts_with(path));
         if self.cue.0.as_deref().is_some_and(|p| p.starts_with(path)) {
             self.cue.0 = None;
@@ -509,6 +512,46 @@ impl Sidebar {
             // F6 lands here when the current folder's own row isn't shown.
             self.keys.note_ancestor(path.components().count(), &key);
         }
+        let classic = theme::classic();
+        let style = crate::xy_style::current();
+        let ancestor = current.is_some_and(|dir| dir != path && dir.starts_with(path));
+        let width = style.number("trace_width", 3).clamp(0, 16);
+        let recent = classic
+            && !here
+            && SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .recent
+                .iter()
+                .take(style.number("recent_limit", 23).clamp(0, 500) as usize)
+                .any(|p| p == path);
+        let trace = classic && width > 0 && (here || ancestor || recent);
+        let mut line = gpui::rgb(style.rgb("trace", 0xb6e956));
+        if trace && style.flag("trace_match_bar", true) {
+            let right = self
+                .props
+                .view
+                .as_ref()
+                .is_some_and(|view| view.read(cx).pane.right);
+            line = crate::prefs::classic_pane_color(true, right).into();
+        }
+        if recent && !ancestor && !style.flag("recent_trace", false) {
+            line = gpui::rgb(style.rgb("recent", 0xe956b6));
+        }
+        let color = |key: &str, default: u32| {
+            style
+                .color(key)
+                .map(gpui::rgb)
+                .or_else(|| (!theme::is_dark()).then(|| gpui::rgb(default)))
+        };
+        let ink = style
+            .color("tree_fg")
+            .map_or_else(theme::list_ink, gpui::rgb);
+        let filter = if classic && !here {
+            crate::xy_style::tree_color(self.tree.metadata.get(path), &label, ink)
+        } else {
+            None
+        };
         let row = div()
                 .id(key.clone())
                 .a11y_lazy(gpui::Role::TreeItem, || label.clone())
@@ -531,13 +574,19 @@ impl Sidebar {
                 .items_center()
                 .gap(theme::s_4())
                 .pl(indent + theme::s_4())
-                .when(theme::classic(), |d| d.text_size(theme::fs_list()).text_color(theme::list_ink()))
+                .when(classic, |d| d.text_size(theme::fs_list()).text_color(ink)
+                    .when(ancestor, |d|d.when_some(color("tree_branch",0xf7f7f7), |d,c|d.bg(c)))
+                    .when(favorite && depth==0, |d|d.when_some(color("tree_locked",0xf0f0f0),|d,c|d.bg(c)))
+                    .when_some(filter, |d,(fg,bg)|d.text_color(fg).when_some(bg,|d,c|d.bg(c))))
                 .pr(theme::s_8())
                 .rounded(theme::r_8())
                 .cursor_pointer()
                 // Current location: neutral wash, drawn by the row once its highlight has
                 // travelled here (#605).
-                .when(here, |d| {
+                .when(here && classic, |d|d.bg(color("tree_highlight",0xffff80).unwrap_or_else(theme::selection)))
+                .when(trace, |d|d.child(div().absolute().left_0().top_0().bottom_0().w(theme::scaled_px(width as f32)).bg(line))
+                    .when(ancestor && style.flag("trace_parents",false),|d| d.child(div().absolute().left(indent).top(theme::s_4()).bottom(theme::s_4()).w(theme::s_2()).bg(line))))
+                .when(here && !classic, |d| {
                     let glide = &self.places_glide;
                     d.when(!glide.moving(), |d| d.bg(theme::selection()))
                         .child(glide.mark(row_look()))
@@ -1109,7 +1158,7 @@ fn list_subfolders(
     dir: &Path,
     local: bool,
     hiding: Hiding,
-) -> (Vec<PathBuf>, Vec<PathBuf>) {
+) -> (Vec<PathBuf>, Vec<PathBuf>, Vec<(PathBuf, arke_core::Entry)>) {
     let entries: Vec<arke_core::Entry> =
         if let Some((probe, server)) = probe.zip(arke_core::net::share_server(dir)) {
             probe
@@ -1119,12 +1168,13 @@ fn list_subfolders(
             fs.read_dir(dir)
                 .map_or_default(|iter| iter.filter_map(Result::ok).collect())
         };
-    let mut dirs: Vec<PathBuf> = entries
+    let metadata: Vec<_> = entries
         .into_iter()
         .filter(|e| e.is_dir_like() && !hiding.conceals(e))
-        .map(|e| arke_core::site::canonical(dir.join(&*e.name)))
+        .map(|e| (arke_core::site::canonical(dir.join(&*e.name)), e))
         .take(TREE_MAX_CHILDREN)
         .collect();
+    let mut dirs: Vec<PathBuf> = metadata.iter().map(|(p, _)| p.clone()).collect();
     // Same case-insensitive natural order as the file list.
     dirs.sort_by(|a, b| {
         arke_core::sort::natural_cmp(
@@ -1141,7 +1191,7 @@ fn list_subfolders(
     } else {
         Vec::new()
     };
-    (dirs, leaves)
+    (dirs, leaves, metadata)
 }
 
 /// The places listed under This PC. Network drives go under Network, unless Network is hidden
@@ -1402,7 +1452,7 @@ impl Workspace {
         let fs = Arc::clone(&self.services.fs);
         let shell = Arc::clone(&self.services.shell);
         let hiding = Hiding::of(&SettingsStore::global(cx).read(cx).settings);
-        let (tx, rx) = flume::bounded::<(Vec<PathBuf>, Vec<PathBuf>)>(1);
+        let (tx, rx) = flume::bounded(1);
         let dir = path.clone();
         let spawned = std::thread::Builder::new()
             .name("tree".into())
@@ -1421,9 +1471,9 @@ impl Workspace {
             return;
         }
         cx.spawn(async move |this, cx| {
-            if let Ok((dirs, leaves)) = rx.recv_async().await {
+            if let Ok((dirs, leaves, metadata)) = rx.recv_async().await {
                 let _ = this.update(cx, |this, cx| {
-                    this.tree_listed(path, dirs, leaves, hiding, cx);
+                    this.tree_listed(path, dirs, leaves, metadata, hiding, cx);
                 });
             }
         })
@@ -1439,12 +1489,20 @@ impl Workspace {
         dir: PathBuf,
         dirs: Vec<PathBuf>,
         leaves: Vec<PathBuf>,
+        metadata: Vec<(PathBuf, arke_core::Entry)>,
         hiding: Hiding,
         cx: &mut Context<Self>,
     ) {
         if Hiding::of(&SettingsStore::global(cx).read(cx).settings) == hiding {
-            self.sidebar
-                .update(cx, |s, _| s.tree.listed(dir, dirs, leaves));
+            self.sidebar.update(cx, |s, _| {
+                if let Some(Some(old)) = s.tree.children.get(&dir) {
+                    for path in old.iter() {
+                        s.tree.metadata.remove(path);
+                    }
+                }
+                s.tree.metadata.extend(metadata);
+                s.tree.listed(dir, dirs, leaves);
+            });
         }
         cx.notify();
     }
@@ -1495,7 +1553,7 @@ impl Workspace {
         let fs = Arc::clone(&self.services.fs);
         let shell = Arc::clone(&self.services.shell);
         let hiding = Hiding::of(&SettingsStore::global(cx).read(cx).settings);
-        let (tx, rx) = flume::unbounded::<(PathBuf, Vec<PathBuf>, Vec<PathBuf>)>();
+        let (tx, rx) = flume::unbounded();
         let spawned = std::thread::Builder::new()
             .name("tree-follow".into())
             .spawn(move || {
@@ -1505,9 +1563,9 @@ impl Workspace {
                         return;
                     }
                     let local = shell.is_local_disk(&dir);
-                    let (dirs, leaves) =
+                    let (dirs, leaves, metadata) =
                         list_subfolders(fs.as_ref(), probe.as_deref(), &dir, local, hiding);
-                    if tx.send((dir, dirs, leaves)).is_err() {
+                    if tx.send((dir, dirs, leaves, metadata)).is_err() {
                         return;
                     }
                 }
@@ -1516,10 +1574,10 @@ impl Workspace {
             return;
         }
         cx.spawn(async move |this, cx| {
-            while let Ok((dir, dirs, leaves)) = rx.recv_async().await {
+            while let Ok((dir, dirs, leaves, metadata)) = rx.recv_async().await {
                 if this
                     .update(cx, |this, cx| {
-                        this.tree_listed(dir, dirs, leaves, hiding, cx);
+                        this.tree_listed(dir, dirs, leaves, metadata, hiding, cx);
                     })
                     .is_err()
                 {

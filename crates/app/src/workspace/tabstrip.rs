@@ -35,9 +35,42 @@ pub(super) const CLASSIC_TAB_MIN_W: f32 = 104.;
 #[derive(Clone, Copy)]
 pub(super) struct ClassicTab {
     pub(super) accent: Option<gpui::Hsla>,
+    pub(super) right: bool,
+    pub(super) focused: bool,
 }
 
 impl ClassicTab {
+    pub(super) fn colors(self) -> Option<(gpui::Rgba, gpui::Rgba)> {
+        let style = crate::xy_style::current();
+        let selected = self.accent.is_some();
+        let custom = style.flag("tab_colors", false);
+        if selected
+            && style.flag("tab_match_bar", true)
+            && !(custom && style.flag("tab_keep_custom", false))
+        {
+            return Some((
+                crate::prefs::classic_pane_ink(self.focused, self.right),
+                self.accent?.into(),
+            ));
+        }
+        custom.then(|| {
+            let (fg, bg) = if selected {
+                ("tab_fg", "tab_bg")
+            } else {
+                ("tab_other_fg", "tab_other_bg")
+            };
+            let fill = if theme::is_dark() {
+                theme::surface()
+            } else {
+                gpui::rgb(style.rgb(bg, if selected { 0xffffff } else { 0xf0f0f0 }))
+            };
+            (
+                style.color(fg).map_or_else(theme::list_ink, gpui::rgb),
+                style.color(bg).map_or(fill, gpui::rgb),
+            )
+        })
+    }
+
     /// Paint inside the draggable row, not around it: the whole sheet slides with its title and
     /// disappears when lifted. The sloping shoulders never change the rectangular hit targets.
     pub(super) fn sheet(self, group: gpui::SharedString) -> gpui::Div {
@@ -58,7 +91,7 @@ impl ClassicTab {
                 canvas(
                     |_, _, _| (),
                     move |bounds, (), window, _| {
-                        Self::paint_sheet(bounds, current, window);
+                        self.paint_sheet(bounds, current, window);
                     },
                 )
                 .size_full(),
@@ -76,7 +109,7 @@ impl ClassicTab {
             })
     }
 
-    fn paint_sheet(bounds: gpui::Bounds<Pixels>, current: bool, window: &mut Window) {
+    fn paint_sheet(self, bounds: gpui::Bounds<Pixels>, current: bool, window: &mut Window) {
         if !window.content_mask().bounds.intersects(&bounds) {
             return;
         }
@@ -94,6 +127,7 @@ impl ClassicTab {
                 shade(if current { 0.65 } else { 0.48 }),
             )
         };
+        let fill = self.colors().map_or(fill, |(_, bg)| bg);
         // Two nested fills leave a one-pixel outline open at the path bar.
         let slope = theme::s_4();
         for (inset, color) in [(px(0.), edge), (px(1.), fill)] {

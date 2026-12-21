@@ -324,7 +324,11 @@ fn found_in(words: &NameWords, entry: &Entry, shown: &str) -> Vec<Range<usize>> 
 
 /// In Classic, a filter match can straddle the Name and Extension columns. Look it up
 /// in the original name (including the dot), then rebase just the suffix's byte ranges.
-pub(in crate::explorer) fn extension_text(entry: &Entry, words: Option<&NameWords>) -> AnyElement {
+pub(in crate::explorer) fn extension_text(
+    entry: &Entry,
+    words: Option<&NameWords>,
+    mark: Option<gpui::Rgba>,
+) -> AnyElement {
     let ext = super::super::details::shown_extension(entry);
     let Some(words) = words.filter(|_| theme::classic() && !ext.is_empty()) else {
         return ext.into_any_element();
@@ -341,7 +345,9 @@ pub(in crate::explorer) fn extension_text(entry: &Entry, words: Option<&NameWord
     if !found.is_empty() {
         drawn::mark(&entry.name, format!("found extension: {ext}"));
     }
-    NameText::new(ext, found, theme::found_wash()).into_any_element()
+    NameText::new(ext, found, theme::found_wash())
+        .styled(mark, None)
+        .into_any_element()
 }
 
 /// The name a cut-off one's tooltip tells: the file's, extension included.
@@ -379,6 +385,28 @@ impl Decoration {
     /// [`Self::name`] as the views draw it, with the words searched for marked.
     pub(in crate::explorer) fn name_text(&self) -> NameText {
         self.marked_name(theme::found_wash())
+    }
+
+    pub(super) fn list_name(
+        &self,
+        entry: &Entry,
+        style: &crate::xy_style::list::ListStyle,
+    ) -> NameText {
+        // An extension hidden by policy must not fade the last part of a multi-dot basename.
+        let suffix = (style.light_ext
+            && !entry.extension().is_empty()
+            && self.name.as_ref() == arke_core::tree::leaf(&entry.name))
+        .then(|| self.name.rfind('.'))
+        .flatten();
+        self.name_text().styled(style.mark, suffix)
+    }
+
+    pub(super) fn can_shorten_middle(&self) -> bool {
+        self.found.is_empty()
+    }
+
+    pub(super) fn cut(&self) -> bool {
+        self.cut
     }
 
     /// [`Self::name_text`] over the shade on a picture, which is dark in every theme.

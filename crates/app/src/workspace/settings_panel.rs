@@ -59,6 +59,7 @@ mod startup;
 mod tabs_sidebar;
 mod tiles;
 
+pub(super) use arrangement::age_legend;
 use registry::{PAGES, PageDef};
 
 pub(crate) use rows::flyout_switch;
@@ -167,6 +168,7 @@ pub(crate) struct SettingsPanel {
     report_scrollbar: ScrollbarDrag,
     /// Accent hex input (`#RRGGBB`).
     accent_input: Entity<TextInput>,
+    age_inputs: [Entity<TextInput>; 2],
     /// Expanded cards.
     expanded: HashSet<&'static str>,
     /// Background image path input.
@@ -863,6 +865,7 @@ impl SettingsPanel {
                     this.stop_recording(cx);
                 }
                 this.sync_accent_input(window, cx);
+                this.sync_age_inputs(window, cx);
                 this.sync_text_boxes(window, cx);
                 this.sync_exclude_box(window, cx);
                 cx.notify();
@@ -914,6 +917,7 @@ impl SettingsPanel {
             report_scroll: ScrollHandle::new(),
             report_scrollbar: ScrollbarDrag::default(),
             accent_input,
+            age_inputs: Self::age_inputs(&settings, window, &mut subscriptions, cx),
             // Everything starts collapsed to keep the page short, but a color of the user's own
             // shows its hue strip and code.
             expanded: if appearance::custom_accent(settings.accent) {

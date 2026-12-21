@@ -41,6 +41,42 @@ pub(crate) enum FileColors {
     Modified,
 }
 
+/// Background pair in order: the last 30 minutes, then earlier today.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "[String; 2]", into = "[String; 2]")]
+pub(crate) struct AgePalette(pub(crate) [u32; 2]);
+
+impl AgePalette {
+    pub(crate) const GREEN: Self = Self([0x5c9e1b, 0x74c622]);
+    pub(crate) const BLUE: Self = Self([0x185b9e, 0x91ceff]);
+    pub(crate) const PURPLE: Self = Self([0x663a99, 0xd6b5ff]);
+    pub(crate) const AMBER: Self = Self([0x954500, 0xffce72]);
+}
+
+impl Default for AgePalette {
+    fn default() -> Self {
+        Self::GREEN
+    }
+}
+
+impl From<[String; 2]> for AgePalette {
+    fn from(codes: [String; 2]) -> Self {
+        let mut pair = Self::default();
+        for (slot, code) in pair.0.iter_mut().zip(codes) {
+            if let Some(color) = Accent::parse_hex(&code) {
+                *slot = color;
+            }
+        }
+        pair
+    }
+}
+
+impl From<AgePalette> for [String; 2] {
+    fn from(pair: AgePalette) -> Self {
+        pair.0.map(Accent::hex)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum PaneTone {
@@ -120,6 +156,7 @@ profile_values! {
     classic_hover: bool,
     classic_tab_switch: bool,
     classic_colors: FileColors,
+    classic_age_palette: AgePalette,
     classic_tone: PaneTone,
     theme: ThemeMode,
     dark_shade: DarkShade,
@@ -297,6 +334,31 @@ mod tests {
     use super::*;
     use crate::layout::{self, Region};
     use crate::settings::{NavPlace, export_json, parse_export};
+
+    #[test]
+    fn classic_age_palette_round_trips_and_preserves_existing_choices() {
+        let mut s: Settings = serde_json::from_str(r#"{"classic_colors":"off"}"#).unwrap();
+        assert_eq!(s.classic_colors, FileColors::Off);
+        assert_eq!(s.classic_age_palette, AgePalette::GREEN);
+        s.select_layout_profile(LayoutProfile::Classic);
+        assert_eq!(s.classic_colors, FileColors::Off);
+        let custom = AgePalette([0x123456, 0xabcdef]);
+        s.classic_age_palette = custom;
+        s.select_layout_profile(LayoutProfile::Arke);
+        assert_eq!(s.classic_age_palette, AgePalette::GREEN);
+        let mut restored: Settings =
+            serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        restored.select_layout_profile(LayoutProfile::Classic);
+        assert_eq!(restored.classic_age_palette, custom);
+        assert_eq!(restored.classic_colors, FileColors::Off);
+        assert_eq!(
+            Settings::fresh_profile().classic_colors,
+            FileColors::Modified
+        );
+        let malformed: Settings =
+            serde_json::from_str(r##"{"classic_age_palette":["oops","#112233"]}"##).unwrap();
+        assert_eq!(malformed.classic_age_palette.0, [0x5c9e1b, 0x112233]);
+    }
 
     #[test]
     fn old_settings_are_the_arke_profile_until_a_switch() {

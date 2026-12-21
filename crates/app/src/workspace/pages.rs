@@ -603,7 +603,9 @@ impl Workspace {
         }
         let explorer = view.read(cx);
         match explorer.display_path() {
-            Some(_) => format!("{} - {}", explorer.tab_title(), crate::build_info::NAME),
+            Some(path) => crate::xy_style::templates::title(path).unwrap_or_else(|| {
+                format!("{} - {}", explorer.tab_title(), crate::build_info::NAME)
+            }),
             None => crate::build_info::NAME.into(),
         }
     }

@@ -340,6 +340,8 @@ pub(crate) struct RecycleBin {
     /// A column divider being dragged: the column, where the pointer pressed and the column's
     /// width then.
     col_drag: Option<(crate::prefs::Col, Pixels, Pixels)>,
+    style: crate::xy_style::list::ListStyle,
+    list_focus: bool,
     ask: Option<Ask>,
     /// Empty or Restore all asked for from outside the page (the sidebar's row menu, #679) before
     /// the whole bin was listed: asked once it is, as the page's own buttons do.
@@ -616,6 +618,8 @@ impl RecycleBin {
             list_bounds: Rc::default(),
             row_pressed: false,
             col_drag: None,
+            style: Default::default(),
+            list_focus: false,
             ask: None,
             queued_ask: None,
             only_asks: false,
@@ -694,6 +698,10 @@ impl RecycleBin {
     fn line_h(&self) -> Pixels {
         if self.view == ViewMode::Icons {
             self.icons.tile().h
+        } else if theme::classic() {
+            (theme::h_row() + theme::scaled_px(self.style.row_delta as f32))
+                .max((theme::fs_list() * 1.45).ceil())
+                .max(theme::icon())
         } else {
             theme::h_row()
         }
@@ -1815,6 +1823,8 @@ impl Render for RecycleBin {
 
 impl RecycleBin {
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        self.style.sync(crate::xy_style::list::Place::Recycle);
+        self.list_focus = self.focus.is_focused(window);
         self.scale = window.scale_factor();
         // What the rows ask of the media cache this frame replaces what they asked before.
         if let Some(media) = &self.media {
@@ -1910,6 +1920,7 @@ impl RecycleBin {
             .flex_1()
             .min_h_0()
             .debug_selector(|| "recycle-list".to_owned())
+            .when_some(self.style.bg, |d, c| d.bg(c))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &MouseDownEvent, _, cx| {
@@ -2507,6 +2518,13 @@ impl RecycleBin {
                 let ix = self.item_at(row)?;
                 let item = self.items.get(ix)?;
                 let selected = self.selected.contains(&ix);
+                let cursor = self.cursor == Some(ix) && self.list_focus;
+                let ink = self.style.ink(selected, self.list_focus);
+                let sorted = |col| {
+                    self.style
+                        .sort
+                        .filter(|_| !selected && !cursor && col == self.sort.0)
+                };
                 let faded = cut.contains(item.now.as_str());
                 let image = images.get(row - first).cloned().flatten();
                 let deleted = self.deleted_text(item, full_dates);
@@ -2519,14 +2537,31 @@ impl RecycleBin {
                     .a11y_item(row, selected, self.cursor == Some(ix), label)
                     .relative()
                     .w_full()
-                    .h(theme::h_row())
+                    .h(self.line_h())
                     .px(theme::s_12())
                     .gap(theme::s_12())
                     .flex()
                     .items_center()
                     .rounded(theme::r_8())
+                    .when_some(self.style.stripe(row), |d, c| d.bg(c))
+                    .children(self.style.horizontal())
                     .when(selected, |d| d.bg(theme::selection()))
                     .when(!selected, |d| d.hover(|s| s.bg(theme::wash())))
+                    .when_some(ink, |d, c| d.text_color(c))
+                    .when(theme::classic(), |d| {
+                        d.child(
+                            self.style.wash(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .border_1()
+                                    .border_color(theme::clear()),
+                                selected,
+                                cursor,
+                                self.list_focus,
+                            ),
+                        )
+                    })
                     .when(faded, |d| d.opacity(0.5))
                     .children(self.cursor_probe(ix))
                     .child(entry_visual(
@@ -2541,6 +2576,8 @@ impl RecycleBin {
                             .flex_1()
                             .min_w_0()
                             .truncate()
+                            .when(self.style.name.middle, |d| d.text_ellipsis_middle())
+                            .when_some(sorted(Column::Name), |d, c| d.bg(c))
                             .child(SharedString::from(item.name.clone())),
                     )
                     .when(wide, |d| {
@@ -2551,13 +2588,17 @@ impl RecycleBin {
                                 crate::prefs::Col::Location,
                             ))
                             .text_color(theme::text_muted())
+                            .when_some(sorted(Column::From), |d, c| d.bg(c))
+                            .when_some(ink, |d, c| d.text_color(c))
                             .child(SharedString::from(item.from.display().to_string())),
                         )
                     })
                     .child(
                         // The file list's date cell: one line, ending in "…" when the column is
                         // narrower than the date (#1304: it wrapped to two lines).
-                        crate::explorer::date_cell(deleted.into(), crate::prefs::modified_width()),
+                        crate::explorer::date_cell(deleted.into(), crate::prefs::modified_width())
+                            .when_some(sorted(Column::Deleted), |d, c| d.bg(c))
+                            .when_some(ink, |d, c| d.text_color(c)),
                     )
                     .child(
                         div()
@@ -2566,6 +2607,8 @@ impl RecycleBin {
                             .flex()
                             .justify_end()
                             .text_color(theme::text_muted())
+                            .when_some(sorted(Column::Size), |d, c| d.bg(c))
+                            .when_some(ink, |d, c| d.text_color(c))
                             .child(size),
                     );
                 Some(

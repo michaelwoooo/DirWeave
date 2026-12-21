@@ -160,6 +160,7 @@ mod video_host;
 mod whats_new;
 mod window_place;
 mod workspace;
+mod xy_style;
 
 #[cfg(test)]
 mod tests;

@@ -108,7 +108,11 @@ enum Node {
     /// Into `folder` under its own name, which nothing there has.
     Free { source: PathBuf, folder: PathBuf },
     /// A copy into its own folder, beside itself.
-    Duplicate { source: PathBuf, folder: PathBuf },
+    Duplicate {
+        source: PathBuf,
+        folder: PathBuf,
+        is_dir: bool,
+    },
     /// Its name is taken in `folder`: conflict `ix`, settled by the user's choice.
     Asked { ix: usize, folder: PathBuf },
     /// A folder that meets a folder of its name: its items go into that folder.
@@ -362,6 +366,7 @@ pub(crate) fn scan(fs: &dyn Fs, op: &FileOp, cancel: &AtomicBool) -> Option<Scan
                 nodes.push(Node::Duplicate {
                     source: source.clone(),
                     folder: dest.clone(),
+                    is_dir: there.get(&name).is_some_and(|entry| entry.is_dir_like()),
                 });
             }
             continue;
@@ -426,6 +431,7 @@ pub(crate) fn settle(scan: &Scan, choices: &[Choice]) -> Option<SettledOp> {
     let mut settling = Settling {
         scan,
         choices,
+        style: crate::xy_style::current(),
         is_move: matches!(scan.op, FileOp::Move { .. }),
         taken: scan.taken.clone(),
         items: Vec::new(),
@@ -466,6 +472,7 @@ pub(crate) fn settle(scan: &Scan, choices: &[Choice]) -> Option<SettledOp> {
 struct Settling<'a> {
     scan: &'a Scan,
     choices: &'a [Choice],
+    style: Arc<crate::xy_style::Style>,
     is_move: bool,
     taken: HashMap<String, HashSet<String>>,
     items: Vec<Placed>,
@@ -487,8 +494,29 @@ impl<'a> Settling<'a> {
                 self.items.push(placed(source, folder, Landing::Free));
                 Some(source.as_path())
             }
-            Node::Duplicate { source, folder } => {
-                self.items.push(placed(source, folder, Landing::Duplicate));
+            Node::Duplicate {
+                source,
+                folder,
+                is_dir,
+            } => {
+                let names = self.taken.entry(path_key(folder)).or_default();
+                let landing = source
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|name| {
+                        crate::xy_style::templates::collision(
+                            &self.style,
+                            name,
+                            *is_dir,
+                            true,
+                            names,
+                        )
+                    })
+                    .map_or(Landing::Duplicate, |free| {
+                        names.insert(free.to_lowercase());
+                        Landing::Renamed(free)
+                    });
+                self.items.push(placed(source, folder, landing));
                 Some(source.as_path())
             }
             Node::Asked { ix, folder } => {
@@ -505,8 +533,16 @@ impl<'a> Settling<'a> {
                     Choice::Skip => return None,
                     Choice::KeepBoth => {
                         let names = self.taken.entry(path_key(folder)).or_default();
-                        let free =
-                            crate::remote_shell::free_name(&name, conflict.incoming.is_dir, names);
+                        let free = crate::xy_style::templates::collision(
+                            &self.style,
+                            &name,
+                            conflict.incoming.is_dir,
+                            !self.is_move,
+                            names,
+                        )
+                        .unwrap_or_else(|| {
+                            crate::remote_shell::free_name(&name, conflict.incoming.is_dir, names)
+                        });
                         names.insert(free.to_lowercase());
                         self.items
                             .push(placed(source, folder, Landing::Renamed(free)));

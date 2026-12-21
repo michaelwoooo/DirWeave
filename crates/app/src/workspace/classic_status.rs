@@ -67,60 +67,68 @@ impl Workspace {
                 .h(theme::s_16())
                 .bg(theme::line_strong())
         };
+        let row = row
+            .flex()
+            .flex_none()
+            .w_full()
+            .h(theme::s_24())
+            .items_center()
+            .overflow_hidden()
+            .gap(theme::s_8())
+            .px(theme::s_8())
+            .border_t_1()
+            .border_color(theme::line_strong())
+            .bg(theme::frame_solid())
+            .text_size(theme::fs_12())
+            .text_color(theme::text());
+        if selection.is_empty() {
+            return Some(
+                row.child(div().flex_1().min_w_0().child(count))
+                    .children(calculate)
+                    .into_any_element(),
+            );
+        }
         Some(
-            row.flex()
-                .flex_none()
-                .w_full()
-                .h(theme::s_24())
-                .items_center()
-                .overflow_hidden()
-                .gap(theme::s_8())
-                .px(theme::s_8())
-                .border_t_1()
-                .border_color(theme::line_strong())
-                .bg(theme::frame_solid())
-                .text_size(theme::fs_12())
-                .text_color(theme::text())
-                .child(
-                    div()
-                        .flex()
-                        .min_w(theme::scaled_px(100.))
-                        .max_w(relative(0.30))
-                        .child(count),
-                )
-                .child(divider())
-                .child(
-                    div()
-                        .flex()
-                        .flex_1()
-                        .min_w_0()
-                        .items_center()
-                        .gap(theme::s_8())
-                        .overflow_hidden()
-                        .child(
-                            div()
-                                .id("classic-status-selection")
-                                .debug_selector(|| "classic-status-selection".to_owned())
-                                .min_w_0()
-                                .truncate()
-                                .tooltip(super::tooltip(selection.clone()))
-                                .child(selection),
-                        )
-                        .children(calculate),
-                )
-                .when_some(drive, |d, drive| {
-                    d.child(divider()).child(
+            row.child(
+                div()
+                    .flex()
+                    .min_w(theme::scaled_px(100.))
+                    .max_w(relative(0.30))
+                    .child(count),
+            )
+            .child(divider())
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .min_w_0()
+                    .items_center()
+                    .gap(theme::s_8())
+                    .overflow_hidden()
+                    .child(
                         div()
-                            .id("classic-status-drive")
-                            .debug_selector(|| "classic-status-drive".to_owned())
+                            .id("classic-status-selection")
+                            .debug_selector(|| "classic-status-selection".to_owned())
                             .min_w_0()
-                            .max_w(relative(0.42))
                             .truncate()
-                            .tooltip(super::tooltip(drive.clone()))
-                            .child(drive),
+                            .tooltip(super::tooltip(selection.clone()))
+                            .child(selection),
                     )
-                })
-                .into_any_element(),
+                    .children(calculate),
+            )
+            .when_some(drive, |d, drive| {
+                d.child(divider()).child(
+                    div()
+                        .id("classic-status-drive")
+                        .debug_selector(|| "classic-status-drive".to_owned())
+                        .min_w_0()
+                        .max_w(relative(0.42))
+                        .truncate()
+                        .tooltip(super::tooltip(drive.clone()))
+                        .child(drive),
+                )
+            })
+            .into_any_element(),
         )
     }
 }

@@ -4,7 +4,12 @@
 //! row, and every item hidden from the navigation group, the pane bar and the sidebar is listed
 //! with a "Show" button (nothing is listed while nothing is hidden).
 
-use gpui::{AnyElement, ClickEvent, Context, SharedString, Window, div, prelude::*};
+use std::borrow::Cow;
+
+use gpui::{
+    AnyElement, ClickEvent, Context, Entity, Focusable as _, SharedString, Subscription, Window,
+    div, prelude::*, rgb,
+};
 use rust_i18n::t;
 
 use super::rows::{set, sub_row, sub_row_with, title_inset, two_controls};
@@ -13,7 +18,10 @@ use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::components::Button;
 use crate::layout::{self, Area, Item};
-use crate::settings::{FileColors, LayoutProfile, PaneTone, Settings};
+use crate::settings::{
+    Accent, AgePalette, FileColors, LayoutProfile, PaneTone, Settings, SettingsStore,
+};
+use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 
 pub(super) fn profile(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
@@ -106,23 +114,178 @@ pub(super) fn classic_tab_switch(p: &Page<'_>, _: &mut Context<SettingsPanel>) -
     )
 }
 
+pub(super) fn file_color_options() -> [(FileColors, Cow<'static, str>); 4] {
+    [
+        (FileColors::Off, t!("onboarding.off")),
+        (FileColors::Types, t!("settings.classic_types")),
+        (FileColors::Modified, t!("settings.classic_modified")),
+        (FileColors::Highlight, t!("settings.classic_highlight")),
+    ]
+}
+
 pub(super) fn classic_colors(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
     sub_row_with(
         t!("settings.classic_colors"),
         None,
         super::rows::choice(
             "classic-colors",
-            &[
-                (FileColors::Off, t!("onboarding.off")),
-                (FileColors::Types, t!("settings.classic_types")),
-                (FileColors::Modified, t!("settings.classic_modified")),
-                (FileColors::Highlight, t!("settings.classic_highlight")),
-            ],
+            &file_color_options(),
             p.s.classic_colors,
             |s, v| s.classic_colors = v,
             p.ui,
         ),
     )
+}
+
+pub(super) fn palette_options(current: AgePalette) -> Vec<(AgePalette, Cow<'static, str>)> {
+    let mut options = vec![
+        (AgePalette::GREEN, t!("accent.green")),
+        (AgePalette::BLUE, t!("accent.blue")),
+        (AgePalette::PURPLE, t!("accent.purple")),
+        (AgePalette::AMBER, t!("accent.amber")),
+    ];
+    if !options.iter().any(|(pair, _)| *pair == current) {
+        options.push((current, t!("settings.custom")));
+    }
+    options
+}
+
+fn age_swatch(palette: AgePalette, i: usize, label: SharedString) -> gpui::Div {
+    div()
+        .px(theme::s_6())
+        .py(theme::s_2())
+        .text_size(theme::fs_12())
+        .bg(rgb(palette.0[i]))
+        .text_color(rgb(palette.ink(i)))
+        .child(label)
+}
+
+fn age_labels() -> [SharedString; 2] {
+    [t!("settings.age_recent"), t!("settings.age_earlier")].map(|s| s.into_owned().into())
+}
+
+pub(in crate::workspace) fn age_legend(s: &Settings) -> AnyElement {
+    div()
+        .debug_selector(|| "welcome-age-legend".to_owned())
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(theme::s_8())
+        .text_size(theme::fs_12())
+        .text_color(theme::text_muted())
+        .child(t!("settings.age_palette").into_owned())
+        .children(
+            age_labels()
+                .into_iter()
+                .enumerate()
+                .map(|(i, label)| age_swatch(s.classic_age_palette, i, label)),
+        )
+        .into_any_element()
+}
+
+pub(super) fn age_palette(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
+    let current = p.s.classic_age_palette;
+    let choice = super::rows::choice(
+        "classic-age-palette",
+        &palette_options(current),
+        current,
+        |s, v| s.classic_age_palette = v,
+        p.ui,
+    );
+    let editors = age_labels().into_iter().enumerate().map(|(i, label)| {
+        let field = crate::components::field(&p.panel.age_inputs[i], p.window, cx)
+            .debug_selector(move || ["age-recent-code", "age-earlier-code"][i].to_owned())
+            .w(theme::scaled_px(96.))
+            .h(theme::h_ctl_sm())
+            .text_size(theme::fs_12());
+        div()
+            .flex()
+            .items_center()
+            .gap(theme::s_6())
+            .child(age_swatch(current, i, label.clone()))
+            .when(crate::a11y::active(), |d| {
+                d.child(crate::a11y::label_scope(label))
+            })
+            .child(field)
+            .when(crate::a11y::active(), |d| {
+                d.child(crate::a11y::end_label_scope())
+            })
+    });
+    div()
+        .flex()
+        .flex_col()
+        .child(sub_row_with(
+            t!("settings.age_palette"),
+            Some(t!("settings.age_hint")),
+            choice,
+        ))
+        .child(
+            div()
+                .pl(title_inset())
+                .pr(theme::s_16())
+                .pb(theme::s_8())
+                .flex()
+                .flex_wrap()
+                .gap(theme::s_12())
+                .children(editors),
+        )
+        .into_any_element()
+}
+
+impl SettingsPanel {
+    pub(super) fn age_inputs(
+        settings: &Settings,
+        window: &mut Window,
+        subscriptions: &mut Vec<Subscription>,
+        cx: &mut Context<Self>,
+    ) -> [Entity<TextInput>; 2] {
+        std::array::from_fn(|i| {
+            let input = cx.new(|cx| {
+                let mut input = TextInput::new("#RRGGBB", cx).key_stop();
+                input.set_text(Accent::hex(settings.classic_age_palette.0[i]), cx);
+                input
+            });
+            subscriptions.push(cx.subscribe_in(
+                &input,
+                window,
+                move |this, input, event, window, cx| {
+                    let text = input.read(cx).committed_text();
+                    // A partial six-digit code must not apply as shorthand until Enter.
+                    if (*event == InputEvent::Confirm
+                        || (*event == InputEvent::Changed
+                            && text.trim().trim_start_matches('#').len() == 6))
+                        && let Some(color) = Accent::parse_hex(&text)
+                    {
+                        set(cx, |s| s.classic_age_palette.0[i] = color);
+                    }
+                    if matches!(event, InputEvent::Confirm | InputEvent::Cancel) {
+                        window.focus(&this.focus, cx);
+                    }
+                },
+            ));
+            subscriptions.push(
+                cx.on_blur(&input.focus_handle(cx), window, |this, window, cx| {
+                    this.sync_age_inputs(window, cx);
+                }),
+            );
+            input
+        })
+    }
+
+    pub(super) fn sync_age_inputs(&self, window: &Window, cx: &mut Context<Self>) {
+        let pair = SettingsStore::global(cx)
+            .read(cx)
+            .settings
+            .classic_age_palette;
+        for (input, color) in self.age_inputs.iter().zip(pair.0) {
+            if !input.focus_handle(cx).is_focused(window) {
+                let code = Accent::hex(color);
+                if input.read(cx).text() != code {
+                    input.update(cx, |input, cx| input.set_text(code, cx));
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn classic_tone(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {

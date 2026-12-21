@@ -172,6 +172,13 @@ fn fresh_dirweave_starts_classic_without_picking_a_layout(cx: &mut TestAppContex
     assert_eq!(settings(cx).layout_profiles.active, LayoutProfile::Classic);
     assert!(cx.debug_bounds("classic-welcome-heading").is_some());
     assert!(cx.debug_bounds("classic-caption").is_some());
+    assert!(cx.debug_bounds("welcome-age-legend").is_some());
+    change(cx, |s| s.classic_colors = crate::settings::FileColors::Off);
+    assert!(cx.debug_bounds("welcome-age-legend").is_none());
+    change(cx, |s| {
+        s.classic_colors = crate::settings::FileColors::Modified
+    });
+    assert!(cx.debug_bounds("welcome-age-legend").is_some());
     click(cx, "welcome-start");
     assert!(cx.debug_bounds("tab-strip-right").is_some());
     assert!(settings(cx).show_extensions && settings(cx).show_extension);

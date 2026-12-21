@@ -144,6 +144,7 @@ type NamePress = Box<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut App)>;
 /// Only the row's text (not the rest of Name, its badges or an inline editor) takes the
 /// click-to-rename listener and any file-type or modification-date colors.
 pub(super) struct RowName {
+    pub(super) style: crate::xy_style::list::NameStyle,
     pub(super) press: NamePress,
     pub(super) color: Option<(gpui::Hsla, Option<gpui::Hsla>)>,
 }
@@ -244,38 +245,74 @@ pub(super) fn name_cell(
                     .into_any_element(),
             }
         }
-        None => div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .child(
-                div()
-                    .debug_selector({
-                        let name = Arc::clone(&entry.name);
-                        move || format!("name:{name}")
-                    })
-                    .min_w_0()
-                    .truncate()
-                    .child(shown)
-                    .when_some(row, |d, row| {
-                        d.on_mouse_down(MouseButton::Left, row.press).when_some(
-                            row.color,
-                            |d, (ink, wash)| {
-                                #[cfg(test)]
-                                super::decor::drawn::mark(&entry.name, "classic color");
-                                d.text_color(ink).when_some(wash, |d, wash| {
-                                    #[cfg(test)]
-                                    super::decor::drawn::mark(&entry.name, "classic background");
-                                    d.bg(wash).when(wash.a >= 1., |d| {
-                                        d.line_height(box_h).px(theme::s_2()).mx(-theme::s_2())
-                                    })
-                                })
-                            },
-                        )
-                    }),
-            )
-            .into_any_element(),
+        None => name_label(entry, shown, row, box_h),
     }
+}
+
+fn name_label(
+    entry: &Entry,
+    shown: impl IntoElement,
+    row: Option<RowName>,
+    box_h: Pixels,
+) -> AnyElement {
+    let mut label = div()
+        .debug_selector({
+            let name = Arc::clone(&entry.name);
+            move || format!("name:{name}")
+        })
+        .min_w_0()
+        .truncate()
+        .child(shown);
+    let slot = div().flex_1().min_w_0().flex();
+    if let Some(row) = row {
+        label = label
+            .on_mouse_down(MouseButton::Left, row.press)
+            .when(row.style.middle, |d| d.text_ellipsis_middle());
+        if let Some((ink, wash)) = row.color {
+            #[cfg(test)]
+            super::decor::drawn::mark(&entry.name, "classic color");
+            label = label.text_color(ink);
+            if let Some(wash) = wash {
+                #[cfg(test)]
+                super::decor::drawn::mark(&entry.name, "classic background");
+                if wash.a >= 1. || row.style.full {
+                    // The extra color must neither take width from the name nor accept rename clicks.
+                    let left = theme::scaled_px(3.);
+                    let background = div()
+                        .debug_selector({
+                            let name = Arc::clone(&entry.name);
+                            move || format!("name-background:{name}")
+                        })
+                        .absolute()
+                        .left(-left)
+                        .right(if row.style.full {
+                            px(0.)
+                        } else {
+                            -theme::scaled_px(14.)
+                        })
+                        .top_0()
+                        .bottom_0()
+                        .map(|d| row.style.background(d, wash));
+                    return slot
+                        .ml(-left)
+                        .pl(left)
+                        .overflow_hidden()
+                        .child(
+                            div()
+                                .relative()
+                                .min_w_0()
+                                .flex()
+                                .when(row.style.full, |d| d.flex_1())
+                                .child(background)
+                                .child(label.line_height(box_h)),
+                        )
+                        .into_any_element();
+                }
+                label = row.style.background(label, wash);
+            }
+        }
+    }
+    slot.child(label).into_any_element()
 }
 
 /// Why the typed name can't be used, right under the rename box like Explorer's balloon. Deferred
@@ -779,12 +816,15 @@ pub(in crate::explorer) fn size_cell(
     entry: &Entry,
     folder: super::super::sizes::FolderSize,
     width: gpui::Pixels,
-) -> impl IntoElement {
-    let (text, subtle) = size_text(entry, folder);
+    fallback: &SharedString,
+) -> gpui::Div {
+    let (text, subtle) = size_text(entry, folder, fallback);
     div()
         .debug_selector(|| format!("size:{}:{text}", entry.name))
         .w(width)
         .flex_none()
+        .overflow_hidden()
+        .whitespace_nowrap()
         .flex()
         .justify_end()
         .text_color(if subtle {
@@ -799,16 +839,17 @@ pub(in crate::explorer) fn size_cell(
 pub(in crate::explorer) fn size_text(
     entry: &Entry,
     folder: super::super::sizes::FolderSize,
-) -> (String, bool) {
+    fallback: &SharedString,
+) -> (SharedString, bool) {
     use super::super::sizes::FolderSize;
     if entry.is_dir_like() {
         match folder {
-            FolderSize::Known { bytes, fresh } => (format_size_column(bytes), !fresh),
-            FolderSize::Computing => ("…".to_owned(), true),
-            FolderSize::Unknown => (String::new(), false),
+            FolderSize::Known { bytes, fresh } => (format_size_column(bytes).into(), !fresh),
+            FolderSize::Computing => ("…".into(), true),
+            FolderSize::Unknown => (fallback.clone(), false),
         }
     } else {
-        (format_size_column(entry.size), false)
+        (format_size_column(entry.size).into(), false)
     }
 }
 

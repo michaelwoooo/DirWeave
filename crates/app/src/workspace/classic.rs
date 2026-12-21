@@ -19,6 +19,24 @@ use crate::theme;
 
 const DECK: &str = "classic_deck";
 
+/// Imported tabs keep their side, not the other window's selection, split or divider.
+pub(super) fn append_window_tabs(front: &mut crate::settings::Session, tabs: Vec<SessionTab>) {
+    let layout = front
+        .tabs
+        .iter()
+        .find_map(|t| t.other.get(DECK)?.as_u64())
+        .map(|marker| marker & !3);
+    for mut tab in tabs {
+        if let Some(layout) = layout {
+            let side = tab.other.get(DECK).and_then(|v| v.as_u64()).unwrap_or(0) & 1;
+            tab.other.insert(DECK.to_owned(), (layout | side).into());
+        } else {
+            tab.other.remove(DECK);
+        }
+        front.tabs.push(tab);
+    }
+}
+
 pub(super) struct Decks {
     enabled: Option<bool>,
     show_strips: bool,
@@ -242,17 +260,25 @@ impl Workspace {
         shown: usize,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let accent = (ix == shown).then(|| {
-            let tab = &self.tabs[ix];
-            let right = if tab.is_split() {
-                tab.active_pane == 1
-            } else {
-                tab.classic_right
-            };
-            crate::prefs::classic_pane_color(ix == self.active, right)
-        });
+        let tab = &self.tabs[ix];
+        let right = if tab.is_split() {
+            tab.active_pane == 1
+        } else {
+            tab.classic_right
+        };
+        let accent =
+            (ix == shown).then(|| crate::prefs::classic_pane_color(ix == self.active, right));
         self.sidebar.update(cx, |sidebar, cx| {
-            sidebar.tab_row(ix, true, Some(tabstrip::ClassicTab { accent }), cx)
+            sidebar.tab_row(
+                ix,
+                true,
+                Some(tabstrip::ClassicTab {
+                    accent,
+                    right,
+                    focused: ix == self.active,
+                }),
+                cx,
+            )
         })
     }
 
@@ -327,8 +353,9 @@ impl Workspace {
             .w_full()
             .pl(theme::s_4())
             .gap(theme::s_4())
-            .h(theme::h_bar())
-            .text_size(theme::fs_13())
+            .h(theme::h_bar().max(theme::fs_controls(theme::fs_13()) * 1.45))
+            .font_family(theme::controls_font())
+            .text_size(theme::fs_controls(theme::fs_13()))
             .bg(theme::list_paper(false))
             .children(self.strip_leave_watch(Some(side), cx))
             .children(crate::explorer::edge_scroller(

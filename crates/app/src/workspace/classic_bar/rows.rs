@@ -176,6 +176,10 @@ impl Workspace {
     }
 }
 
+fn menu_height() -> Pixels {
+    theme::h_ctl_xs().max(theme::fs_controls(theme::fs_14()) * 1.45)
+}
+
 impl Bar {
     pub(super) fn arrange(
         &mut self,
@@ -233,7 +237,7 @@ impl Bar {
         let headings = (self.headings > 0).then(|| {
             row("classic-menu")
                 .role(gpui::Role::MenuBar)
-                .h(theme::h_ctl_xs())
+                .h(menu_height())
                 .children(
                     (0..self.headings).map(|ix| self.button(ix, workspace, split, window, cx)),
                 )
@@ -268,6 +272,8 @@ impl Bar {
         Some(
             div()
                 .id("classic-command-rows")
+                .font_family(theme::controls_font())
+                .text_size(theme::fs_controls(theme::fs_14()))
                 .flex()
                 .flex_col()
                 .flex_none()
@@ -422,7 +428,7 @@ impl Bar {
                 .child(crate::assets::tinted(action.icon(), theme::icon(), color));
         }
         let height = if title {
-            theme::h_ctl_xs()
+            menu_height()
         } else {
             theme::h_ctl_xs() + theme::s_2()
         };
@@ -492,7 +498,7 @@ impl Popup {
                         .flex()
                         .items_center()
                         .gap(theme::s_6())
-                        .h(theme::h_ctl_xs())
+                        .h(menu_height())
                         .px(theme::s_6())
                         .whitespace_nowrap()
                         .when(!enabled, |d| d.text_color(theme::text_disabled()))
@@ -526,7 +532,7 @@ impl Popup {
                         .children(action.key(cx).map(|key| {
                             div()
                                 .flex_none()
-                                .text_size(theme::fs_12())
+                                .text_size(theme::fs_controls(theme::fs_12()))
                                 .text_color(theme::text_muted())
                                 .child(key)
                         }));

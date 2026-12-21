@@ -24,6 +24,8 @@ pub(in crate::explorer) struct NameText {
     name: SharedString,
     found: Vec<Range<usize>>,
     wash: gpui::Rgba,
+    mark_ink: Option<gpui::Rgba>,
+    light_suffix: Option<usize>,
 }
 
 impl NameText {
@@ -33,7 +35,19 @@ impl NameText {
         found: Vec<Range<usize>>,
         wash: gpui::Rgba,
     ) -> Self {
-        Self { name, found, wash }
+        Self {
+            name,
+            found,
+            wash,
+            mark_ink: None,
+            light_suffix: None,
+        }
+    }
+
+    pub(super) fn styled(mut self, mark: Option<gpui::Rgba>, suffix: Option<usize>) -> Self {
+        self.mark_ink = mark;
+        self.light_suffix = suffix;
+        self
     }
 
     /// Paints the marks under the text laid out as `layout`.
@@ -109,7 +123,36 @@ impl Element for NameText {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, TextLayout) {
-        self.name.request_layout(id, inspector_id, window, cx)
+        let text = if let Some(color) = self.mark_ink.filter(|_| !self.found.is_empty()) {
+            gpui::StyledText::new(self.name.clone()).with_default_highlights(
+                &window.text_style(),
+                self.found.iter().cloned().map(|range| {
+                    (
+                        range,
+                        gpui::HighlightStyle {
+                            color: Some(color.into()),
+                            ..Default::default()
+                        },
+                    )
+                }),
+            )
+        } else if let Some(start) = self.light_suffix.filter(|_| self.found.is_empty()) {
+            gpui::StyledText::new(self.name.clone()).with_default_highlights(
+                &window.text_style(),
+                [(
+                    start..self.name.len(),
+                    gpui::HighlightStyle {
+                        fade_out: Some(0.35),
+                        ..Default::default()
+                    },
+                )],
+            )
+        } else {
+            return self.name.request_layout(id, inspector_id, window, cx);
+        };
+        let mut text = text;
+        let (layout, ()) = text.request_layout(id, inspector_id, window, cx);
+        (layout, text.layout().clone())
     }
 
     fn prepaint(

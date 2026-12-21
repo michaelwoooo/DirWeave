@@ -420,8 +420,8 @@ impl Hover {
                         .p(theme::s_12())
                         .pr(theme::s_20())
                         .font_family(theme::mono_font())
-                        .text_size(theme::fs_13())
-                        .line_height(theme::scaled_px(18.))
+                        .text_size(theme::fs_code(theme::fs_13()))
+                        .line_height(theme::fs_code(theme::fs_13()) * (18. / 13.))
                         .child(
                             div()
                                 .debug_selector(|| "hover-document".into())

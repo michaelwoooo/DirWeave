@@ -3,7 +3,8 @@
 //!
 //! - Indexes local fixed drives (no network or removable drives), stored at
 //!   `%LOCALAPPDATA%\Arke\index.bin`.
-//! - The walk runs on a background thread at lowest I/O priority (`THREAD_MODE_BACKGROUND_BEGIN`).
+//! - On Windows, use a running Everything for covered local volumes when enabled.
+//!   Other volumes stay on the native background index.
 //!   A hard disk is walked by one thread, depth first, one partition after the other
 //!   ([`root_drives`], #1329).
 //! - Core logic is in `arke_core::index_service`; this module handles toggling, status and
@@ -89,8 +90,83 @@ static NET_SERVICES: parking_lot::RwLock<Vec<Arc<IndexService>>> =
 
 /// The local drives' index service, for searches on background threads (see [`indexed_tree`]).
 /// Weak: turning global search off drops the service, and with it this.
-static LOCAL_SERVICE: parking_lot::RwLock<Weak<IndexService>> =
-    parking_lot::RwLock::new(Weak::new());
+static LOCAL_SERVICE: parking_lot::RwLock<Weak<LocalIndex>> = parking_lot::RwLock::new(Weak::new());
+
+/// Keep the query backend and its scope together across settings changes. A disk belongs
+/// to exactly one backend; network indexes are never handed to Everything.
+pub(crate) struct LocalIndex {
+    native: Option<Arc<IndexService>>,
+    #[cfg(windows)]
+    fast: Option<crate::platform::everything::Source>,
+    changes: flume::Sender<LocalChange>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LocalChange {
+    Progress,
+    Rediscover,
+    Fallback,
+}
+
+impl LocalIndex {
+    fn status(&self) -> IndexStatus {
+        let status = self.native.as_ref().map_or_else(
+            || IndexStatus {
+                count: Some(0),
+                ..Default::default()
+            },
+            |s| s.status(),
+        );
+        #[cfg(windows)]
+        if let Some(fast) = &self.fast {
+            return IndexStatus {
+                count: Some(fast.count + status.count.unwrap_or(0)),
+                live: self.native.is_none() || status.live,
+                ..status
+            };
+        }
+        status
+    }
+
+    fn accelerated(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.fast.is_some()
+        }
+        #[cfg(not(windows))]
+        {
+            false
+        }
+    }
+
+    pub(crate) fn search(
+        &self,
+        text: &str,
+        clock: iq::Clock,
+        names: NameMatch,
+        limit: usize,
+        hidden: bool,
+        cancel: &AtomicBool,
+    ) -> Option<Vec<IndexHit>> {
+        let hits = match &self.native {
+            Some(s) => s.search_until(text, clock, names, limit, hidden, cancel)?,
+            None => Vec::new(),
+        };
+        #[cfg(windows)]
+        if let Some(fast) = &self.fast {
+            let q = iq::Query {
+                names,
+                ..iq::Query::parse(text, clock)
+            };
+            let result = fast.search(&q, hits, limit, hidden, cancel);
+            if result.is_none() && !cancel.load(Ordering::Relaxed) {
+                let _ = self.changes.send(LocalChange::Fallback);
+            }
+            return result;
+        }
+        Some(hits)
+    }
+}
 
 /// Everything below `dir` from the index of the drive or network location it is in, handed to
 /// `found` as found, so a search there doesn't walk all of it (#563); `None` when no current
@@ -102,7 +178,12 @@ pub(crate) fn indexed_tree(
     found: &mut ItemSink<'_>,
 ) -> Option<arke_core::index::IndexedTree> {
     let mut services = NET_SERVICES.read().clone();
-    services.extend(LOCAL_SERVICE.read().upgrade());
+    services.extend(
+        LOCAL_SERVICE
+            .read()
+            .upgrade()
+            .and_then(|s| s.native.clone()),
+    );
     let mut handed = false;
     for service in services {
         let tree = service.items_under(dir, show_hidden, cancel, &mut |rel, entry| {
@@ -143,7 +224,8 @@ pub(crate) struct GlobalSearch {
     roots: Roots,
     cache: Option<PathBuf>,
     enabled: bool,
-    service: Option<Arc<IndexService>>,
+    prefer_everything: bool,
+    service: Option<Arc<LocalIndex>>,
     pub(crate) status: IndexStatus,
     /// Whether the background service is installed (`None`: not asked yet, or a system without
     /// one)
@@ -199,6 +281,7 @@ impl GlobalSearch {
                 roots,
                 cache,
                 enabled: false,
+                prefer_everything: settings.read(cx).settings.search_everything,
                 service: None,
                 status: IndexStatus::default(),
                 service_installed: None,
@@ -222,7 +305,9 @@ impl GlobalSearch {
     fn save_before_quit(&mut self, cx: &mut Context<Self>) -> impl Future<Output = ()> + use<> {
         let services: Vec<Arc<IndexService>> = self
             .service
-            .iter()
+            .as_ref()
+            .and_then(|s| s.native.as_ref())
+            .into_iter()
             .chain(self.net.iter().filter_map(|n| n.service.as_ref()))
             .cloned()
             .collect();
@@ -280,10 +365,15 @@ impl GlobalSearch {
         } else {
             Vec::new()
         };
-        let same_drives = skip == self.skip_build_dirs && scope.0 == self.skipped_drives;
+        let same_drives = skip == self.skip_build_dirs
+            && scope.0 == self.skipped_drives
+            && settings.search_everything == self.prefer_everything;
+        self.prefer_everything = settings.search_everything;
         if same_drives
             && scope.1 != self.excluded
-            && let Some(service) = &self.service
+            && let Some(local) = &self.service
+            && !local.accelerated()
+            && let Some(service) = &local.native
         {
             // Only the folders left out: the index keeps answering while it is built without
             // them, and Settings keeps its list of the busiest folders.
@@ -295,11 +385,13 @@ impl GlobalSearch {
             self.skip_build_dirs = skip;
             (self.skipped_drives, self.excluded) = scope;
             self.net.clear();
-            if self.enabled {
+            if self.enabled && want {
                 self.service = None;
                 self.worker = None;
                 self.status = IndexStatus::default();
+                self.publish_services();
                 self.start(cx);
+                cx.notify();
             }
         }
         self.sync_net(&want_net, cx);
@@ -319,6 +411,20 @@ impl GlobalSearch {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
+        self.start_local(self.prefer_everything, cx);
+    }
+
+    pub(crate) fn everything_active(&self) -> bool {
+        self.service.as_ref().is_some_and(|s| s.accelerated())
+    }
+
+    pub(crate) fn local_index(cx: &App) -> Option<Arc<LocalIndex>> {
+        Self::global(cx).and_then(|g| g.read(cx).service.clone())
+    }
+
+    fn start_local(&mut self, prefer: bool, cx: &mut Context<Self>) {
+        #[cfg(not(windows))]
+        let _ = prefer;
         let fs = Arc::clone(&self.fs);
         let shell = Arc::clone(&self.shell);
         let roots = self.roots.clone();
@@ -327,9 +433,8 @@ impl GlobalSearch {
         let skipped_drives = self.skipped_drives.clone();
         let excluded = self.excluded.clone();
         let cache = self.cache.clone();
-        let (changed_tx, changed_rx) = flume::unbounded::<()>();
-        let (service_tx, service_rx) =
-            flume::bounded::<(Arc<IndexService>, bool, Option<String>)>(1);
+        let (changed_tx, changed_rx) = flume::unbounded::<LocalChange>();
+        let (service_tx, service_rx) = flume::bounded::<(Arc<LocalIndex>, bool, Option<String>)>(1);
         crate::explorer::spawn_thread("index-roots", move || {
             // The background service only applies to real drives, not the fake ones in tests.
             let installed = matches!(roots, Roots::LocalDrives)
@@ -342,6 +447,38 @@ impl GlobalSearch {
                 Roots::LocalDrives => local_drives(shell.as_ref()),
             };
             let roots = without_skipped(roots, &skipped_drives);
+            #[cfg(windows)]
+            let fast = (prefer && real && cfg!(feature = "standalone"))
+                .then(|| {
+                    crate::platform::everything::Source::detect(
+                        &roots,
+                        arke_core::index::BuildRules {
+                            skip_build_dirs,
+                            excluded: excluded.clone(),
+                            max_items: None,
+                        },
+                    )
+                })
+                .flatten();
+            #[cfg(windows)]
+            let (roots, cache) = if let Some(ref provider) = fast {
+                let remaining: Vec<_> = roots
+                    .into_iter()
+                    .filter(|r| !provider.roots.contains(r))
+                    .collect();
+                log::info!(
+                    "global search: Everything covers {} drives ({} items), native: {}",
+                    provider.roots.len(),
+                    provider.count,
+                    remaining.len()
+                );
+                (
+                    remaining,
+                    cache.map(|p| p.with_file_name("index-local-extra.bin")),
+                )
+            } else {
+                (roots, cache)
+            };
             log::info!("global search index roots: {roots:?}");
             // Only real drives are asked about their disks; the fake ones in tests have none.
             let drives = if real {
@@ -362,10 +499,21 @@ impl GlobalSearch {
                 skip_build_dirs,
                 excluded,
             );
-            let service = IndexService::start(fs, options, move || {
-                let _ = changed_tx.send(());
+            if service_tx.is_disconnected() {
+                return;
+            }
+            let changes = changed_tx.clone();
+            let native = (!options.roots.is_empty()).then(|| {
+                Arc::new(IndexService::start(fs, options, move || {
+                    let _ = changed_tx.send(LocalChange::Progress);
+                }))
             });
-            // Receiver already gone (turned off again): the service drops here and stops.
+            let service = LocalIndex {
+                native,
+                changes,
+                #[cfg(windows)]
+                fast,
+            };
             let _ = service_tx.send((Arc::new(service), installed, outdated));
         });
         self.worker = Some(cx.spawn(async move |this, cx| {
@@ -384,9 +532,29 @@ impl GlobalSearch {
             if stored.is_err() {
                 return;
             }
-            // The service notifies on status changes, and periodically while building.
-            while changed_rx.recv_async().await.is_ok() {
-                while changed_rx.try_recv().is_ok() {}
+            while let Ok(change) = changed_rx.recv_async().await {
+                let action = changed_rx.try_iter().fold(change, |a, b| match (a, b) {
+                    (LocalChange::Fallback, _) | (_, LocalChange::Fallback) => {
+                        LocalChange::Fallback
+                    }
+                    (LocalChange::Rediscover, _) | (_, LocalChange::Rediscover) => {
+                        LocalChange::Rediscover
+                    }
+                    _ => LocalChange::Progress,
+                });
+                if action != LocalChange::Progress {
+                    let _ = this.update(cx, |g, cx| {
+                        g.service = None;
+                        g.refresh_status(cx);
+                        if g.enabled {
+                            g.start_local(
+                                action == LocalChange::Rediscover && g.prefer_everything,
+                                cx,
+                            );
+                        }
+                    });
+                    return;
+                }
                 if this.update(cx, Self::refresh_status).is_err() {
                     return;
                 }
@@ -610,7 +778,7 @@ impl GlobalSearch {
     /// The local drives' index service, for folder sizes (it answers only for volumes it follows
     /// live through the change journal).
     pub(crate) fn local_service(cx: &App) -> Option<Arc<IndexService>> {
-        Self::global(cx).and_then(|g| g.read(cx).service.clone())
+        Self::local_index(cx).and_then(|s| s.native.clone())
     }
 
     /// Query in the background; `None` when there's no index yet. Names that match as typed
@@ -721,7 +889,11 @@ impl GlobalSearch {
     /// Rewalk everything ("Rebuild").
     pub(crate) fn rebuild(&self) {
         if let Some(service) = &self.service {
-            service.rebuild();
+            if service.accelerated() {
+                let _ = service.changes.send(LocalChange::Rediscover);
+            } else if let Some(native) = &service.native {
+                native.rebuild();
+            }
         }
     }
 
@@ -729,7 +901,11 @@ impl GlobalSearch {
     /// now. Looks in the background.
     pub(crate) fn drives_changed(&self) {
         if let Some(service) = &self.service {
-            service.drives_changed();
+            if service.accelerated() {
+                let _ = service.changes.send(LocalChange::Rediscover);
+            } else if let Some(native) = &service.native {
+                native.drives_changed();
+            }
         }
     }
 }
@@ -801,7 +977,7 @@ pub(crate) struct Found {
 /// What a query looks through: the local drives' index, the network locations', and what the
 /// user visits (for ranking).
 struct Indexes<'a> {
-    local: &'a IndexService,
+    local: &'a LocalIndex,
     net: &'a [Arc<IndexService>],
     history: Option<Arc<arke_core::frecency::FrecencySnapshot>>,
 }
@@ -826,7 +1002,7 @@ fn query_indexes(
     // Top hits from each index, merged and ordered by match quality, then by what the user opens
     // and where it is (`arke_core::rank`).
     let pass = |names: NameMatch| -> Option<Vec<IndexHit>> {
-        let mut hits = service.search_until(query, clock, names, limit, false, cancel)?;
+        let mut hits = service.search(query, clock, names, limit, false, cancel)?;
         for service in *net {
             hits.extend(service.search_until(query, clock, names, limit, false, cancel)?);
         }
@@ -836,7 +1012,9 @@ fn query_indexes(
         // Visited items the local index matched but didn't rank high enough to return. Not for
         // network locations: reading an item there can hang on a sleeping NAS.
         let extra = history.as_ref().map_or_else(Vec::new, |history| {
-            service.frecent_hits(query, clock, names, false, history, FRECENT_MAX)
+            service.native.as_ref().map_or_default(|s| {
+                s.frecent_hits(query, clock, names, false, history, FRECENT_MAX)
+            })
         });
         let parsed = iq::Query {
             names,

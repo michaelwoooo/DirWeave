@@ -46,6 +46,18 @@ impl Wildcard {
         Self { toks }
     }
 
+    /// Canonical spelling for external name indexes supporting Explorer wildcards.
+    pub fn pattern(&self) -> String {
+        self.toks
+            .iter()
+            .map(|t| match t {
+                Tok::Star => '*',
+                Tok::One => '?',
+                Tok::Lit(c) => *c,
+            })
+            .collect()
+    }
+
     /// Whether the whole of `name` matches.
     pub fn is_match(&self, name: &str) -> bool {
         let toks = &self.toks;

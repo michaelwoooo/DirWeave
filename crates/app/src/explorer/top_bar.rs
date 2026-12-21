@@ -498,11 +498,13 @@ impl Explorer {
             self.display_path().map_or_else(
                 || crate::build_info::NAME.to_owned(),
                 |path| {
-                    format!(
-                        "{} - {}",
-                        arke_core::path::shown_text(path),
-                        crate::build_info::NAME
-                    )
+                    crate::xy_style::templates::title(path).unwrap_or_else(|| {
+                        format!(
+                            "{} - {}",
+                            arke_core::path::shown_text(path),
+                            crate::build_info::NAME
+                        )
+                    })
                 },
             )
         });
@@ -636,7 +638,7 @@ impl Explorer {
             )
             .flex_1()
             .min_w_0()
-            .h(theme::h_ctl_md())
+            .h(theme::h_ctl_md().max(theme::fs_expression(theme::fs_14()) * 1.45))
             .border_color(if self.panel.focus.is_focused(window) {
                 theme::line_strong()
             } else {
@@ -656,6 +658,8 @@ impl Explorer {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
+                    .font_family(theme::expression_font())
+                    .text_size(theme::fs_expression(theme::fs_14()))
                     .child(self.filter_input.clone()),
             );
         div()

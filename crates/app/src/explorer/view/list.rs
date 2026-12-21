@@ -334,6 +334,10 @@ impl Explorer {
             focused,
             drop_ok.as_ref().map(Rc::clone),
         );
+        let wash = self
+            .details
+            .style
+            .wash(wash, is_selected, is_cursor, focused);
         // The row's wash draws the highlight of a folder or program row; a file inside an expanded
         // folder passes drops to that folder and isn't highlighted itself.
         let place = match program {
@@ -361,6 +365,9 @@ impl Explorer {
             .when(width.is_some() && theme::classic(), |d| {
                 d.text_size(theme::fs_list())
                     .line_height(gpui::relative(theme::LH_TIGHT))
+                    .when_some(self.details.style.stripe(ix), |d, c| d.bg(c))
+                    .children(self.sorted_column())
+                    .children(self.details.style.horizontal())
                     .children(self.row_dividers())
             })
             .child(wash)
@@ -505,7 +512,12 @@ impl Explorer {
         color: Option<(gpui::Hsla, Option<gpui::Hsla>)>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let style = &self.details.style;
         let row = RowName {
+            style: crate::xy_style::list::NameStyle {
+                middle: style.name.middle && decor.can_shorten_middle(),
+                ..style.name
+            },
             color,
             press: Box::new(cx.listener(move |this, _: &gpui::MouseDownEvent, _, _| {
                 this.on_name_pressed(ix);
@@ -520,7 +532,7 @@ impl Explorer {
             .child(name_cell(
                 entry,
                 rename_input,
-                decor.name_text(),
+                decor.list_name(entry, style),
                 RenamePlace::Row,
                 Some(row),
                 rename_box_h(self.row_height()),
@@ -542,6 +554,9 @@ impl Explorer {
             .map(|d| match self.measured.cols {
                 Some(c) => d
                     .w(c.name)
+                    .when(self.details.style.margin > 0, |d| {
+                        d.pr(self.name_margin().min(c.name))
+                    })
                     .flex_none()
                     .when(theme::classic(), |d| d.overflow_hidden()),
                 None => d.flex_1().min_w_0(),
@@ -567,6 +582,7 @@ impl Explorer {
         let single = self.selection.len() <= 1;
         let visible = names_in(&entries, range.clone());
         let flash = self.copy_flash_flags(&visible, cx);
+        let clipboard = self.copied_flags(&visible, cx);
         let images = self.media_for(&entries, range.clone(), false, cx);
         let marks = Marks {
             cut_off: tips,
@@ -596,8 +612,17 @@ impl Explorer {
                 let color = colors
                     .as_ref()
                     .filter(|_| !is_selected && !entry.dimmed() && rename_input.is_none())
-                    .and_then(|color| color(entry));
-                let is_cursor = cursor == Some(ix) && !(single && is_selected);
+                    .and_then(|color| color(entry, cx));
+                let style = &self.details.style;
+                let is_cursor = cursor == Some(ix) && (!(single && is_selected) || style.ring_on_single());
+                let ink = style.ink(is_selected, focused);
+                // A rule with a painted name badge may use white ink on white paper elsewhere.
+                let cell_ink = color.filter(|(_, bg)| !style.name_only && bg.is_none()).map(|c| c.0).or(ink);
+                let marked = decor.cut() || clipboard.as_ref().is_some_and(|marks| marks[k]);
+                let visual = decor.visual(entry, theme::icon(), theme::icon(), self.measured.ui_scale);
+                let visual = if marked && style.dim_icons {
+                    div().flex_none().opacity(0.5).child(visual).into_any_element()
+                } else { visual };
                 let check = self
                     .display
                     .show_checkboxes
@@ -613,6 +638,8 @@ impl Explorer {
                     })
                     .map(|row| self.tree_a11y(ix, entry, row, cx))
                     .map(|row| decor.dress(row))
+                    .when_some(ink.filter(|_| is_selected || !entry.dimmed()), |d,c| d.text_color(c))
+                    .when(marked && style.clipboard_bg && !is_selected, |d| d.bg(theme::signal_wash()))
                     // Just copied: a flash over the row's wash, under its content.
                     .children(copied.map(|serial| copy_flash(serial, false)))
                     .child(
@@ -621,19 +648,14 @@ impl Explorer {
                             .child(self.tree_lead(
                                 ix,
                                 entry,
-                                decor.visual(
-                                    entry,
-                                    theme::icon(),
-                                    theme::icon(),
-                                    self.measured.ui_scale,
-                                ),
+                                visual,
                                 cx,
                             ))
                             .child(self.name_column(ix, entry, rename_input, &decor, color, cx))
                             .map(|d| self.hover_zone(d, ix, entry, cx)),
                     )
                     .when(columns, |d| d.children(Self::column_row_tail(entry)))
-                    .when(cells, |d| d.children(self.detail_cells(entry, marks.words.as_ref())))
+                    .when(cells, |d| d.children(self.detail_cells(entry, marks.words.as_ref(), cell_ink)))
                     .children(ime_anchor)
                     .into_any_element()
             })
@@ -1606,7 +1628,10 @@ impl Explorer {
         let location = hit_location(base, hit);
         let is_selected = self.hit_selected(ix, hit);
         // As in a folder's rows: no ring when the cursor is the only selected item.
-        let is_cursor = cursor == Some(ix) && !(is_selected && self.search_selected_count() <= 1);
+        let style = &self.details.style;
+        let ink = style.ink(is_selected, focused);
+        let is_cursor = cursor == Some(ix)
+            && (!(is_selected && self.search_selected_count() <= 1) || style.ring_on_single());
         let check = self
             .display
             .show_checkboxes
@@ -1616,6 +1641,7 @@ impl Explorer {
                 self.row_a11y_label(&name, entry, Some((hit, location.as_str())))
             })
             .map(|row| decor.dress(row))
+            .when_some(ink.filter(|_| is_selected || !entry.dimmed()), |d,c| d.text_color(c))
             // The Name column, as wide as the header's. A content match shows its line
             // after the name.
             .child(
@@ -1645,7 +1671,8 @@ impl Explorer {
                                     })
                                     .min_w_0()
                                     .truncate()
-                                    .child(decor.name_text()),
+                                    .when(style.name.middle && decor.can_shorten_middle(), |d| d.text_ellipsis_middle())
+                                    .child(decor.list_name(entry, style)),
                             )
                             .children(hit.snippet.clone().map(|line| {
                                 div()
@@ -1661,31 +1688,33 @@ impl Explorer {
                     )
                     .map(|d| self.hover_zone(d, ix, entry, cx)),
             )
-            .child(Self::location_cell(ix, &hit.rel, location, cx))
+            .child(self.location_cell(ix, &hit.rel, location, cx).when_some(ink, |d,c| d.text_color(c)))
             .child(
                 date_cell(
                     self.date_text(entry.modified, true),
-                    crate::prefs::modified_width(),
+                    self.col_width(Col::Modified),
                 )
+                .when_some(ink, |d,c| d.text_color(c))
                 .debug_selector({
                     let rel = Arc::clone(&hit.rel);
                     move || format!("date:{rel}")
                 }),
             )
-            .child(size_cell(entry, self.hit_size(hit), crate::prefs::size_width()))
+            .child(size_cell(entry, self.hit_size(hit), self.col_width(Col::Size), &style.cell_size).when_some(ink, |d,c| d.text_color(c)))
             .into_any_element()
     }
 
     /// A search hit's Location. A double-click on it opens the folder with the hit selected
     /// (#398), so it looks like a link under the pointer, as the preview pane's Location does.
     fn location_cell(
+        &self,
         ix: usize,
         rel: &Arc<str>,
         location: String,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let rel = Arc::clone(rel);
-        location_box(crate::prefs::width(crate::prefs::Col::Location))
+        location_box(self.col_width(Col::Location))
             .debug_selector(move || format!("location:{rel}"))
             .text_size(theme::fs_column())
             .text_color(theme::column_ink())

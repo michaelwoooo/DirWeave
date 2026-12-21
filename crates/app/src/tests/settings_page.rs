@@ -59,6 +59,46 @@ fn accent_hex_field_applies_complete_codes(cx: &mut TestAppContext) {
     assert_eq!(input.update(cx, |i, _| i.text().to_string()), "#C2410C");
 }
 
+#[gpui::test]
+fn classic_age_palette_edits_two_codes_and_resets_the_pair(cx: &mut TestAppContext) {
+    use crate::settings::{AgePalette, LayoutProfile, SettingsStore};
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::new(FakeShell::default()), r"C:\o");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\o"));
+    let layout = |cx: &mut VisualTestContext, profile| {
+        cx.update(|_, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(|st| st.select_layout_profile(profile), cx)
+            });
+        });
+        cx.run_until_parked();
+    };
+    cx.simulate_resize(gpui::size(gpui::px(1400.), gpui::px(2400.)));
+    layout(cx, LayoutProfile::Classic);
+    cx.dispatch_action(crate::workspace::OpenSettings);
+    cx.run_until_parked();
+    settings_category(cx, &t!("settings.appearance"));
+    click_drawn(cx, "age-recent-code");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("#123");
+    cx.run_until_parked();
+    assert_eq!(settings(cx).classic_age_palette, AgePalette::GREEN);
+    cx.simulate_input("456");
+    cx.run_until_parked();
+    assert_eq!(settings(cx).classic_age_palette.0, [0x123456, 0x74c622]);
+    click_drawn(cx, "age-earlier-code");
+    cx.simulate_keystrokes("ctrl-a");
+    cx.simulate_input("#abc");
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert_eq!(settings(cx).classic_age_palette.0, [0x123456, 0xaabbcc]);
+    click_drawn(cx, "reset classic-age-palette");
+    assert_eq!(settings(cx).classic_age_palette, AgePalette::GREEN);
+    layout(cx, LayoutProfile::Arke);
+}
+
 /// #772: in a narrow window the categories are icons; resting the pointer on them opens their
 /// names over the page, as the collapsed sidebar opens over the content, and moving away closes
 /// them. A pass over them opens nothing, and a wide window has its names in the list.

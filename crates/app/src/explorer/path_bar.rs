@@ -90,11 +90,13 @@ fn crumb_size(current: bool) -> Pixels {
 }
 
 /// The neutral field's subtle arrows need stronger ink on the tinted strip.
-fn crumb_icon_ink() -> gpui::Rgba {
-    if theme::classic() {
-        crate::prefs::classic_pane_ink()
-    } else {
-        theme::text_subtle()
+impl Explorer {
+    fn crumb_icon_ink(&self) -> gpui::Rgba {
+        if theme::classic() {
+            crate::prefs::classic_pane_ink(!self.pane.split || self.pane.active, self.pane.right)
+        } else {
+            theme::text_subtle()
+        }
     }
 }
 
@@ -1220,8 +1222,8 @@ impl Explorer {
     }
 
     /// The › before the first segment: Home, Documents, the drives and network shares (#354).
-    fn roots_chevron(open: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        chevron("crumb-roots", open, t!("a11y.roots"))
+    fn roots_chevron(&self, open: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        chevron("crumb-roots", open, t!("a11y.roots"), self.crumb_icon_ink())
             .debug_selector(|| "crumb-roots".to_owned())
             .a11y_on_expand(crumb_roots(cx.entity().downgrade()))
             .on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
@@ -1235,8 +1237,13 @@ impl Explorer {
     }
 
     /// The › after the last segment: the subfolders of the folder shown.
-    fn tail_chevron(dir: PathBuf, open: bool, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        chevron_button("crumb-tail", open, Some(&dir))
+    fn tail_chevron(
+        &self,
+        dir: PathBuf,
+        open: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        chevron_button("crumb-tail", open, Some(&dir), self.crumb_icon_ink())
             .a11y_on_expand(crumb_folders(
                 cx.entity().downgrade(),
                 Some(dir.clone()),
@@ -1328,7 +1335,7 @@ impl Explorer {
                 }))
                 .px(theme::s_8())
                 .child(div().flex_1().min_w_0().child(self.path_bar.input.clone()))
-                .child(Self::recent_button(false, cx))
+                .child(self.recent_button(false, cx))
                 .into_any_element();
         }
         // On Home (#479) the bar reads "Home": no folder, so no levels, no trailing › and no
@@ -1347,7 +1354,7 @@ impl Explorer {
         // Leading ›: Home, Documents, the drives and network shares (left out while the bar is
         // shrunk).
         let lead = ((on_home || current_dir.is_some()) && !compact)
-            .then(|| Self::roots_chevron(open_menu == Some(Menu::Roots), cx));
+            .then(|| self.roots_chevron(open_menu == Some(Menu::Roots), cx));
         // Search results shown in place of the folder: a tag saying so takes the place of the
         // trailing › (#562), as File Explorer's address bar ends in "Search results in …".
         let search_tag = self
@@ -1358,7 +1365,7 @@ impl Explorer {
         let tail_open = open_menu == Some(Menu::Tail);
         let tail = current_dir
             .filter(|_| !compact && search_tag.is_none())
-            .map(|dir| Self::tail_chevron(dir, tail_open, cx));
+            .map(|dir| self.tail_chevron(dir, tail_open, cx));
         // Tabs in the title bar: the magnifier at the bar's end turns it into the search box.
         let magnifier =
             (self.display.search_in_path && !on_home).then(|| Self::path_search_magnifier(cx));
@@ -1408,7 +1415,7 @@ impl Explorer {
                     }),
             )
             .when(!compact, |bar| {
-                bar.child(Self::recent_button(open_menu == Some(Menu::Recent), cx))
+                bar.child(self.recent_button(open_menu == Some(Menu::Recent), cx))
             })
             .children(magnifier)
             .into_any_element()
@@ -1416,10 +1423,11 @@ impl Explorer {
 
     /// The button at the bar's end: the recent locations (Alt+Down, F4), its arrow turned down
     /// while the list is open.
-    fn recent_button(open: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn recent_button(&self, open: bool, cx: &mut Context<Self>) -> AnyElement {
+        let ink = self.crumb_icon_ink();
         crate::components::IconButton::new("path-recent", Icon::ChevronRight, t!("path.history"))
             .size(crate::components::IconButtonSize::Small)
-            .icon_color(crumb_icon_ink())
+            .icon_color(ink)
             .selected(open)
             .expanded(open)
             .turn(std::f32::consts::FRAC_PI_2)
@@ -1471,6 +1479,7 @@ impl Explorer {
                         ("crumb-sep", i),
                         open,
                         here.as_deref().and_then(folder_of).as_deref(),
+                        self.crumb_icon_ink(),
                     )
                     .a11y_on_expand(crumb_folders(cx.entity().downgrade(), None, here.clone()))
                     .on_click(cx.listener({
@@ -1508,8 +1517,10 @@ impl Explorer {
                 };
                 let piece = match crumb {
                     // Collapsed levels: list them for direct jumps.
-                    None => more_piece(i, hidden.clone(), cx),
-                    Some((label, target)) => crumb_piece(i, label, target, is_last, cx),
+                    None => more_piece(i, hidden.clone(), self.crumb_icon_ink(), cx),
+                    Some((label, target)) => {
+                        crumb_piece(i, label, target, is_last, self.crumb_icon_ink(), cx)
+                    }
                 };
                 div()
                     .debug_selector(move || format!("crumb-{i}"))
@@ -1788,7 +1799,12 @@ impl Explorer {
 }
 
 /// The collapsed "…": click to list the hidden levels and jump to one.
-fn more_piece(i: usize, hidden: Vec<(String, PathBuf)>, cx: &mut Context<Explorer>) -> AnyElement {
+fn more_piece(
+    i: usize,
+    hidden: Vec<(String, PathBuf)>,
+    ink: gpui::Rgba,
+    cx: &mut Context<Explorer>,
+) -> AnyElement {
     // A drag held here lists the levels as drop targets, as the drop policy says (`spring.rs`).
     let place = DropPlace::new(DropTarget::MoreLevels, Explorer::drop_tab(cx))
         .key("crumb-more")
@@ -1804,7 +1820,7 @@ fn more_piece(i: usize, hidden: Vec<(String, PathBuf)>, cx: &mut Context<Explore
         .px(theme::s_6())
         .rounded(theme::r_4())
         .cursor_pointer()
-        .text_color(crumb_icon_ink())
+        .text_color(ink)
         .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))
         .child("…")
         .drop_target(place)
@@ -1947,6 +1963,7 @@ fn crumb_piece(
     label: String,
     target: PathBuf,
     is_last: bool,
+    ink: gpui::Rgba,
     cx: &mut Context<Explorer>,
 ) -> AnyElement {
     // Takes drops into its folder, and a drag resting on it opens it (all but the last, which is
@@ -1977,7 +1994,7 @@ fn crumb_piece(
         })
         .when(!is_last && !theme::classic(), |d| d.text_color(theme::text_muted()))
         .when(theme::classic(), |d| {
-            d.font_weight(theme::FW_STRONG).text_color(crate::prefs::classic_pane_ink())
+            d.font_weight(theme::FW_STRONG).text_color(ink)
         })
         .hover(|s| s.bg(theme::wash_strong()).text_color(theme::text()))
         .drop_target(place)
@@ -2094,6 +2111,7 @@ fn chevron_button(
     id: impl Into<gpui::ElementId>,
     open: bool,
     of: Option<&Path>,
+    ink: gpui::Rgba,
 ) -> gpui::Stateful<gpui::Div> {
     // Every › reads differently: "Subfolders of Users" (#322).
     // A drive root has no name of its own: "C:".
@@ -2103,7 +2121,7 @@ fn chevron_button(
     } else {
         t!("a11y.subfolders")
     };
-    chevron(id, open, label)
+    chevron(id, open, label, ink)
 }
 
 /// A › of the path bar: rotates to ⌄ while its menu is open.
@@ -2111,11 +2129,12 @@ fn chevron(
     id: impl Into<gpui::ElementId>,
     open: bool,
     label: impl Into<SharedString>,
+    ink: gpui::Rgba,
 ) -> gpui::Stateful<gpui::Div> {
     // A small icon button that stays pressed while its menu is open, its › turned down.
     crate::components::IconButton::new(id, Icon::ChevronRight, label)
         .size(crate::components::IconButtonSize::Small)
-        .icon_color(crumb_icon_ink())
+        .icon_color(ink)
         .selected(open)
         .expanded(open)
         .turn(if open {

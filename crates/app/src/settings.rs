@@ -20,7 +20,7 @@ use crate::explorer::{IconSize, ViewMode};
 mod profiles;
 mod read;
 
-pub(crate) use profiles::{FileColors, LayoutProfile, LayoutProfiles, PaneTone};
+pub(crate) use profiles::{AgePalette, FileColors, LayoutProfile, LayoutProfiles, PaneTone};
 
 /// Debounce for coalescing consecutive changes into one write.
 const SAVE_DELAY: Duration = Duration::from_millis(500);
@@ -999,6 +999,7 @@ pub(crate) struct Settings {
     /// The active profile's values stay in the regular fields, also for older versions of Arke.
     #[serde(skip_serializing_if = "LayoutProfiles::is_unused")]
     pub(crate) layout_profiles: LayoutProfiles,
+    pub(crate) xy_style: Arc<crate::xy_style::Style>,
     pub(crate) classic_chrome: bool,
     pub(crate) classic_menu: bool,
     pub(crate) classic_toolbar: bool,
@@ -1006,6 +1007,7 @@ pub(crate) struct Settings {
     pub(crate) classic_dividers: bool,
     pub(crate) classic_hover: bool,
     pub(crate) classic_colors: profiles::FileColors,
+    pub(crate) classic_age_palette: AgePalette,
     pub(crate) classic_tone: profiles::PaneTone,
     pub(crate) classic_tab_switch: bool,
     pub(crate) tab_layout: TabLayout,
@@ -1034,6 +1036,8 @@ pub(crate) struct Settings {
     pub(crate) search_default: crate::explorer::scope::Scope,
     /// Ctrl+T searches the whole PC. Needs an index, off by default.
     pub(crate) global_search: bool,
+    /// Query an already running local Everything for fixed disks it covers.
+    pub(crate) search_everything: bool,
     /// Global search skips build and package cache folders (`node_modules`, Rust `target`, ...).
     pub(crate) search_skip_build_dirs: bool,
     /// Remember opened files and visited folders to rank "This PC" results
@@ -1398,6 +1402,7 @@ impl Default for Settings {
             recycle_pinned: true,
             recent: Vec::new(),
             layout_profiles: LayoutProfiles::default(),
+            xy_style: Arc::default(),
             classic_chrome: false,
             classic_menu: true,
             classic_toolbar: true,
@@ -1405,6 +1410,7 @@ impl Default for Settings {
             classic_dividers: true,
             classic_hover: true,
             classic_colors: profiles::FileColors::default(),
+            classic_age_palette: AgePalette::default(),
             classic_tone: profiles::PaneTone::default(),
             classic_tab_switch: true,
             tab_layout: TabLayout::default(),
@@ -1419,6 +1425,7 @@ impl Default for Settings {
             external_preview_switch: String::new(),
             search_default: crate::explorer::scope::Scope::default(),
             global_search: false,
+            search_everything: cfg!(all(windows, feature = "standalone")),
             search_network: Vec::new(),
             search_network_auto: true,
             search_network_excluded: Vec::new(),
@@ -2198,6 +2205,7 @@ impl SettingsStore {
     pub(crate) fn update(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let before = self.settings.clone();
         f(&mut self.settings);
+        crate::xy_style::sync_quick(&mut self.settings, &before);
         if cfg!(feature = "standalone")
             && (self.settings.open_folders_in_arke != before.open_folders_in_arke
                 || self.settings.autostart != before.autostart)
@@ -2891,6 +2899,7 @@ impl Settings {
         out.recent.clear();
         out.redirection_guard_by_policy = false;
         out.taskbar_pins_id = None;
+        Arc::make_mut(&mut out.xy_style).local_tools_from(None);
         if cfg!(feature = "standalone") {
             out.normalize_integration(false);
         }
@@ -2905,6 +2914,7 @@ impl Settings {
         from.recent.clone_from(&self.recent);
         from.redirection_guard_by_policy = self.redirection_guard_by_policy;
         from.taskbar_pins_id.clone_from(&self.taskbar_pins_id);
+        Arc::make_mut(&mut from.xy_style).local_tools_from(Some(&self.xy_style));
         if cfg!(feature = "standalone") {
             from.dirweave_integration = self.dirweave_integration;
             from.open_folders_in_arke = self.open_folders_in_arke;

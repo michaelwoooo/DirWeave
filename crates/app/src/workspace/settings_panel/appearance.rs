@@ -32,6 +32,36 @@ use crate::text_input::{InputEvent, TextInput};
 use crate::theme;
 use crate::workspace::chosen_accent;
 
+pub(super) fn colors_styles(_: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    card(
+        Icon::Theme,
+        t!("brand.colors_styles"),
+        Some(t!("brand.style_sections")),
+        text_button("edit-colors-styles", t!("menu.open"), |_, window, cx| {
+            #[cfg(windows)]
+            {
+                let owner = crate::explorer::Explorer::owner_from(window)
+                    .map_or(0, crate::shell::WindowRef::raw);
+                let initial = crate::xy_style::draft(&SettingsStore::global(cx).read(cx).settings);
+                let (tx, rx) = flume::unbounded();
+                crate::explorer::spawn_thread("style-editor", move || {
+                    crate::platform::style_editor::run(owner, initial, move |style| {
+                        let _ = tx.send(style);
+                    });
+                });
+                cx.spawn(async move |cx| {
+                    while let Ok(style) = rx.recv_async().await {
+                        cx.update(|cx| set(cx, |s| crate::xy_style::accept(s, style)));
+                    }
+                })
+                .detach();
+            }
+            #[cfg(not(windows))]
+            let _ = (window, cx);
+        }),
+    )
+}
+
 /// Whether a tile group has the focus, and by keyboard (the picked tile shows the ring).
 fn held(focus: &FocusHandle, window: &Window) -> Held {
     let focused = focus.is_focused(window);

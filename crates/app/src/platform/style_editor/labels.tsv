@@ -1,0 +1,166 @@
+window	配置 - DirWeave · 颜色和风格	DirWeave · Colors and Styles
+category	颜色和风格	Colors and Styles
+colors	颜色	Colors
+highlights	高亮和暗色模式	Highlights & Dark Mode
+styles	样式	Styles
+filters	颜色过滤器	Color Filters
+fonts	字体	Fonts
+templates	模板	Templates
+help	帮助(&H)	&Help
+help_text	选择左侧页面，修改右侧选项。左键打开颜色选择器，右键恢复该色默认值。也可以粘贴 6 位 RGB 色号。\n\n「应用」保存更改并保留此窗口；「确定」保存并关闭；「取消」放弃尚未应用的更改。\n\n颜色过滤器按列表顺序匹配。最近 30 分钟优先于今天。按空格切换选中的规则，双击编辑。\n\n按 Ctrl+F 查找设置，F3 查找下一项，Esc 取消。	Select a page on the left. Click a color label to choose a color, right-click to reset it, or paste a six-digit RGB code.\n\nApply saves without closing. OK saves and closes. Cancel discards unapplied edits.\n\nColor filters are matched in order. The last 30 minutes take precedence over today. Space toggles a selected rule; double-click to edit.\n\nCtrl+F finds a setting. F3 finds the next match. Esc cancels.
+find	查找设置…	Find setting…
+jump	跳转(&J)	&Find
+not_found	没有找到符合的设置。	No matching setting found.
+reset	重置本页(&R)	&Reset page
+reset_prompt	将本页恢复为默认值？点击「应用」或「确定」后才会保存。	Reset this page to defaults? The change is saved only when you choose Apply or OK.
+apply	应用(&A)	&Apply
+ok	确定	OK
+cancel	取消	Cancel
+invalid_hex	请输入六位十六进制 RGB 颜色，例如 5C97DE。	Enter a six-digit RGB color such as 5C97DE.
+invalid_int	请输入此范围内的整数：	Enter an integer in this range:
+invalid_title	标题栏模板必须包含 <app>。	The title template must include <app>.
+invalid_rule	请填写过滤条件或删除空规则。	Enter a filter expression or remove the empty rule.
+invalid_font	请选择字体，并输入 6 到 72 之间的字号。	Choose a font and a size between 6 and 72 pt.
+invalid_interpreter	请填写命令解释器的程序路径，不要添加参数。	Enter the path to the executable without arguments.
+color_hint	左键点击标签，通过对话框设置颜色，或粘贴 16 进制 RGB 值到文本框中。\n右键点击标签重置为默认颜色。	Click a label to choose a color or paste a hexadecimal RGB value in the box.\nRight-click a label to restore its default color.
+tree	树	Tree
+tree_fg	文字	Text
+tree_bg	背景	Background
+tree_highlight	高亮	Highlight
+tree_branch	方框分支	Boxed branch
+tree_locked	锁定的树	Locked tree
+tabs	标签页	Tabs
+tab_fg	选定的标签页文字	Selected tab text
+tab_bg	背景	Background
+tab_other_fg	其他标签页文字	Other tab text
+tab_other_bg	背景	Background
+tab_colors	应用颜色	Apply colors
+tab_match_bar	用路径导航栏匹配选定的标签页	Match selected tab to path bar
+list	列表	List
+list_view	浏览|搜索结果|回收站	Browse|Search results|Recycle Bin
+list_fg	文字	Text
+list_bg	背景	Background
+list_sort	排序的列	Sorted column
+list_focus	焦点项目	Focused item
+list_selected	选择的行	Selected row
+list_grid	网格	Grid
+other	其他	Other
+mark1	标记的文字 1	Marked text 1
+mark2	标记的文字 2	Marked text 2
+inactive_bg	未激活窗格	Inactive pane
+number_fg	行编号文字	Line number text
+number_bg	行号背景色	Line number background
+box_border	选择框	Selection box
+left	路径导航栏 1	Path bar 1
+right	路径导航栏 2	Path bar 2
+left_fg	活动文本	Active text
+left_bg	活动背景	Active background
+left_inactive_fg	非活动文本	Inactive text
+left_inactive_bg	非活动背景	Inactive background
+bar_match_tab	路径导航栏匹配自定义颜色的标签页	Match path bar to custom tab color
+grid_style	网格样式	Grid style
+grid_choices	无|斑马条纹：交替行 (1)|斑马条纹：交替行 (2)|水平网格线	None|Zebra stripes: alternate rows (1)|Zebra stripes: alternate rows (2)|Horizontal lines
+border_style	边框	Border
+selection_style	选择	Selection
+appearance_choices	Windows 主题样式|经典自定义样式|简约样式	Windows theme style|Classic custom style|Minimal
+focus_style	焦点矩形	Focus rectangle
+focus_choices	实线|虚线|无	Solid|Dotted|None
+focused	获得焦点的控件中的选中项	Selections in focused controls
+unfocused	未获得焦点的控件中的选中项	Selections in unfocused controls
+focused_custom	使用	Use
+unfocused_custom	使用	Use
+focused_fg	选中项文本	Selection text
+focused_bg	选中项背景	Selection background
+unfocused_fg	选中项文本	Selection text
+unfocused_bg	选中项背景	Selection background
+trace_group	树路径跟踪	Tree path tracing
+trace	当前树路径	Current tree path
+trace_match_bar	用路径导航栏匹配颜色	Match path bar color
+trace_parents	标记中间节点	Mark intermediate nodes
+trace_width	跟踪线宽度（像素）	Trace width (pixels)
+recent_group	最近的位置固定	Recent locations
+recent	位置	Location
+recent_trace	颜色与树路径跟踪匹配	Match tree path trace color
+recent_limit	最大固定数量	Maximum number
+dark_mode	暗色模式	Dark mode
+darkness	深色程度（0 最暗）	Darkness (0 is darkest)
+contrast	文字对比度	Text contrast
+tint	色调（0 无色调）	Color tint (0 is neutral)
+adaptive	自适应颜色	Adaptive colors
+global_style	在全局范围应用列表样式	Apply list styles globally
+remember_tabs	为每个标签页记住列表设置	Remember list settings for each tab
+mirror_tree	在列表中镜像树中的颜色	Mirror tree colors in the list
+translucent_grid	半透明网格颜色	Translucent grid colors
+underline_selected	在选中行下面划线	Underline the selected row
+dotted_focus	虚线焦点框	Dotted focus rectangle
+translucent_box	半透明选择框	Translucent selection box
+row_spacing	行距	Line spacing
+spacing	整体间距	Overall spacing
+age_hours	显示年龄最大时长（小时，0 = 无限制）	Maximum age shown in hours (0 = unlimited)
+clipboard	剪贴板标记	Clipboard markers
+clipboard_dim	使图标变暗	Dimmed icons
+clipboard_bg	着色的行	Colored rows
+columns	列	Columns
+light_ext	扩展名颜色较浅	Lighter extension colors
+vertical_grid	详细视图中的垂直网格线	Vertical grid lines in Details view
+middle_ellipsis	在中间截断文件名	Truncate filenames in the middle
+autofit_name	自动调整名称列宽度	Autofit the Name column
+name_limits	名称列宽度下限 / 上限（0 = 无限制）	Name column min / max width (0 = unlimited)
+autofit_columns	自动调整列宽	Autofit columns
+column_max	自动设置列最大宽度（0 = 无限制）	Autosize column max width (0 = unlimited)
+column_min	自动设置列最小宽度（0 = 无限制）	Autosize column min width (0 = unlimited)
+name_margin	名称列右边距（0 = 无）	Name column right margin (0 = none)
+custom_cells	使用自定义单元格默认值	Use custom cell defaults
+configure	配置…	Configure…
+cell_size	大小	Size
+cell_date	日期	Date
+cell_type	类型	Type
+filter_hint	按名称、特性、大小、时间或属性给文件和文件夹着色；列表靠前的规则优先。	Color files and folders by name, size, age or attributes. Rules at the top take precedence.
+filters_enabled	启用颜色过滤器	Enable color filters
+filters_list	应用颜色过滤器到列表	Apply color filters to list
+filters_tree	应用颜色过滤器到树	Apply color filters to tree
+ignore_accents	忽略变音符号	Ignore accents
+name_only	只对名称列应用文本颜色	Apply text colors to the Name column only
+round_bg	绘制圆角矩形背景	Draw backgrounds as rounded rectangles
+shape_bg	用不同的形状绘制背景色	Draw background colors with different shapes
+full_column	绘制与列一样宽的背景色	Use full column width for backgrounds
+new	新建(&N)	&New
+edit	编辑(&E)	&Edit
+delete	删除(&D)	&Delete
+up	上移(&U)	Move &up
+down	下移(&W)	Move do&wn
+set_colors	定义颜色	Set colors
+text	文本…	Text…
+background	背景…	Background…
+clear	清除	Clear
+expression	规则	Rule
+rule_hint	示例：ageM: <= 30 n　|　ageM: d　|　*.txt;*.md　|　size:0　|　attr:system	Examples: ageM: <= 30 n   |   ageM: d   |   *.txt;*.md   |   size:0   |   attr:system
+font_main	主要内容	Main contents
+font_controls	按钮和标签	Buttons and labels
+font_code	可编辑文本	Editable text
+choose	选择…	Choose…
+apply_all	应用到全部	Apply to all
+font_zoom	启用通过 Ctrl + 鼠标滚轮缩放字体	Enable font zoom with Ctrl + mouse wheel
+file_suffix	文件名词缀	Filename affixes
+increment	增量词缀 (1, 001, a, A, 以此类推)	Incremental suffix (1, 001, a, A, etc.)
+increment_copy	日期词缀（例如 *-<date yyyymmdd>）	Date suffix for copies (e.g. *-<date yyyymmdd>)
+drop_title	放下的消息	Dropped messages
+drop_name	文件名模板	Filename template
+drop_rename	不用模板中的名称，而使用指定名称	Use a custom name instead of the template
+drop_increment	文件名冲突时自动递增	Auto-increment on filename collision
+title_group	标题栏	Title bar
+title	标题栏模板。例如 <path> - <app> <ver>，必须包含 <app>。	Title bar template, e.g. <path> - <app> <ver>. The <app> token is required.
+status_group	状态栏	Status bar
+status_enabled	使用状态栏模板	Use status bar template
+interpreter_group	命令行解释器	Command line interpreter
+interpreter_enabled	使用自定义命令行解释器（默认 cmd.exe）	Use a custom command line interpreter (default: cmd.exe)
+interpreter	可执行文件（完整本地路径，不附带参数）	Executable file (full local path, without arguments)
+tab_keep_custom	保留自定义颜色	Keep custom colors
+autofit_size	始终自动调整大小列宽度	Always autosize the Size column
+ignore_headers	自动调整列宽时忽略列标题	Disregard column headers when autosizing
+font_regex	正则表达式	Regular expressions
+drop_replace	放下消息时用来替换无效字符的字符	Replacement for invalid characters in dropped messages
+drop_max	生成的文件名的最大长度（0 = 无限制）	Maximum filename length (0 = unlimited)
+status	状态栏模板	Status bar template
+apply_to	应用到…	Apply to…
+apply_to_prompt	将当前浏览列表的颜色同时应用到搜索结果和回收站？	Apply the current Browse list colors to Search results and the Recycle Bin as well?

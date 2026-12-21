@@ -60,7 +60,11 @@ pub(super) fn row_pad_r() -> Pixels {
 }
 /// Gap between Details columns. A column's divider sits in the middle of the gap after it.
 pub(super) fn col_gap() -> Pixels {
-    theme::s_12()
+    if theme::classic() {
+        crate::xy_style::list::gap()
+    } else {
+        theme::s_12()
+    }
 }
 /// Blank strip right of the columns, even when they fill the pane or scroll: there's always empty
 /// space beside the rows to right-click for the folder menu or to start a marquee.

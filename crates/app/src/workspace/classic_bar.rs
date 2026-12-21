@@ -22,6 +22,8 @@ use crate::theme;
 
 pub(super) struct Bar {
     address: Entity<TextInput>,
+    // Focus changes on mouse-down, before the click can be distinguished from a drag.
+    select_address_on_click: bool,
     filter: Entity<TextInput>,
     owner: EntityId,
     shown: String,
@@ -64,6 +66,7 @@ impl Bar {
         ];
         Self {
             address,
+            select_address_on_click: false,
             filter,
             owner,
             shown: String::new(),
@@ -299,6 +302,7 @@ impl Bar {
         let field = |id: &'static str, input: &Entity<TextInput>, icon, tip: String| {
             let focus = input.read(cx).focus_handle(cx);
             let focused = focus.is_focused(window);
+            let address = input == &self.address;
             div()
                 .id(id)
                 .debug_selector(move || id.to_owned())
@@ -318,7 +322,11 @@ impl Bar {
                 })
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |_, _: &MouseDownEvent, window, cx| {
+                    cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                        if address && let Some(bar) = &mut this.classic_bar {
+                            bar.select_address_on_click =
+                                !focused && event.click_count == 1 && !event.modifiers.modified();
+                        }
                         window.focus(&focus, cx);
                         cx.notify();
                     }),
@@ -349,6 +357,15 @@ impl Bar {
             Icon::Folder,
             crate::commands::with_key(t!("cmd.focus_path_bar"), "focus_path_bar", cx),
         )
+        .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+            if let Some(bar) = &mut this.classic_bar
+                && std::mem::take(&mut bar.select_address_on_click)
+                && bar.address.read(cx).focus_handle(cx).is_focused(window)
+                && bar.address.read(cx).selection().is_empty()
+            {
+                bar.address.update(cx, TextInput::select_all_text);
+            }
+        }))
         .flex_1();
         let filter = field(
             "classic-filter",

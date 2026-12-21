@@ -250,7 +250,10 @@ pub(crate) fn open_explorer_window(
             && bench.is_none()
             && start == settings::StartLocation::LastSession
         {
-            store.settings.last_windows()
+            let on_folder = asked
+                .as_ref()
+                .is_some_and(|a| matches!(a.target, Target::Folder(_)));
+            Workspace::startup_windows(&store.settings, on_folder)
         } else {
             Vec::new()
         };
@@ -280,8 +283,7 @@ pub(crate) fn open_explorer_window(
             store.loaded,
         )
     };
-    // In single window mode the session comes back as usual, and what was asked for opens as a tab
-    // of its front window.
+    // A folder request can reuse any restored tab, including those from secondary windows.
     let (asked, as_tab) = match asked {
         Some(asked) if single_window && !sessions.is_empty() => (None, Some(asked)),
         asked => (asked, None),

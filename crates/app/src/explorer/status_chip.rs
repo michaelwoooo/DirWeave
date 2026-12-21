@@ -88,6 +88,28 @@ impl Explorer {
             .display_path()
             .filter(|_| !self.search.global)
             .and_then(|path| drive_status(path, &self.places));
+        if crate::xy_style::current().flag("status_enabled", false) {
+            let items = if self.search.mode {
+                self.search
+                    .results
+                    .as_ref()
+                    .map_or(0, |r| r.matched as usize)
+            } else if self.show_loading {
+                0
+            } else {
+                self.view().map_or(0, |v| v.len())
+            };
+            if let Some(text) = crate::xy_style::templates::status(
+                self.display_path(),
+                &info,
+                &selection,
+                drive.as_deref(),
+                items,
+                self.status_selection_count(),
+            ) {
+                return Some((text, String::new(), None));
+            }
+        }
         Some((info, selection, drive))
     }
 

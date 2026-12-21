@@ -194,13 +194,31 @@ pub(super) fn perform_recorded(
     done.extend(sink.done.take());
     failed.extend(failures(sink.failed.take()));
     long_names_back(&shorts, &mut done);
-    if let Some(paths) = recycled {
-        let cancelled = cancel.is_some_and(|p| p.cancel.load(std::sync::atomic::Ordering::Relaxed));
-        if matches!(result, Ok(OpOutcome::Cancelled)) && !cancelled {
+    explain(&mut failed);
+    if let Some(paths) = recycled
+        && !cancel.is_some_and(|p| p.cancel.load(std::sync::atomic::Ordering::Relaxed))
+    {
+        if matches!(result, Ok(OpOutcome::Cancelled)) {
             bad_names_inside(paths, &done, &mut failed);
         }
+        use arke_core::failure::FailReason;
+        use std::os::windows::fs::MetadataExt as _;
+        // Some Shell versions report access denied rather than cancellation for an invalid child name.
+        for failure in failed
+            .iter_mut()
+            .filter(|f| f.reason == FailReason::AccessDenied)
+            .take(super::EXPLAIN_MAX)
+        {
+            let path = arke_core::path::verbatim(&failure.path);
+            if failure.path.is_absolute()
+                && std::fs::symlink_metadata(&path)
+                    .is_ok_and(|m| m.is_dir() && m.file_attributes() & 0x400 == 0)
+                && holds_bad_name(&path)
+            {
+                failure.reason = FailReason::BadNameInside;
+            }
+        }
     }
-    explain(&mut failed);
     // With Arke's own progress there is no error UI (FOF_NOERRORUI); report failures at the end.
     // An item refused because its name was taken stops the engine, which may then report the
     // whole operation as failed: what was refused is what to report.

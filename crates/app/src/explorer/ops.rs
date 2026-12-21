@@ -313,6 +313,7 @@ impl Global for CutMarks {}
 /// ([`crate::motion::FLASH`] long): a light sign the copy went through, since a copy changes
 /// nothing else to look at.
 pub(crate) struct CopyFlash {
+    seq: u32,
     /// Differs per copy, so a second copy of the same items flashes again.
     serial: u64,
     /// The pane that copied them: the other side of a split tab doesn't flash.
@@ -1205,6 +1206,18 @@ fn move_virtual_drop(
             .failed
             .map_or(Ok(OpOutcome::Done), |e| Err(ShellError::from(e)));
     }
+    #[cfg(windows)]
+    let extracted = {
+        let mut extracted = extracted;
+        crate::xy_style::templates::name_messages(
+            stage,
+            &mut extracted.top,
+            &dest,
+            &*env.fs,
+            &progress.cancel,
+        );
+        extracted
+    };
     follow.arrive = Some((
         dest.clone(),
         extracted
@@ -1870,6 +1883,7 @@ impl Explorer {
                     let serial = NEXT_FLASH.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     let view = cx.entity_id();
                     cx.set_global(CopyFlash {
+                        seq,
                         serial,
                         view,
                         parent,
@@ -1904,6 +1918,23 @@ impl Explorer {
             .iter()
             .map(|n| marks.is_some_and(|m| m.names.contains(n)))
             .collect()
+    }
+
+    pub(super) fn copied_flags(&self, names: &[Arc<str>], cx: &App) -> Option<Vec<bool>> {
+        let style = &self.details.style;
+        if !style.dim_icons && !style.clipboard_bg {
+            return None;
+        }
+        let copied = cx.try_global::<CopyFlash>().filter(|f| {
+            self.current_path() == Some(f.parent.as_path())
+                && f.seq == self.services.shell.clipboard_seq()
+        })?;
+        Some(
+            names
+                .iter()
+                .map(|name| copied.names.contains(name))
+                .collect(),
+        )
     }
 
     /// The copy flash for these names of the folder shown, while it runs in this pane: its
@@ -2996,13 +3027,13 @@ impl Explorer {
             .collect();
         let name = match kind {
             NewItem::Folder => {
-                arke_core::path::unique_name(&t!("ops.new_folder_name"), |n| existing.contains(n))
+                crate::xy_style::templates::new_name(&t!("ops.new_folder_name"), None, &existing)
             }
-            NewItem::TextFile | NewItem::File => {
-                arke_core::path::unique_file_name(&t!("ops.new_text_file_name"), "txt", |n| {
-                    existing.contains(n)
-                })
-            }
+            NewItem::TextFile | NewItem::File => crate::xy_style::templates::new_name(
+                &t!("ops.new_text_file_name"),
+                Some("txt"),
+                &existing,
+            ),
         };
         let parent = listing.path.clone();
         // Nested tree rows are named by their path relative to the folder shown.
@@ -3138,7 +3169,7 @@ impl Explorer {
             .map(|e| e.name.to_lowercase())
             .collect();
         let name =
-            arke_core::path::unique_name(&t!("ops.new_folder_name"), |n| existing.contains(n));
+            crate::xy_style::templates::new_name(&t!("ops.new_folder_name"), None, &existing);
         let parent = model.path.clone();
         let name_arc: Arc<str> = Arc::from(name.as_str());
         let follow = OpFollowUp {
@@ -3237,9 +3268,11 @@ impl Explorer {
             .iter()
             .map(|e| e.name.to_lowercase())
             .collect();
-        let name = arke_core::path::unique_file_name(stem, ext.trim_start_matches('.'), |n| {
-            existing.contains(n)
-        });
+        let name = crate::xy_style::templates::new_name(
+            stem,
+            Some(ext.trim_start_matches('.')),
+            &existing,
+        );
         let parent = listing.path.clone();
         let name_arc: Arc<str> = Arc::from(name.as_str());
         let follow = OpFollowUp {

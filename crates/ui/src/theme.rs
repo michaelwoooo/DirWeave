@@ -60,8 +60,13 @@ pub fn default_ui_font() -> gpui::SharedString {
         .unwrap_or_else(|| WINDOWS_UI_FONT.into())
 }
 
-/// The monospace font: the system's.
+/// The monospace font for code and plain text.
 pub fn mono_font() -> gpui::SharedString {
+    if classic()
+        && let Some(name) = FONT.read().code.family.clone()
+    {
+        return name;
+    }
     SYSTEM_FONTS
         .read()
         .1
@@ -69,12 +74,102 @@ pub fn mono_font() -> gpui::SharedString {
         .unwrap_or_else(|| WINDOWS_MONO_FONT.into())
 }
 
-/// User-selected UI font (`None` if unchanged).
-static FONT: parking_lot::RwLock<Option<gpui::SharedString>> = parking_lot::RwLock::new(None);
+/// Optional Classic face and point size. Device scaling is applied by the window.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FontChoice {
+    /// Font family name, or the current layout's default.
+    pub family: Option<gpui::SharedString>,
+    /// Typographic points, before interface and device scaling.
+    pub points: Option<f32>,
+}
+
+impl FontChoice {
+    fn size(&self, fallback: Pixels) -> Pixels {
+        self.points.map_or(fallback, |pt| scaled_px(pt * 96. / 72.))
+    }
+}
+
+#[derive(Default)]
+struct Fonts {
+    base: Option<gpui::SharedString>,
+    main: FontChoice,
+    controls: FontChoice,
+    expression: FontChoice,
+    code: FontChoice,
+}
+
+static FONT: std::sync::LazyLock<parking_lot::RwLock<Fonts>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Separate from the profile's base font so switching layouts restores that font.
+pub fn set_classic_fonts(
+    main: FontChoice,
+    controls: FontChoice,
+    expression: FontChoice,
+    code: FontChoice,
+) {
+    let mut fonts = FONT.write();
+    if fonts.main != main
+        || fonts.controls != controls
+        || fonts.expression != expression
+        || fonts.code != code
+    {
+        fonts.main = main;
+        fonts.controls = controls;
+        fonts.expression = expression;
+        fonts.code = code;
+        LOOK.fetch_add(1, Ordering::Relaxed);
+    }
+}
 
 /// UI font.
 pub(crate) fn ui_font() -> gpui::SharedString {
-    FONT.read().clone().unwrap_or_else(default_ui_font)
+    let fonts = FONT.read();
+    if classic()
+        && let Some(name) = &fonts.main.family
+    {
+        return name.clone();
+    }
+    fonts.base.clone().unwrap_or_else(default_ui_font)
+}
+
+/// Classic command buttons and tab labels.
+pub fn controls_font() -> gpui::SharedString {
+    let name = FONT.read().controls.family.clone();
+    name.unwrap_or_else(ui_font)
+}
+
+/// Control size, preserving the calling surface's metrics when unset.
+pub fn fs_controls(fallback: Pixels) -> Pixels {
+    if classic() {
+        FONT.read().controls.size(fallback)
+    } else {
+        fallback
+    }
+}
+
+/// Classic search expression fields.
+pub fn expression_font() -> gpui::SharedString {
+    let name = FONT.read().expression.family.clone();
+    name.unwrap_or_else(ui_font)
+}
+
+/// Expression size, preserving unconfigured input metrics.
+pub fn fs_expression(fallback: Pixels) -> Pixels {
+    if classic() {
+        FONT.read().expression.size(fallback)
+    } else {
+        fallback
+    }
+}
+
+/// Code preview size before any per-document zoom.
+pub fn fs_code(fallback: Pixels) -> Pixels {
+    if classic() {
+        FONT.read().code.size(fallback)
+    } else {
+        fallback
+    }
 }
 
 /// Sets the UI font (empty string means default). Returns whether it changed.
@@ -82,10 +177,10 @@ pub fn set_font(name: &str) -> bool {
     let wanted =
         (!name.trim().is_empty()).then(|| gpui::SharedString::from(name.trim().to_owned()));
     let mut font = FONT.write();
-    if *font == wanted {
+    if font.base == wanted {
         return false;
     }
-    *font = wanted;
+    font.base = wanted;
     drop(font);
     LOOK.fetch_add(1, Ordering::Relaxed);
     true
@@ -203,14 +298,16 @@ scaled!(fs_13, 13.);
 scaled!(fs_14, if classic() { 13. } else { 14. });
 // Windows points use 96 logical pixels per inch; the window applies device scaling separately.
 const CLASSIC_LIST_PX: f32 = 9.08 * 96. / 72.;
-scaled!(
-    fs_list,
-    if cfg!(windows) && classic() {
-        CLASSIC_LIST_PX
+/// Main list text, in logical pixels at the current interface scale.
+pub fn fs_list() -> Pixels {
+    if classic() {
+        FONT.read()
+            .main
+            .size(scaled_px(if cfg!(windows) { CLASSIC_LIST_PX } else { 14. }))
     } else {
-        14.
+        scaled_px(14.)
     }
-);
+}
 /// Details values and headers use the same metrics as names in Classic.
 pub fn fs_column() -> Pixels {
     if classic() { fs_list() } else { fs_12() }
@@ -876,6 +973,45 @@ const GRAY_SHADE: DarkShade = DarkShade {
 static IS_DARK: AtomicBool = AtomicBool::new(false);
 /// The dark theme uses the gray shade ([`GRAY`]) instead of the near-black one ([`DARK`]).
 static DARK_GRAY: AtomicBool = AtomicBool::new(false);
+
+const DEFAULT_DARK: u32 = u32::from_le_bytes([25, 15, 0, 1]);
+static DARK_LEVELS: AtomicU32 = AtomicU32::new(DEFAULT_DARK);
+
+/// Dark surface intensity and ink contrast, expressed as percentages in the appearance editor.
+pub fn set_dark_levels(shade: i32, contrast: i32, tint: i32, adaptive: bool) {
+    let value = u32::from_le_bytes([
+        shade.clamp(0, 100) as u8,
+        contrast.clamp(0, 100) as u8,
+        tint.clamp(0, 100) as u8,
+        u8::from(adaptive),
+    ]);
+    if DARK_LEVELS.swap(value, Ordering::Relaxed) != value {
+        LOOK.fetch_add(1, Ordering::Relaxed);
+    }
+}
+
+fn adjusted(mut color: Rgba, ink: bool) -> Rgba {
+    let value = DARK_LEVELS.load(Ordering::Relaxed);
+    if !is_dark() || value == DEFAULT_DARK {
+        return color;
+    }
+    let [shade, contrast, tint, adaptive] = value.to_le_bytes();
+    if ink {
+        let shift = (f32::from(contrast) - 15.) / 255.;
+        let floor = if adaptive == 1 { 0.84 } else { 0. };
+        color.r = (color.r + shift).clamp(floor, 1.);
+        color.g = (color.g + shift).clamp(floor, 1.);
+        color.b = (color.b + shift).clamp(floor, 1.);
+    } else {
+        let factor = f32::from(shade) / 25.;
+        let ceiling = if adaptive == 1 { 0.31 } else { 0.55 };
+        color.r = (color.r * factor).min(ceiling);
+        color.g = (color.g * factor).min(ceiling);
+        color.b = (color.b * factor + f32::from(tint) / 380.).min(ceiling + 0.15);
+    }
+    color
+}
+
 static MICA: AtomicBool = AtomicBool::new(false);
 /// The backdrop is Acrylic rather than Mica (only counts while [`MICA`] is on).
 static ACRYLIC: AtomicBool = AtomicBool::new(false);
@@ -1332,7 +1468,7 @@ fn white_paper() -> bool {
 fn ground() -> Rgba {
     let value = TINT[usize::from(is_dark())].load(Ordering::Relaxed);
     if value == NO_ACCENT {
-        p().ground
+        adjusted(p().ground, false)
     } else {
         hex(value)
     }
@@ -1608,7 +1744,7 @@ pub fn card() -> Rgba {
 }
 /// Paper: file list, preview.
 pub fn surface() -> Rgba {
-    paper_tint(0).unwrap_or_else(|| p().surface)
+    paper_tint(0).unwrap_or_else(|| adjusted(p().surface, false))
 }
 /// Overlays: menus, tooltips, dialogs. In the dark theme they take the background tint, when one
 /// is set, like the sidebar (#798); the light theme's stay white.
@@ -1702,7 +1838,7 @@ pub fn clear() -> Rgba {
 
 /// Body text.
 pub fn text() -> Rgba {
-    p().ink
+    adjusted(p().ink, true)
 }
 /// The dark theme's text color, whatever theme is showing (for icons made once, drawn only on dark).
 pub fn dark_text() -> Rgba {
@@ -1710,11 +1846,11 @@ pub fn dark_text() -> Rgba {
 }
 /// Secondary (>= 7:1): dates, types, sizes.
 pub fn text_muted() -> Rgba {
-    alpha(p().ink, p().a_muted)
+    alpha(text(), p().a_muted)
 }
 /// Tertiary (>= 4.5:1): column headers, captions and hints, shortcut hints, empty states' icons.
 pub fn text_subtle() -> Rgba {
-    alpha(p().ink, p().a_subtle)
+    alpha(text(), p().a_subtle)
 }
 /// Tertiary text on floating surfaces (Quick Look's details line and key hints): the dark
 /// overlay is lighter than the paper, so the subtle ink is lifted a little to keep 4.5:1.

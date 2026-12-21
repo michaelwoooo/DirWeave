@@ -661,6 +661,7 @@ pub(crate) fn order_keys(order: &[Col]) -> Vec<String> {
 /// Apply settings; the views drawing from them redraw on change.
 pub(crate) fn apply(settings: &Settings, cx: &mut App) {
     let mut changed = classic::apply(settings);
+    changed |= crate::xy_style::apply(settings);
     for (slot, value) in [
         (&FULL_DATES, settings.full_dates),
         (&SHOW_MODIFIED, settings.show_modified),

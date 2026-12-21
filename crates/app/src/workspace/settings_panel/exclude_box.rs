@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arke_core::index_service::IndexService;
+use crate::global_search::LocalIndex;
 use gpui::{
     AnyElement, App, Context, Entity, Focusable as _, Subscription, Task, Window, div, prelude::*,
 };
@@ -82,7 +82,7 @@ pub(super) fn exclude(st: &mut Settings, folder: &Path) {
 fn find(
     typed: &str,
     fs: &dyn arke_core::Fs,
-    index: Option<&IndexService>,
+    index: Option<&LocalIndex>,
     settings: &Settings,
 ) -> Vec<PathBuf> {
     let path = Path::new(typed);
@@ -93,7 +93,18 @@ fn find(
     } else {
         let query = format!("folder: {typed}");
         let clock = crate::platform::sys::clock();
-        let hits = index.map_or_default(|index| index.search(&query, clock, ASKED, true));
+        let hits = index.map_or_default(|index| {
+            index
+                .search(
+                    &query,
+                    clock,
+                    arke_core::index_query::NameMatch::Exact,
+                    ASKED,
+                    true,
+                    &std::sync::atomic::AtomicBool::new(false),
+                )
+                .unwrap_or_default()
+        });
         hits.into_iter()
             .filter(|hit| hit.is_dir)
             .map(|hit| hit.path)
@@ -143,7 +154,7 @@ impl SettingsPanel {
         }
         let fs = Arc::clone(&self.fs);
         let shell = Arc::clone(&self.shell);
-        let index = crate::global_search::GlobalSearch::local_service(cx);
+        let index = crate::global_search::GlobalSearch::local_index(cx);
         let settings = SettingsStore::global(cx).read(cx).settings.clone();
         let (tx, rx) = flume::bounded(1);
         crate::explorer::spawn_thread("find-to-exclude", move || {

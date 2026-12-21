@@ -466,6 +466,12 @@ impl Render for WelcomePage {
                 heading()
             });
             blocks.push(self.summary(s, cx));
+            if s.classic()
+                && s.classic_colors == crate::settings::FileColors::Modified
+                && !crate::xy_style::custom_filters()
+            {
+                blocks.push(panel::age_legend(s));
+            }
             blocks.push(self.actions(s, cx));
             if self.customize {
                 blocks.push(self.source_section(s, window, cx));

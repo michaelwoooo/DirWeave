@@ -805,16 +805,15 @@ fn a_folder_from_outside_with_no_window_brings_back_the_last_session(cx: &mut Te
     });
     assert!(handled);
     settle(cx);
-    assert_eq!(workspaces(cx).len(), 2);
+    assert_eq!(workspaces(cx).len(), 1);
     let front = window_on(cx, r"C:\a");
     assert_eq!(
         tabs_of(front, cx),
-        [Some(p(r"C:\a")), Some(p(r"C:\b")), Some(p(r"C:\d"))]
+        [r"C:\a", r"C:\b", r"C:\c", r"C:\d"].map(|dir| Some(p(dir)))
     );
     assert_eq!(active_tab(front, cx), Some(p(r"C:\d")));
-    assert_eq!(tabs_of(window_on(cx, r"C:\c"), cx), [Some(p(r"C:\c"))]);
-    assert_eq!(last_active(cx), Some(front.into()));
-    assert_eq!(saved_firsts(cx), [p(r"C:\a"), p(r"C:\c")]);
+    assert_eq!(saved_firsts(cx), [p(r"C:\a")]);
+    assert_eq!(saved_windows(cx)[0].session.tabs.len(), 4);
 }
 
 /// Single window mode off: the folder gets a window of its own, in front of the last session's.
@@ -895,18 +894,39 @@ fn a_folder_opened_before_the_settings_are_read_keeps_the_last_session(cx: &mut 
     let window = workspaces(cx)[0];
     two_saved_windows(cx, true);
     settle(cx);
-    assert_eq!(workspaces(cx).len(), 2);
+    assert_eq!(workspaces(cx).len(), 1);
     assert_eq!(
         tabs_of(window, cx),
-        [Some(p(r"C:\a")), Some(p(r"C:\b")), Some(p(r"C:\d"))]
+        [r"C:\a", r"C:\b", r"C:\c", r"C:\d"].map(|dir| Some(p(dir)))
     );
+    assert_eq!(active_tab(window, cx), Some(p(r"C:\d")));
+    assert_eq!(saved_firsts(cx), [p(r"C:\a")]);
+    assert_eq!(saved_windows(cx)[0].session.tabs.len(), 4);
+}
+
+#[gpui::test]
+fn takeover_reuses_a_pinned_folder_from_the_second_saved_window(cx: &mut TestAppContext) {
+    no_window_yet(cx);
+    settings(cx, |s| {
+        s.start_location = StartLocation::LastSession;
+        s.single_window = true;
+        s.session_windows = vec![
+            saved_window(&[r"C:\a", r"C:\b"], None),
+            saved_window_with_pins(&[r"C:\c"], &[r"C:\c"]),
+        ];
+    });
+    let services = services(&fake_fs());
+    let open = taken_over(r"C:\c", &[], false);
+    assert!(cx.update(|cx| crate::open_request::open_taken_over(cx, &services, &open)));
+    settle(cx);
+    assert_eq!(workspaces(cx).len(), 1);
+    let front = workspaces(cx)[0];
     assert_eq!(
-        active_tab(window, cx),
-        Some(p(r"C:\d")),
-        "the folder in front"
+        tabs_of(front, cx),
+        [r"C:\c", r"C:\a", r"C:\b"].map(|dir| Some(p(dir)))
     );
-    assert_eq!(tabs_of(window_on(cx, r"C:\c"), cx), [Some(p(r"C:\c"))]);
-    assert_eq!(saved_firsts(cx), [p(r"C:\a"), p(r"C:\c")]);
+    assert_eq!(active_tab(front, cx), Some(p(r"C:\c")));
+    assert!(saved_windows(cx)[0].session.tabs[0].pinned);
 }
 
 /// Windows activates a maximized window when it shows it, even one opened behind, a moment after

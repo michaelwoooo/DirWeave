@@ -11,6 +11,23 @@ use crate::explorer::{Explorer, StartClock};
 use crate::settings::SettingsStore;
 
 impl Workspace {
+    /// A folder request in single-window mode must not reopen secondary windows. Their
+    /// tabs still need to be restored before saving the new session over the old one.
+    pub(crate) fn startup_windows(
+        settings: &crate::settings::Settings,
+        on_folder: bool,
+    ) -> Vec<crate::settings::SessionWindow> {
+        let mut windows = settings.last_windows();
+        if on_folder && settings.single_window && windows.len() > 1 {
+            let others = windows.split_off(1);
+            let front = &mut windows[0].session;
+            for other in others {
+                super::classic::append_window_tabs(front, other.session.tabs);
+            }
+        }
+        windows
+    }
+
     /// Restores the last session. The first tab is already open on the first pane of `session.tabs[0]`.
     pub(super) fn restore_session(
         &mut self,
@@ -206,7 +223,7 @@ impl Workspace {
                 }
                 return;
             }
-            let others = store.settings.last_windows();
+            let others = Self::startup_windows(&store.settings, self.opened_on_folder);
             let single_window = store.settings.single_window;
             if others.is_empty() {
                 return;

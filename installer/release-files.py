@@ -44,6 +44,10 @@ paths.update('crates/app/assets/brand/dirweave' + suffix for suffix in
              ['.ico', '.svg', '-small.svg', '-32.png', '-96.png'])
 paths.update(['README.en.md', '.github/assets/dirweave-classic.png'])
 paths.add('crates/app/locales/brand.yml')
+paths.update('crates/app/src/' + name for name in [
+    'platform/everything.rs', 'platform/style_editor.rs', 'platform/style_editor/layout.rs',
+    'platform/style_editor/native.rs', 'platform/style_editor/labels.tsv', 'xy_style.rs',
+    'xy_style/fonts.rs', 'xy_style/list.rs', 'xy_style/schema.rs', 'xy_style/templates.rs'])
 paths.add('tools/xtask/examples/dirweave_sign.rs')
 paths.update('installer/' + name for name in [
     'DirWeave.md', 'build-dirweave.ps1', 'release-files.py', 'dirweave.nsi',

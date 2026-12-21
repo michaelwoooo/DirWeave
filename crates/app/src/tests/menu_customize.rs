@@ -306,6 +306,99 @@ fn the_box_takes_other_programs_items_and_says_what_it_does_not(cx: &mut TestApp
     assert!(settings(cx).menu_layout.is_empty(), "let go over nothing");
 }
 
+fn remember_long_shell_menu() {
+    use crate::menu_rows::{Place, Row, remember};
+    let items = (1..=40)
+        .map(|n| {
+            Place::Row(Row {
+                text: format!("Shell action {n}"),
+                submenu: n == 40,
+                enabled: true,
+                access: None,
+                icon: None,
+                apart: false,
+            })
+        })
+        .collect();
+    remember(".txt", None, items, true);
+}
+
+#[gpui::test]
+fn the_last_shell_item_can_be_dragged_straight_across_after_scrolling(cx: &mut TestAppContext) {
+    remember_long_shell_menu();
+    let cx = menu_order_page(cx);
+    change(cx, |s| s.expand_more_options = true);
+    cx.simulate_resize(size(px(1200.), px(640.)));
+    refresh(cx);
+    let viewport = drawn(cx, "settings-scroll");
+    assert!(drawn(cx, "menu-editor-menu").bottom() > viewport.bottom());
+    cx.simulate_event(gpui::ScrollEvent {
+        position: viewport.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-5000.))),
+        ..Default::default()
+    });
+    refresh(cx);
+    let menu = drawn(cx, "menu-editor-menu");
+    let hidden = drawn(cx, "menu-editor-hidden");
+    let row = drawn(cx, "menu-editor item Shell action 40");
+    assert!(hidden.top() < viewport.top());
+    assert!(hidden.bottom() >= menu.bottom());
+    let target = Bounds::new(
+        point(hidden.left(), row.top()),
+        size(hidden.size.width, row.size.height),
+    );
+    assert!(viewport.contains(&row.center()) && viewport.contains(&target.center()));
+    drag(cx, row, target);
+    assert_eq!(settings(cx).menu_hidden, ["item:Shell action 40"]);
+    assert!(settings(cx).menu_pinned.is_empty());
+}
+
+#[gpui::test]
+fn the_hidden_list_can_outgrow_the_menu(cx: &mut TestAppContext) {
+    remember_long_shell_menu();
+    let cx = menu_order_page(cx);
+    change(cx, |s| {
+        s.expand_more_options = true;
+        s.menu_hidden = (1..=40).map(|n| format!("item:Shell action {n}")).collect();
+    });
+    refresh(cx);
+    let hidden = drawn(cx, "menu-editor-hidden");
+    let last = drawn(cx, "menu-editor hidden item:Shell action 40");
+    assert!(last.top() > drawn(cx, "menu-editor-menu").bottom());
+    assert!(last.bottom() <= hidden.bottom());
+    let menu = drawn(cx, "menu-editor entry open");
+    drag(cx, last, menu);
+    assert_eq!(settings(cx).menu_hidden.len(), 39);
+    assert!(
+        cx.debug_bounds("menu-editor item Shell action 40")
+            .is_some()
+    );
+    assert_eq!(reads(cx).as_deref(), Some("Shell action 40"));
+}
+
+#[gpui::test]
+fn restoring_an_item_in_collapsed_more_options_keeps_undo_focused(cx: &mut TestAppContext) {
+    remember_long_shell_menu();
+    let cx = menu_order_page(cx);
+    change(cx, |s| {
+        s.expand_more_options = false;
+        s.menu_hidden = vec!["item:Shell action 40".into()];
+    });
+    refresh(cx);
+    let hidden = drawn(cx, "menu-editor hidden item:Shell action 40");
+    let menu = drawn(cx, "menu-editor entry open");
+    drag(cx, hidden, menu);
+    assert!(settings(cx).menu_hidden.is_empty());
+    assert!(
+        cx.debug_bounds("menu-editor item Shell action 40")
+            .is_none()
+    );
+    assert!(cx.update(|window, cx| window.focused(cx).is_some()));
+    cx.simulate_keystrokes("ctrl-z");
+    refresh(cx);
+    assert_eq!(settings(cx).menu_hidden, ["item:Shell action 40"]);
+}
+
 /// The rows of one entry ("Open" and "Open as folder", "Extract to" and "Extract here") move as one:
 /// the keyboard is on the first of them, and a screen reader is told that one only (#1431).
 #[gpui::test]
