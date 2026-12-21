@@ -2,14 +2,14 @@
 //!
 //! With its last window closed Arke keeps running in the background; without an icon there's no
 //! sign of it and no way to bring it back or quit.
-//! - Left click opens a new window. Right click shows a small menu (new window, quit Arke).
+//! - Left click restores the last window. Right click shows a small menu (new window, quit Arke).
 //! - The icon is the exe's own resource (id 1); no separate file.
 //! - Re-added automatically when Explorer restarts (taskbar recreated).
 //! - Windows notifications come from it ([`notify`]): unlike the toast API they need no Start menu
 //!   shortcut or registry entry, so every copy of Arke has them. With the icon turned off one is
 //!   there for as long as the notification.
 //!
-//! A hidden message-only window on the UI thread receives notifications; actions are queued for the
+//! A hidden top-level window on the UI thread receives notifications; actions are queued for the
 //! gpui side, since the window procedure has no gpui `cx`. Touches only its own window and the
 //! notification area, no registry.
 
@@ -25,11 +25,11 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos,
-    GetSystemMetrics, HICON, HWND_MESSAGE, IMAGE_ICON, LR_DEFAULTCOLOR, LoadIconW, LoadImageW,
+    GetSystemMetrics, HICON, IMAGE_ICON, KillTimer, LR_DEFAULTCOLOR, LoadIconW, LoadImageW,
     MF_CHECKED, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, RegisterClassW, RegisterWindowMessageW,
     SM_CXSMICON, SetForegroundWindow, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    TrackPopupMenu, WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER,
-    WNDCLASSW,
+    TrackPopupMenu, WM_APP, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW,
+    WS_POPUP,
 };
 use windows::core::{Owned, PCWSTR, w};
 
@@ -42,13 +42,19 @@ const MENU_OPEN: usize = 1;
 const MENU_QUIT: usize = 2;
 const MENU_TAKEOVER: usize = 3;
 const MENU_UPDATE: usize = 4;
+const MENU_NEW: usize = 5;
+const MENU_SETTINGS: usize = 6;
 
 /// The menu's words, in the user's language when the menu opens.
 pub struct Labels {
-    /// Opens a new window.
+    /// Restore or open the primary window.
     pub open: String,
+    /// Create a separate window.
+    pub new_window: String,
+    /// Show the Settings tab.
+    pub settings: String,
     /// Switches "Open folders in Arke" on or off.
-    pub takeover: String,
+    pub takeover: Option<String>,
     /// Quits Arke.
     pub quit: String,
     /// Shows the update that was found; `None` when there is none.
@@ -65,6 +71,8 @@ static FOR_NOTICE: AtomicBool = AtomicBool::new(false);
 static UNNAMED: AtomicBool = AtomicBool::new(false);
 /// Takes such an icon away when Windows never said that its notification is gone.
 const NOTICE_TIMER: usize = 1;
+const RETRY_TIMER: usize = 2;
+static RETRIES: AtomicU32 = AtomicU32::new(0);
 const NOTICE_AT_MOST_MS: u32 = 60_000;
 /// Whether "Open folders in Arke" is on, for the menu's check mark.
 static TAKEOVER: AtomicBool = AtomicBool::new(false);
@@ -105,7 +113,21 @@ pub fn set_visible(visible: bool) -> bool {
         FOR_NOTICE.store(false, Ordering::Relaxed);
         return true;
     }
-    make_window().is_some_and(add_icon)
+    let Some(hwnd) = make_window() else {
+        return false;
+    };
+    show_or_retry(hwnd)
+}
+
+fn show_or_retry(hwnd: HWND) -> bool {
+    let shown = add_icon(hwnd);
+    // Explorer may not be ready just after sign-in or a taskbar restart.
+    if !shown {
+        RETRIES.store(10, Ordering::Relaxed);
+        // SAFETY: a window on this thread; its timers expire with it.
+        unsafe { SetTimer(Some(hwnd), RETRY_TIMER, 1000, None) };
+    }
+    shown
 }
 
 /// Shows a Windows notification, which brings Arke's window back when clicked
@@ -175,7 +197,7 @@ fn make_window() -> Option<HWND> {
     let class = WNDCLASSW {
         lpfnWndProc: Some(window_proc),
         hInstance: module.into(),
-        lpszClassName: w!("ArkeTray"),
+        lpszClassName: w!("DirWeaveTray"),
         ..Default::default()
     };
     // Its result is ignored: registering again (the icon shown a second time) fails harmlessly,
@@ -186,18 +208,19 @@ fn make_window() -> Option<HWND> {
     // SAFETY: the name is a NUL-terminated literal.
     let taskbar_created = unsafe { RegisterWindowMessageW(w!("TaskbarCreated")) };
     TASKBAR_CREATED.store(taskbar_created, Ordering::Relaxed);
-    // SAFETY: on the UI thread, a message-only window of the class registered above.
+    // Message-only windows miss the TaskbarCreated broadcast after Explorer restarts.
+    // SAFETY: on the UI thread, a hidden top-level window of the class registered above.
     let created = unsafe {
         CreateWindowExW(
-            WINDOW_EX_STYLE(0),
-            w!("ArkeTray"),
+            WS_EX_TOOLWINDOW,
+            w!("DirWeaveTray"),
             w!("DirWeave"),
-            WINDOW_STYLE(0),
+            WS_POPUP,
             0,
             0,
             0,
             0,
-            Some(HWND_MESSAGE),
+            None,
             None,
             Some(module.into()),
             None,
@@ -316,7 +339,8 @@ fn show_menu(hwnd: HWND) {
     };
     let labels = labels(UPDATE.lock().as_deref());
     let open = wide(&labels.open);
-    let takeover = wide(&labels.takeover);
+    let new_window = wide(&labels.new_window);
+    let settings = wide(&labels.settings);
     let quit = wide(&labels.quit);
     let update: Option<Vec<u16>> = labels.update.as_deref().map(wide);
     // SAFETY: a new popup menu; nothing is passed.
@@ -335,20 +359,28 @@ fn show_menu(hwnd: HWND) {
     }
     // SAFETY: the menu is ours; the string outlives the call.
     let _ = unsafe { AppendMenuW(*menu, MF_STRING, MENU_OPEN, PCWSTR(open.as_ptr())) };
-    let checked = if TAKEOVER.load(Ordering::Relaxed) {
-        MF_CHECKED
-    } else {
-        MF_UNCHECKED
-    };
-    // SAFETY: the menu is ours; the string outlives the call.
-    let _ = unsafe {
-        AppendMenuW(
-            *menu,
-            MF_STRING | checked,
-            MENU_TAKEOVER,
-            PCWSTR(takeover.as_ptr()),
-        )
-    };
+    // SAFETY: the menu is ours; both strings outlive the calls.
+    unsafe {
+        let _ = AppendMenuW(*menu, MF_STRING, MENU_NEW, PCWSTR(new_window.as_ptr()));
+        let _ = AppendMenuW(*menu, MF_STRING, MENU_SETTINGS, PCWSTR(settings.as_ptr()));
+    }
+    if let Some(text) = labels.takeover {
+        let takeover = wide(text);
+        let checked = if TAKEOVER.load(Ordering::Relaxed) {
+            MF_CHECKED
+        } else {
+            MF_UNCHECKED
+        };
+        // SAFETY: the menu is ours; the string outlives the call.
+        let _ = unsafe {
+            AppendMenuW(
+                *menu,
+                MF_STRING | checked,
+                MENU_TAKEOVER,
+                PCWSTR(takeover.as_ptr()),
+            )
+        };
+    }
     // SAFETY: the menu is ours.
     let _ = unsafe { AppendMenuW(*menu, MF_SEPARATOR, 0, PCWSTR::null()) };
     // SAFETY: the menu is ours; the string outlives the call.
@@ -377,6 +409,8 @@ fn show_menu(hwnd: HWND) {
     let chosen = chosen.0 as usize;
     match chosen {
         MENU_OPEN => send(TrayCommand::Open),
+        MENU_NEW => send(TrayCommand::NewWindow),
+        MENU_SETTINGS => send(TrayCommand::Settings),
         MENU_TAKEOVER => send(TrayCommand::ToggleTakeover),
         MENU_QUIT => send(TrayCommand::Quit),
         MENU_UPDATE => send(TrayCommand::Update),
@@ -415,9 +449,15 @@ unsafe extern "system" fn window_proc(
         notice_gone();
         return LRESULT(0);
     }
+    if message == WM_TIMER && wparam.0 == RETRY_TIMER {
+        if add_icon(hwnd) || RETRIES.fetch_sub(1, Ordering::Relaxed) <= 1 {
+            // SAFETY: this timer belongs to this window on this thread.
+            let _ = unsafe { KillTimer(Some(hwnd), RETRY_TIMER) };
+        }
+        return LRESULT(0);
+    }
     if message != 0 && message == TASKBAR_CREATED.load(Ordering::Relaxed) {
-        // Explorer restarted and the icon is gone: add it back.
-        add_icon(hwnd);
+        show_or_retry(hwnd);
         return LRESULT(0);
     }
     // SAFETY: other messages get default handling.

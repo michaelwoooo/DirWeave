@@ -1,4 +1,4 @@
-; Build with build-dirweave.ps1. Keep the per-user install root and uninstall key stable.
+; Build with build-dirweave.ps1. Keep the registered per-user install root on repair and update.
 Unicode true
 RequestExecutionLevel user
 ManifestDPIAware true
@@ -48,15 +48,20 @@ BrandingText "DirWeave  ·  Mr.聽風"
 !define MUI_HEADERIMAGE_BITMAP "dirweave-header.bmp"
 !define MUI_HEADERIMAGE_UNBITMAP "dirweave-header.bmp"
 !define MUI_WELCOMEPAGE_TITLE "安装 DirWeave ${LABEL}"
-!define MUI_WELCOMEPAGE_TEXT "适用于 Windows 的双窗格文件管理器。$\r$\n$\r$\n只为当前用户安装，无需管理员权限。$\r$\n不替换 Windows 文件资源管理器。$\r$\n$\r$\n安装到：$\r$\n%LOCALAPPDATA%\Programs\DirWeave$\r$\n$\r$\n升级前请退出 DirWeave。设置和标签页记录会保留。"
+!define MUI_WELCOMEPAGE_TEXT "适用于 Windows 的双窗格文件管理器。$\r$\n$\r$\n只为当前用户安装，无需管理员权限。$\r$\n不替换 Windows 文件资源管理器。$\r$\n$\r$\n首次安装可选择程序目录。$\r$\n更新和修复将沿用原安装位置。$\r$\n$\r$\n升级前请从托盘退出 DirWeave。设置和标签页记录会保留。"
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_CUSTOMFUNCTION_PRE DirectoryPre
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE DirectoryLeave
+!define MUI_DIRECTORYPAGE_TEXT_TOP "请选择当前用户有写入权限的本地空文件夹。可直接修改路径，或单击“浏览”选择位置。$\r$\n$\r$\n个人设置单独保存在 %LOCALAPPDATA%\DirWeave。"
+!define MUI_DIRECTORYPAGE_TEXT_DESTINATION "程序安装目录"
+!insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_INSTFILES
 !define MUI_FINISHPAGE_RUN "$INSTDIR\DirWeave.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "启动 DirWeave"
 !define MUI_FINISHPAGE_TEXT "DirWeave 已安装。首次打开默认使用经典双窗格。$\r$\n$\r$\n默认自动检查并验证正式版更新。可在“设置 → 关于与更新”中管理。"
 !insertmacro MUI_PAGE_FINISH
-!define MUI_UNCONFIRMPAGE_TEXT_TOP "将删除 DirWeave 程序及其快捷方式。个人设置、标签页记录和收藏夹会保留。卸载前请先退出 DirWeave。"
+!define MUI_UNCONFIRMPAGE_TEXT_TOP "将恢复文件夹打开方式，移除登录启动、程序及快捷方式。个人设置、标签页记录和收藏夹会保留。卸载前请右键单击托盘图标，选择“退出 DirWeave”。"
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_UNPAGE_FINISH
@@ -64,6 +69,7 @@ BrandingText "DirWeave  ·  Mr.聽風"
 
 Var Stage
 Var FirstInstall
+Var RegisteredDir
 Var StartOwned
 Var DeskOwned
 Var Lock
@@ -94,11 +100,76 @@ Var LaunchArgs
     ClearErrors
     FileOpen $0 "$INSTDIR\DirWeave.exe" a
     ${If} ${Errors}
-      !insertmacro StopWith 32 "无法替换程序文件。请关闭所有 DirWeave 窗口，等待退出后重试。"
+      !insertmacro StopWith 32 "无法替换程序文件。请右键单击托盘图标并选择“退出 DirWeave”，等待文件操作完成后重试。"
     ${EndIf}
     FileClose $0
   ${EndIf}
 !macroend
+
+Function DirectoryPre
+  ${If} $FirstInstall == 0
+    Abort
+  ${EndIf}
+FunctionEnd
+
+; The directory page is skipped for silent installs. Validate at both entry points.
+Function DirectoryLeave
+  StrCpy $5 $INSTDIR 2 1
+  StrLen $6 $INSTDIR
+  ${If} $5 != ":\"
+  ${OrIf} $6 > 210
+    Goto badPath
+  ${EndIf}
+  ; NSIS GetFullPathName fails when intermediate folders do not exist yet.
+  StrCpy $8 $INSTDIR
+  System::Call 'kernel32::GetFullPathNameW(w r8, i ${NSIS_MAX_STRLEN}, w .r7, p 0) i .r6'
+  ${If} $6 <= 3
+  ${OrIf} $6 > 210
+    Goto badPath
+  ${EndIf}
+  StrCpy $5 $7 1 -1
+  ${If} $5 == "\"
+    StrCpy $7 $7 -1
+  ${EndIf}
+  StrCpy $5 $7 3
+  System::Call 'kernel32::GetDriveTypeW(w r5) i .r6'
+  ${If} $6 != 3
+    Goto badPath
+  ${EndIf}
+  !ifdef QA_ROOT
+    StrLen $6 "${QA_ROOT}\"
+    StrCpy $5 $7 $6
+    ${If} $5 != "${QA_ROOT}\"
+      Goto badPath
+    ${EndIf}
+  !endif
+  ${If} $FirstInstall == 0
+    ${If} $7 != $RegisteredDir
+      Goto badPath
+    ${EndIf}
+    Return
+  ${EndIf}
+  StrCpy $INSTDIR $7
+  ${If} ${FileExists} "$INSTDIR\*.*"
+    ClearErrors
+    FindFirst $5 $6 "$INSTDIR\*.*"
+    ${DoUntil} ${Errors}
+      ${If} $6 != "."
+      ${AndIf} $6 != ".."
+        FindClose $5
+        !insertmacro StopWith 80 "此文件夹不是空的。请选择空文件夹，或在路径末尾添加 \DirWeave。"
+      ${EndIf}
+      FindNext $5 $6
+    ${Loop}
+    FindClose $5
+  ${ElseIf} ${FileExists} "$INSTDIR"
+    Goto badPath
+  ${EndIf}
+  ClearErrors
+  Return
+badPath:
+  !insertmacro StopWith 87 "请选择本地硬盘上有效的文件夹，不能使用盘符根目录，路径最长 210 个字符。"
+FunctionEnd
 
 Function .onInit
   !insertmacro Init
@@ -108,16 +179,32 @@ Function .onInit
     !insertmacro StopWith 1633 "需要 64 位 Windows 10 1809 或更高版本。"
   ${EndIf}
   ; Do not let /D redirect an upgrade or its uninstall record into an unrelated directory.
-  StrCpy $INSTDIR "${DEST}"
-  ReadRegStr $0 HKCU "${KEY}" "InstallLocation"
+  ReadRegStr $RegisteredDir HKCU "${KEY}" "InstallLocation"
   StrCpy $FirstInstall 1
+  ${If} $RegisteredDir != ""
+    StrCpy $FirstInstall 0
+    StrCpy $INSTDIR $RegisteredDir
+    ReadRegStr $5 HKCU "${KEY}" "UninstallString"
+    ${If} $5 != '"$INSTDIR\${UNINSTALLER}"'
+    ${OrIfNot} ${FileExists} "$INSTDIR\${UNINSTALLER}"
+      !insertmacro StopWith 1605 "无法确认现有安装的位置和卸载程序，请先检查安装记录。"
+    ${EndIf}
+  ${Else}
+    ; NSIS can silently discard an invalid /D and fall back to the default.
+    System::Call 'kernel32::GetCommandLineW() w .r5'
+    ${GetOptions} $5 "/D=" $6
+    ${IfNot} ${Errors}
+      StrCpy $INSTDIR $6
+      Call DirectoryLeave
+    ${EndIf}
+  ${EndIf}
   StrCpy $Updating 0
   StrCpy $LaunchAfter 0
   ${GetParameters} $2
   ClearErrors
   ${GetOptions} $2 "/UPDATE" $3
   ${IfNot} ${Errors}
-    ${If} $0 != "$INSTDIR"
+    ${If} $FirstInstall == 1
     ${OrIfNot} ${FileExists} "$INSTDIR\DirWeave.exe"
     ${OrIfNot} ${FileExists} "$INSTDIR\${UNINSTALLER}"
       !insertmacro StopWith 1605 "自动更新只能用于已有的 DirWeave 安装。"
@@ -138,8 +225,7 @@ Function .onInit
       ${EndIf}
     ${EndIf}
   ${EndIf}
-  ${If} $0 == "$INSTDIR"
-    StrCpy $FirstInstall 0
+  ${If} $FirstInstall == 0
     ReadRegStr $R1 HKCU "${KEY}" "DisplayVersion"
     ReadRegDWORD $R2 HKCU "${KEY}" "EstimatedSize"
     ReadRegStr $1 HKCU "${KEY}" "VersionOrder"
@@ -151,12 +237,6 @@ Function .onInit
     ${If} $2 == 1
       !insertmacro StopWith 1638 "已安装较新的 DirWeave，已阻止降级。"
     ${EndIf}
-  ${ElseIf} $0 != ""
-  ${OrIf} ${FileExists} "$INSTDIR\DirWeave.exe"
-  ${OrIf} ${FileExists} "$INSTDIR\${UNINSTALLER}"
-  ${OrIf} ${FileExists} "$INSTDIR\LICENSE.txt"
-  ${OrIf} ${FileExists} "$INSTDIR\NOTICE.txt"
-    !insertmacro StopWith 80 "安装位置已被其他文件占用，请先检查 $INSTDIR。"
   ${EndIf}
 FunctionEnd
 
@@ -188,6 +268,7 @@ FunctionEnd
 
 Section "主程序及开始菜单" Main
   SectionIn RO
+  Call DirectoryLeave
   ; The old process initiates the update during shutdown. Never force it or a
   ; second window to exit. A busy installation can retry on the next exit.
   ${If} $Updating == 1
@@ -229,6 +310,7 @@ Section "主程序及开始菜单" Main
   ExecWait '"$INSTDIR\DirWeave.exe" --version' $0
   IfErrors rollback
   IntCmp $0 0 +1 rollback rollback
+  SetErrorLevel 0
   WriteRegStr HKCU "${KEY}" "DisplayName" "DirWeave"
   WriteRegStr HKCU "${KEY}" "Publisher" "Mr.聽風"
   WriteRegStr HKCU "${KEY}" "InstallLocation" "$INSTDIR"
@@ -300,15 +382,17 @@ Section /o "创建桌面快捷方式" Desktop
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${Main} "安装应用和许可文件。不会接管系统文件夹，也不会改动 Arke 或便携版的配置。"
+  !insertmacro MUI_DESCRIPTION_TEXT ${Main} "安装应用和许可文件。系统集成默认关闭，可安装后在设置中开启。"
   !insertmacro MUI_DESCRIPTION_TEXT ${Desktop} "在当前用户的桌面创建 DirWeave 快捷方式。升级会保留已有快捷方式。"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Function un.onInit
   !insertmacro Init
   ReadRegStr $0 HKCU "${KEY}" "InstallLocation"
-  ${If} $INSTDIR != "${DEST}"
-  ${OrIf} $INSTDIR != $0
+  ReadRegStr $1 HKCU "${KEY}" "UninstallString"
+  ${If} $INSTDIR != $0
+  ${OrIf} $1 != '"$INSTDIR\${UNINSTALLER}"'
+  ${OrIfNot} ${FileExists} "$INSTDIR\${UNINSTALLER}"
     !insertmacro StopWith 1605 "安装位置与记录不一致，已停止卸载。"
   ${EndIf}
 FunctionEnd
@@ -316,6 +400,14 @@ FunctionEnd
 Section "Uninstall"
   !insertmacro CheckClosed
   ClearErrors
+  ${IfNot} ${FileExists} "$INSTDIR\DirWeave.exe"
+    !insertmacro StopWith 1605 "主程序缺失。请先运行安装程序修复，再卸载以恢复系统集成。"
+  ${EndIf}
+  ExecWait '"$INSTDIR\DirWeave.exe" --remove-integration' $0
+  ${If} ${Errors}
+  ${OrIf} $0 != 0
+    !insertmacro StopWith 1603 "无法恢复文件夹接管或登录启动设置。已保留程序，请完全退出 DirWeave 后重试。"
+  ${EndIf}
   ${If} ${FileExists} "$INSTDIR\DirWeave.exe"
     Delete "$INSTDIR\DirWeave.exe"
     ${If} ${Errors}

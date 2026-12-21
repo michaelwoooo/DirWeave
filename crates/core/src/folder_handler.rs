@@ -396,9 +396,10 @@ fn com_class_key() -> String {
 /// so entries of the same kind keep their order.
 fn in_put_back_order(entries: &mut [BackupEntry]) {
     let class = com_class_key();
+    let dirweave = dirweave_class();
     entries.sort_by_key(|entry| {
         // 0: a command (the default value), 1: anything else (`DelegateExecute`), 2: the class.
-        if entry.key.eq_ignore_ascii_case(&class) {
+        if entry.key.eq_ignore_ascii_case(&class) || entry.key.eq_ignore_ascii_case(&dirweave) {
             2
         } else {
             u8::from(!entry.value.is_empty())
@@ -545,6 +546,101 @@ pub fn apply_mode(
         applied.dropped = drop_win_e(reg, store)?;
     }
     Ok(applied)
+}
+
+/// The installed DirWeave server is independent of other file managers, including Arke.
+pub const DIRWEAVE_CLSID: &str = "{159FCCB3-45DC-4927-AD0F-B4397C02B3A4}";
+
+fn dirweave_class() -> String {
+    classes_key(&format!(r"CLSID\{DIRWEAVE_CLSID}\LocalServer32"))
+}
+
+fn dirweave_specs(exe: &Path, win_e: bool) -> Vec<Spec> {
+    let mut list = specs(exe, win_e, VerbMode::Com);
+    let class = com_class_key();
+    for spec in &mut list {
+        if spec.key == class {
+            spec.key = dirweave_class();
+        }
+        if spec.data == ARKE_CLSID {
+            spec.data = DIRWEAVE_CLSID.to_owned();
+        }
+        // The installer has a fixed path. Never classify another manager's command
+        // (including Arke's or a different DirWeave.exe) as ours during restore.
+        spec.pattern = Pattern::Literal(spec.data.clone());
+        if spec.data.is_empty() {
+            spec.stock = true;
+        }
+    }
+    list
+}
+
+/// Apply only a verified per-user COM handler. A missing backup never authorizes
+/// removing shared shell defaults. `None` restores, `Some` selects Win+E as well.
+///
+/// # Errors
+/// Returns the registration, verification or recovery failure. A failed write
+/// leaves the backup in place until rollback has finished.
+pub fn sync_dirweave(
+    reg: &dyn Registry,
+    store: &dyn BackupStore,
+    exe: &Path,
+    wanted: Option<bool>,
+    check: &dyn Fn() -> bool,
+) -> Result<(), Error> {
+    let all = dirweave_specs(exe, true);
+    let saved = store.load()?;
+    if let Some(b) = &saved {
+        if b.version != 1
+            || b.entries.iter().any(|e| {
+                !all.iter()
+                    .any(|s| s.key == e.key && s.value == e.value && s.pattern == e.ours)
+            })
+            || b.created_keys
+                .iter()
+                .any(|key| !all.iter().any(|s| chain(&s.key).contains(key)))
+        {
+            return Err(Error::Backup("unexpected DirWeave shell backup".into()));
+        }
+    } else if handled_by(reg, exe) {
+        return Err(Error::Backup("missing DirWeave shell backup".into()));
+    }
+    let Some(win_e) = wanted else {
+        if saved.is_some() {
+            restore(reg, store)?;
+        }
+        return Ok(());
+    };
+    let mut entries = if win_e {
+        all
+    } else {
+        dirweave_specs(exe, false)
+    };
+    let class = dirweave_class();
+    let server = entries.remove(
+        entries
+            .iter()
+            .position(|s| s.key == class)
+            .expect("COM class"),
+    );
+    let install = || -> Result<(), Error> {
+        apply_specs(reg, store, std::slice::from_ref(&server))?;
+        if !check() {
+            return Err(Error::Registry("DirWeave COM activation failed".into()));
+        }
+        apply_specs(reg, store, &entries)?;
+        if !win_e {
+            drop_win_e(reg, store)?;
+        }
+        Ok(())
+    };
+    if let Err(err) = install() {
+        if store.load()?.is_some() {
+            restore(reg, store)?;
+        }
+        return Err(err);
+    }
+    Ok(())
 }
 
 /// Registers only Arke's COM class (for the exe at `exe`), with its backup entry, and leaves the
@@ -1171,6 +1267,13 @@ impl BackupStore for FileBackup {
         if let Ok(backup) = serde_json::from_slice::<Backup>(&bytes) {
             return Ok(Some(backup));
         }
+        if self
+            .0
+            .file_name()
+            .is_some_and(|n| n == "dirweave-shell.json")
+        {
+            return Err(Error::Backup("unreadable DirWeave shell backup".into()));
+        }
         // Unreadable: keep it for the user and carry on as if there were none.
         let aside = self.0.with_extension("json.bad");
         log::warn!(
@@ -1205,6 +1308,45 @@ impl BackupStore for FileBackup {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dirweave_restores_other_handlers_and_verifies_before_taking_over() {
+        let reg = MemoryRegistry::default();
+        let backup = MemoryBackup::default();
+        let exe = Path::new(r"C:\Apps\DirWeave\DirWeave.exe");
+        let key = verb_key("open");
+        let home = win_e_specs(exe)[0].key.clone();
+        reg.put(&key, "", r#""C:\Arke\arke.exe" "%1""#);
+        reg.put(&key, "DelegateExecute", ARKE_CLSID);
+        reg.put(&com_class_key(), "", r#""C:\Arke\arke.exe""#);
+        reg.put(&home, "", "other --home");
+        reg.put(&home, "DelegateExecute", "");
+        let before = reg.snapshot();
+        let sync = |on, works| sync_dirweave(&reg, &backup, exe, on, &|| works);
+        sync(None, false).unwrap();
+        assert_eq!(reg.snapshot(), before);
+        assert!(sync(Some(true), false).is_err());
+        assert_eq!(reg.snapshot(), before);
+        assert!(backup.load().unwrap().is_none());
+        sync(Some(false), true).unwrap();
+        assert_eq!(
+            reg.text(&key, "DelegateExecute").as_deref(),
+            Some(DIRWEAVE_CLSID)
+        );
+        assert_eq!(reg.text(&home, "").as_deref(), Some("other --home"));
+        assert!(handled_by(&reg, exe));
+        sync(Some(true), true).unwrap();
+        assert!(reg.text(&home, "").unwrap().ends_with(" --home"));
+        sync(Some(false), true).unwrap();
+        assert_eq!(reg.text(&home, "").as_deref(), Some("other --home"));
+        sync(None, false).unwrap();
+        assert_eq!(reg.snapshot(), before);
+        sync(Some(true), true).unwrap();
+        reg.put(&key, "", "another manager");
+        sync(None, false).unwrap();
+        assert_eq!(reg.text(&key, "").as_deref(), Some("another manager"));
+        assert!(backup.load().unwrap().is_none());
+    }
 
     const EXE: &str = r"C:\Apps\Arke\arke.exe";
     const OPEN_CMD: &str = r"Software\Classes\Folder\shell\open\command";

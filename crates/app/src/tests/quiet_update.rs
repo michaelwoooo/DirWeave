@@ -413,7 +413,15 @@ fn switching_the_channel_drops_a_download_it_doesnt_offer(cx: &mut TestAppContex
 
     cx.update(|_, cx| {
         SettingsStore::global(cx).update(cx, |s, cx| {
-            s.update(|st| st.update_channel_choice = Some(Channel::Nightly), cx);
+            // A build with a release source would otherwise start a second check
+            // whose empty response invalidates the simulated download.
+            s.update(
+                |st| {
+                    st.update_auto = false;
+                    st.update_channel_choice = Some(Channel::Nightly);
+                },
+                cx,
+            );
         });
         crate::update::channel_changed(Channel::Nightly, cx);
     });
@@ -481,7 +489,10 @@ fn switching_the_channel_stops_a_download_it_doesnt_offer(cx: &mut TestAppContex
     check_finds(cx, "99.0.0-rc.1");
     host.report(Report::Progress(10, 100));
     cx.run_until_parked();
-    cx.update(|_, cx| crate::update::channel_changed(Channel::Stable, cx));
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| s.update(|st| st.update_auto = false, cx));
+        crate::update::channel_changed(Channel::Stable, cx);
+    });
     cx.run_until_parked();
     assert!(host.downloads.lock()[0].stop.load(Ordering::Relaxed));
     assert!(matches!(state(cx), UpdateState::Idle));

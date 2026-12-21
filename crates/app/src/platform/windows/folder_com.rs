@@ -51,7 +51,9 @@ use crate::platform::windows::to_explorer::ItemId;
 /// `arke.exe --com-check`: asks COM for Arke's class and exits 0 when it got it ([`works`]).
 pub(crate) const CHECK_ARG: &str = "--com-check";
 
-/// The class id; the same as `arke_core::folder_handler::ARKE_CLSID`.
+#[cfg(feature = "standalone")]
+const CLSID: GUID = GUID::from_u128(0x159F_CCB3_45DC_4927_AD0F_B439_7C02_B3A4);
+#[cfg(not(feature = "standalone"))]
 const CLSID: GUID = GUID::from_u128(0x8F3B_6C21_4E7A_4D2B_9C5E_A1D0_4F7E_3340);
 
 /// How long [`works`] waits for the check: a working class answers in milliseconds; a refused one
@@ -472,12 +474,12 @@ mod tests {
 
     #[test]
     fn the_class_id_is_the_one_the_folder_verbs_name() {
-        assert!(
-            clsid_text().eq_ignore_ascii_case(arke_core::folder_handler::ARKE_CLSID),
-            "{} vs {}",
-            clsid_text(),
+        let expected = if cfg!(feature = "standalone") {
+            arke_core::folder_handler::DIRWEAVE_CLSID
+        } else {
             arke_core::folder_handler::ARKE_CLSID
-        );
+        };
+        assert!(clsid_text().eq_ignore_ascii_case(expected));
     }
 
     /// The shell names the verb before `Execute`: only "Open in new window" asks for a window of

@@ -609,7 +609,9 @@ fn app_main(mut args: Args) {
         }
         if resident && bench.is_none() {
             install_tray(cx, &services, &store);
-            follow_autostart_setting(&store, &services, cx);
+            if !cfg!(all(windows, feature = "standalone")) {
+                follow_autostart_setting(&store, &services, cx);
+            }
             follow_takeover_setting(&store, &services, cx);
             follow_win_e_hook(&store, &services, cx);
         }

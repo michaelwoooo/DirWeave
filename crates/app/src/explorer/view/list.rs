@@ -229,7 +229,7 @@ impl Explorer {
     pub(super) fn item_a11y_label(&self, entry: &Entry) -> String {
         // As it is shown: a folder's localized name (#370), no extension while they are hidden
         // (#880).
-        self.row_a11y_label(&self.list_name(entry), entry, None)
+        self.row_a11y_label(&self.shown_name_of(entry), entry, None)
     }
 
     /// What a screen reader reads of an item, in every view (#1687): its name as shown, then the

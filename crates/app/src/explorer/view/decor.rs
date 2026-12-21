@@ -284,7 +284,7 @@ impl Explorer {
                 .map_or(ItemIcon::Type, ItemIcon::Target),
         };
         let cut_off = marks.cut_off.get(k).copied().unwrap_or(false);
-        let name = self.list_name(entry);
+        let name = self.shown_name_of(entry);
         let found = marks
             .words
             .as_ref()

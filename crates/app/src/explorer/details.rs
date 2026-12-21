@@ -295,21 +295,6 @@ impl Explorer {
         )
     }
 
-    /// Name as drawn and measured in the list, not the name used for editing or file operations.
-    pub(super) fn list_name(&self, entry: &Entry) -> SharedString {
-        if theme::classic()
-            && self.view_mode == ViewMode::Details
-            && !self.search.mode
-            && self.col_shown(Col::Extension)
-            && entry.shown.is_none()
-            && !entry.extension().is_empty()
-        {
-            super::view::cells::shown_name(entry, false)
-        } else {
-            self.shown_name_of(entry)
-        }
-    }
-
     /// Width of `col` as laid out now (Name's follows the pane until the user sizes it).
     pub(super) fn column_width(&self, col: Col) -> Pixels {
         match (col, self.measured.cols) {
@@ -827,7 +812,7 @@ impl Explorer {
         text_w: &dyn Fn(&str, Pixels) -> Pixels,
     ) -> Pixels {
         match col {
-            Col::Name => text_w(&self.list_name(entry), theme::fs_list()),
+            Col::Name => text_w(&self.shown_name_of(entry), theme::fs_list()),
             Col::Modified | Col::Created => {
                 let time = if col == Col::Modified {
                     entry.modified

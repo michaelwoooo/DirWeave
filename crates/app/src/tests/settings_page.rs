@@ -654,18 +654,16 @@ fn admin_programs_line_offers_a_fix_while_the_setting_is_on(cx: &mut TestAppCont
         cx.run_until_parked();
     };
     turn(cx, true);
+    if cfg!(feature = "standalone") {
+        assert!(cx.debug_bounds("takeover-admin-fix").is_none());
+        assert!(jobs.try_recv().is_err());
+        return;
+    }
     let fix = cx
         .debug_bounds("takeover-admin-fix")
         .expect("the line and Fix show while the setting is on");
     cx.simulate_click(fix.center(), gpui::Modifiers::none());
     cx.run_until_parked();
-    if cfg!(feature = "standalone") {
-        assert!(
-            jobs.try_recv().is_err(),
-            "standalone cannot register a shell handler"
-        );
-        return;
-    }
     assert_eq!(jobs.try_recv().ok(), Some(AdminProgramsJob::Register));
 
     // While the prompt is up, Fix is shown but does nothing.

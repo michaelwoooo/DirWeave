@@ -10,6 +10,15 @@
 
 pub(crate) use arke_platform::takeover::OpenRequest;
 
+/// Welcome, Settings and the tray must not offer an unavailable shell handler.
+pub(crate) fn integration_available() -> bool {
+    if cfg!(feature = "standalone") {
+        cfg!(windows) && crate::update::installed_by_setup()
+    } else {
+        !crate::paths::is_portable()
+    }
+}
+
 // The watcher for the system file manager's new windows; requests arrive on its channel.
 #[cfg(not(windows))]
 pub(crate) use super::port::takeover::Watcher;

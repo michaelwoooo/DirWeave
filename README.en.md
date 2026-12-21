@@ -1,0 +1,57 @@
+<p align="center">
+  <img src="crates/app/assets/brand/dirweave-96.png" width="80" alt="DirWeave icon">
+</p>
+<h1 align="center">DirWeave</h1>
+<p align="center">A Windows file manager with a classic dual-pane layout by default</p>
+<p align="center">
+  <a href="README.md">简体中文</a> · <strong>English</strong><br>
+  <a href="https://github.com/michaelwoooo/DirWeave/releases"><strong>Download for Windows x64</strong></a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="installer/DirWeave.md">Build instructions (中文)</a>
+</p>
+
+Keep your source folder on the left and the destination on the right. Each pane has its own tabs, so you can switch projects on one side without losing your place on the other.
+
+![DirWeave Classic with design assets on the left, delivery files on the right and recent changes highlighted in green](.github/assets/dirweave-classic.png)
+
+## Download and install
+
+DirWeave supports **Windows 10 version 1809 or later and Windows 11 (x64)**. Choose one executable under **Assets** on the [DirWeave releases page](https://github.com/michaelwoooo/DirWeave/releases). The list is empty until the first release is published.
+
+| Edition | File for 1.0.0 | How to use it |
+| --- | --- | --- |
+| **Installer (recommended)** | `DirWeave-1.0.0-x64-Setup.exe` | Choose an empty local folder for your account. Repairs and upgrades reuse the installed path. |
+| **Portable** | `DirWeave-1.0.0-x64-Portable.exe` | Run it in its own writable folder. Take the adjacent `DirWeave.data` folder with you when moving it. |
+
+The two editions store settings separately. Windows File Explorer remains the default unless you opt in.
+
+## Using the Classic layout
+
+- **Panes:** Press `F10` to switch between one and two panes. In dual-pane mode, `Alt`-click a folder in the tree to open it on the opposite side.
+- **Visual cues:** The active pane has a white background and a blue (left) or brown (right) path bar. Green highlights distinguish files modified in the last hour from other changes today.
+- **Filenames:** The Name column shows full filenames such as `manual.pdf` by default. Show or hide the separate Extension column independently.
+- **Navigation:** Press `Ctrl+L` to enter a path, `Ctrl+J` to filter the current list, or `Ctrl+F` to search by scope, type, date or size.
+- **Previews:** Hover for half a second to preview supported local text files, images or the first page of a PDF. Press Space for Quick Look and `Esc` to close it.
+- **Layout:** Drag toolbar buttons in the layout editor. Press `Ctrl+,` to open Settings, choose a different layout profile or turn hover previews off.
+
+## Windows integration
+
+Both editions support the Windows tray. Control the icon and background operation separately in Settings → General. Click the icon to restore a window. Right-click to open, create a new window, go to Settings or quit. Quit via the tray before manually upgrading or uninstalling.
+
+In the **installed edition**, select folder handling and `Win+E` under Settings → Integration. Enabling `Win+E` also enables folder handling and background operation. Some Windows taskbar shortcuts still open Explorer directly. Sign-in startup is available in Settings → General and opens no window. These options apply to the current account and are off by default, including after an upgrade from builds that saved inactive choices.
+
+The **portable edition** does not register those features. To move an installation, quit via the tray, uninstall and reinstall in a different directory. Uninstall restores folder handling and removes the app’s login shortcut while retaining your profile.
+
+The external preview command is triggered by Space, not hover. The selection-change message only applies to preview tools using a named pipe. Include `{op}` in the external copy command to also hand off moves.
+
+## Updates
+
+Starting with **1.0.0**, DirWeave checks this repository for stable releases about once an hour. It downloads the matching edition, verifies SHA-256 and Minisign signatures, and waits for file operations to finish before restarting or applying the update on normal exit. Check manually or disable automatic updates under **Settings → About and updates → Updates**.
+
+**Beta 1 and V6.6** require a one-time manual upgrade. Close DirWeave, then run the installer or replace the portable executable. Keep your data folder.
+
+## Credits and license
+
+**Mr.聽風** maintains DirWeave as an independent fork of [Arke 0.14.0](https://github.com/Koimsurai/Arke/tree/5336b7c2c0c8b4e9ecea9019e949df6c61feb747), built with Rust and GPUI. Thanks to Koimsurai and the Arke community. The Classic layout takes inspiration from XYplorer.
+
+[Update verification key](installer/dirweave.pub) · [Copyright and modifications](NOTICE) · [AGPL-3.0-only](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Dependency licenses](THIRD_PARTY_LICENSES.md)

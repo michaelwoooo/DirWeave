@@ -161,7 +161,7 @@ fn set(cx: &mut App, f: impl FnOnce(&mut Settings)) {
 
 /// Whether the Start menu row is offered: not when the installer made its own shortcut.
 fn offers_start_menu() -> bool {
-    !crate::update::installed_by_setup()
+    !crate::update::installed_by_setup() && crate::platform::takeover::integration_available()
 }
 
 /// The page was left without Get started: it isn't offered again, and nothing else changes.
@@ -1041,7 +1041,11 @@ impl WelcomePage {
         let connect = self.connect_now(s);
         let (focus, (focused, keys)) = self.held(Group::Takeover, window);
         let page = cx.weak_entity();
-        let options = Takeover::OFFERED;
+        let options = if crate::platform::takeover::integration_available() {
+            Takeover::OFFERED
+        } else {
+            &[Takeover::Off]
+        };
         let on_pick: Vec<OnPick> = options
             .iter()
             .map(|&takeover| -> OnPick {
@@ -1398,12 +1402,14 @@ fn connect_checks(connect: Connect, page: &WeakEntity<WelcomePage>) -> AnyElemen
             toggle(|c| c.start_menu = c.start_menu.map(|on| !on)),
         ));
     }
-    rows.child(super::report_page::check_row(
-        "welcome-autostart",
-        t!(super::settings_panel::AUTOSTART_TITLE),
-        connect.autostart,
-        toggle(|c| c.autostart = !c.autostart),
-    ))
+    rows.when(crate::platform::takeover::integration_available(), |rows| {
+        rows.child(super::report_page::check_row(
+            "welcome-autostart",
+            t!(super::settings_panel::AUTOSTART_TITLE),
+            connect.autostart,
+            toggle(|c| c.autostart = !c.autostart),
+        ))
+    })
     .child(
         div()
             .text_size(theme::fs_12())

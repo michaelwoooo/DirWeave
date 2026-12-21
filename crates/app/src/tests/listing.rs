@@ -1413,8 +1413,9 @@ fn classic_extension_and_color_yield_to_rename_selection_and_filter(cx: &mut Tes
     let marks = frame(cx);
     assert!(marks["docs.v2"].contains("name: docs.v2"));
     assert!(marks[".gitignore"].contains("name: .gitignore"));
-    assert!(marks["archive.tar.gz"].contains("name: archive.tar"));
-    assert!(marks["tool.EXE"].contains("name: tool"));
+    assert!(cx.debug_bounds("details-header-extension").is_some());
+    assert!(marks["archive.tar.gz"].contains("name: archive.tar.gz"));
+    assert!(marks["tool.EXE"].contains("name: tool.EXE"));
     assert!(marks["tool.EXE"].contains("classic color"));
     let name = cx.debug_bounds("name:tool.EXE").unwrap();
     cx.simulate_click(name.center(), Modifiers::none());
@@ -1430,11 +1431,19 @@ fn classic_extension_and_color_yield_to_rename_selection_and_filter(cx: &mut Tes
     cx.simulate_input("tool.exe");
     wait_until(cx, &view, "filtered", |v| view_names(v) == ["tool.EXE"]);
     let marks = frame(cx);
-    assert!(marks["tool.EXE"].contains("found: tool"));
+    assert!(marks["tool.EXE"].contains("found: tool.EXE"));
     assert!(marks["tool.EXE"].contains("found extension: EXE"));
     assert!(!marks["tool.EXE"].contains("classic color"));
     cx.simulate_keystrokes("escape");
+    list_settings(cx, |s| s.show_extensions = false);
+    let marks = frame(cx);
+    assert!(marks["tool.EXE"].contains("name: tool"));
+    assert!(marks["archive.tar.gz"].contains("name: archive.tar"));
+    assert!(marks[".gitignore"].contains("name: .gitignore"));
+    assert!(marks["docs.v2"].contains("name: docs.v2"));
     list_settings(cx, |s| s.show_extension = false);
+    assert!(frame(cx)["tool.EXE"].contains("name: tool"));
+    list_settings(cx, |s| s.show_extensions = true);
     assert!(frame(cx)["tool.EXE"].contains("name: tool.EXE"));
     list_settings(cx, |s| {
         s.select_layout_profile(LayoutProfile::Arke);

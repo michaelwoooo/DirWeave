@@ -60,14 +60,32 @@ pub(crate) fn install_tray(
                         }
                     }
                 }
+                #[cfg(windows)]
+                platform::tray::TrayCommand::NewWindow => {
+                    let now = Instant::now();
+                    crate::app_windows::open_in_front(cx, &services, None, None, now, now);
+                }
+                #[cfg(windows)]
+                platform::tray::TrayCommand::Settings => {
+                    if last_window(cx).is_none() {
+                        open_explorer(cx, &services, None, None, Instant::now());
+                    }
+                    if let Some(window) = last_window(cx) {
+                        let _ = window.update(cx, |ws, window, cx| {
+                            ws.open_settings(&workspace::OpenSettings, window, cx);
+                            bring_to_front(window, None);
+                        });
+                        cx.activate(true);
+                    }
+                }
                 platform::tray::TrayCommand::ToggleTakeover => {
+                    if !platform::takeover::registration_allowed() {
+                        return;
+                    }
                     settings::SettingsStore::global(cx).update(cx, |store, cx| {
                         store.update(
                             |st| {
-                                st.open_folders_in_arke = !st.open_folders_in_arke;
-                                if st.open_folders_in_arke {
-                                    st.keep_running = true;
-                                }
+                                st.toggle_folder_handler();
                             },
                             cx,
                         );

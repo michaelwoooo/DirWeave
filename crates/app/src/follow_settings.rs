@@ -231,7 +231,7 @@ pub(crate) fn follow_takeover_setting(
         // Not in portable mode: it is the folder registration's half (#345).
         let wanted = store.settings.open_folders_in_arke
             && store.settings.keep_running
-            && !paths::is_portable();
+            && platform::takeover::registration_allowed();
         platform::tray::set_takeover(wanted);
         let mut watcher = watcher.borrow_mut();
         if wanted && watcher.is_none() {
@@ -261,7 +261,7 @@ pub(crate) fn follow_win_e_hook(
     use std::rc::Rc;
     // `ARKE_WIN_E_HOOK` acts as if Windows sent Win+E straight to File Explorer, so the hook can be
     // checked end to end on a PC without that (live checks also set `ARKE_NO_FOLDER_HANDLER`).
-    let forced = std::env::var_os("ARKE_WIN_E_HOOK").is_some();
+    let forced = !cfg!(feature = "standalone") && std::env::var_os("ARKE_WIN_E_HOOK").is_some();
     if !forced && !platform::takeover::registration_allowed() {
         return;
     }

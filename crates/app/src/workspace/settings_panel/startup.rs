@@ -28,7 +28,18 @@ pub(in crate::workspace) const START_MENU_TITLE: &str = if cfg!(windows) {
 
 /// `row`, dimmed in a portable copy.
 fn unless_portable(row: AnyElement) -> AnyElement {
-    needs(!crate::paths::is_portable(), row)
+    needs(crate::platform::takeover::integration_available(), row)
+}
+
+// The overlay blocks pointer events, but not keyboard or accessibility actions.
+fn integration_switch(id: &'static str, on: bool, change: fn(&mut Settings)) -> AnyElement {
+    if crate::platform::takeover::integration_available() {
+        switch(id, on, change)
+    } else {
+        crate::components::Switch::new(id, on)
+            .disabled(true)
+            .into_any_element()
+    }
 }
 
 pub(super) fn autostart(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
@@ -36,7 +47,7 @@ pub(super) fn autostart(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElem
         Icon::Bolt,
         t!(AUTOSTART_TITLE),
         Some(t!("settings.autostart_desc")),
-        switch("autostart", p.s.autostart, |st| {
+        integration_switch("autostart", p.s.autostart, |st| {
             st.autostart = !st.autostart;
         }),
     ))
@@ -74,6 +85,7 @@ pub(super) fn keep_running(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Any
             // Taking over Explorer only works while Arke stays in the background.
             if !st.keep_running {
                 st.open_folders_in_arke = false;
+                st.win_e_opens_arke = false;
             }
         }),
     )
@@ -136,11 +148,8 @@ pub(super) fn takeover(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElem
         Icon::Folder,
         t!("settings.takeover"),
         Some(t!("settings.takeover_desc")),
-        switch("takeover", on, |st| {
-            st.open_folders_in_arke = !st.open_folders_in_arke;
-            if st.open_folders_in_arke {
-                st.keep_running = true;
-            }
+        integration_switch("takeover", on, |st| {
+            st.toggle_folder_handler();
         }),
     );
     unless_portable(icon_line(
@@ -173,6 +182,9 @@ fn icon_line(row: AnyElement, shown: bool) -> AnyElement {
 
 /// `row` with the line about programs running as administrator under it, while it applies.
 fn admin_line(row: AnyElement, on: bool, cx: &App) -> AnyElement {
+    if cfg!(feature = "standalone") {
+        return row;
+    }
     let status = crate::platform::takeover::admin_programs_status(cx);
     if !status.shows_line(on) {
         return row;
@@ -200,9 +212,7 @@ pub(super) fn win_e(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement 
     unless_portable(sub_row_with(
         t!("settings.win_e"),
         Some(t!("settings.win_e_desc")),
-        // Off while Arke doesn't open folders, whatever was chosen before: it does nothing then
-        // (#34). The choice is kept for when folders open in Arke again.
-        switch(
+        integration_switch(
             "win-e",
             p.s.win_e_opens_arke && p.s.open_folders_in_arke,
             |st| {
@@ -223,7 +233,7 @@ pub(super) fn start_menu(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEle
         Icon::WindowStart,
         t!(START_MENU_TITLE),
         None,
-        switch("start-menu", p.s.start_menu, |st| {
+        integration_switch("start-menu", p.s.start_menu, |st| {
             st.start_menu = !st.start_menu;
             st.start_menu_offered = true;
         }),

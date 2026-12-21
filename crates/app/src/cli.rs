@@ -90,7 +90,7 @@ fn parse_args_from(mut it: impl Iterator<Item = std::ffi::OsString>) -> Args {
         path: None,
         bench: None,
         bench_out: None,
-        resident: !cfg!(feature = "standalone"),
+        resident: true,
         quit: false,
         background: false,
         page: None,
@@ -220,6 +220,12 @@ mod arg_tests {
 
     fn parse(args: &[&str]) -> Args {
         parse_args_from(args.iter().map(std::ffi::OsString::from))
+    }
+
+    #[test]
+    fn normal_launch_uses_the_resident_and_respects_opt_out() {
+        assert!(parse(&[]).resident);
+        assert!(!parse(&["--no-resident"]).resident);
     }
 
     /// A folder whose name has a lone surrogate (valid on NTFS, not valid Unicode) no longer

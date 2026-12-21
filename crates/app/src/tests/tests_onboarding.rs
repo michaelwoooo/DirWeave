@@ -127,7 +127,10 @@ fn wait_for(cx: &mut VisualTestContext, what: &str, done: impl Fn(&mut VisualTes
 fn a_first_run_starts_on_the_welcome_page_and_enter_gets_started(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
     assert!(!shown(cx), "not a first run");
-    let before = chosen(cx);
+    let mut before = chosen(cx);
+    if crate::build_info::built_channel().is_some() {
+        before.whats_new_seen = Some(crate::build_info::VERSION.to_owned());
+    }
     first_run(cx);
     assert!(shown(cx));
     assert_eq!(
@@ -171,6 +174,7 @@ fn fresh_dirweave_starts_classic_without_picking_a_layout(cx: &mut TestAppContex
     assert!(cx.debug_bounds("classic-caption").is_some());
     click(cx, "welcome-start");
     assert!(cx.debug_bounds("tab-strip-right").is_some());
+    assert!(settings(cx).show_extensions && settings(cx).show_extension);
     assert_eq!(
         settings(cx).start_location,
         crate::settings::StartLocation::LastSession
@@ -314,7 +318,10 @@ fn the_recommended_values_leave_windows_alone(cx: &mut TestAppContext) {
 #[gpui::test]
 fn leaving_it_changes_nothing(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
-    let before = chosen(cx);
+    let mut before = chosen(cx);
+    if crate::build_info::built_channel().is_some() {
+        before.whats_new_seen = Some(crate::build_info::VERSION.to_owned());
+    }
     first_run(cx);
     assert!(shown(cx));
     cx.simulate_keystrokes("escape");
@@ -431,6 +438,20 @@ fn folder_handling_waits_for_get_started(cx: &mut TestAppContext) {
     first_run(cx);
     click(cx, "welcome-customize");
     let before = chosen(cx);
+    if !crate::platform::takeover::integration_available() {
+        for id in [
+            "welcome-autostart",
+            "welcome-start-menu",
+            "welcome-takeover-1",
+            "welcome-takeover-2",
+        ] {
+            assert!(cx.debug_bounds(id).is_none(), "{id}");
+        }
+        click(cx, "welcome-start-bottom");
+        let s = settings(cx);
+        assert!(!s.autostart && !s.start_menu && !s.open_folders_in_arke && !s.win_e_opens_arke);
+        return;
+    }
     // The most it offers: with Win+E on Windows, folders alone elsewhere.
     if cfg!(windows) {
         click(cx, "welcome-takeover-2");
@@ -461,8 +482,10 @@ fn keep_running_can_only_go_off_without_taking_over(cx: &mut TestAppContext) {
     let (_ws, cx) = start(cx);
     first_run(cx);
     click(cx, "welcome-customize");
-    click(cx, "welcome-takeover-1");
-    click(cx, "welcome-keep-running");
+    if crate::platform::takeover::integration_available() {
+        click(cx, "welcome-takeover-1");
+        click(cx, "welcome-keep-running");
+    }
     click(cx, "welcome-takeover-0");
     click(cx, "welcome-keep-running");
     click(cx, "welcome-start");

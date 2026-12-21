@@ -42,6 +42,7 @@ tracked = subprocess.check_output(['git', 'ls-files', '--cached', '-z'], cwd=roo
 paths = set(tracked.decode('utf-8').rstrip('\0').split('\0'))
 paths.update('crates/app/assets/brand/dirweave' + suffix for suffix in
              ['.ico', '.svg', '-small.svg', '-32.png', '-96.png'])
+paths.update(['README.en.md', '.github/assets/dirweave-classic.png'])
 paths.add('crates/app/locales/brand.yml')
 paths.add('tools/xtask/examples/dirweave_sign.rs')
 paths.update('installer/' + name for name in [

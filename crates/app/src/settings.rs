@@ -1165,6 +1165,8 @@ pub(crate) struct Settings {
     pub(crate) remember_folder_views: bool,
     /// Keep running in the background after the last window closes, for faster reopening.
     pub(crate) keep_running: bool,
+    /// Old standalone builds saved welcome choices without implementing them.
+    pub(crate) dirweave_integration: bool,
     /// Show folders opened from anywhere in Arke instead of File Explorer (`platform/src/windows/takeover.rs`).
     /// Only while Arke runs in the background; needs `keep_running`.
     pub(crate) open_folders_in_arke: bool,
@@ -1472,6 +1474,7 @@ impl Default for Settings {
             default_icon_size: IconSize::default(),
             remember_folder_views: true,
             keep_running: true,
+            dirweave_integration: false,
             open_folders_in_arke: false,
             win_e_opens_arke: false,
             single_window: true,
@@ -2165,6 +2168,9 @@ impl SettingsStore {
         self.loaded = true;
         self.last_session_folder = loaded.recent.first().cloned();
         let file = loaded.clone();
+        if cfg!(feature = "standalone") {
+            loaded.normalize_integration(crate::platform::takeover::integration_available());
+        }
         // What this start found out about RedirectionGuard, written like any change.
         loaded.redirection_guard_by_policy =
             crate::platform::sys::remembered_redirection_policy(loaded.redirection_guard_by_policy);
@@ -2192,6 +2198,13 @@ impl SettingsStore {
     pub(crate) fn update(&mut self, f: impl FnOnce(&mut Settings), cx: &mut Context<Self>) {
         let before = self.settings.clone();
         f(&mut self.settings);
+        if cfg!(feature = "standalone")
+            && (self.settings.open_folders_in_arke != before.open_folders_in_arke
+                || self.settings.autostart != before.autostart)
+        {
+            self.settings.dirweave_integration =
+                self.settings.open_folders_in_arke || self.settings.autostart;
+        }
         if self.settings == before {
             return;
         }
@@ -2276,7 +2289,27 @@ pub(crate) fn turn_off_takeover(path: &Path) -> bool {
         return true;
     }
     settings.open_folders_in_arke = false;
+    settings.win_e_opens_arke = false;
+    settings.dirweave_integration = settings.autostart;
     save(path, &settings).is_ok()
+}
+
+#[cfg(windows)]
+pub(crate) fn clear_dirweave_integration(path: &Path, uninstall: bool) -> bool {
+    if !path.try_exists().unwrap_or(true) {
+        return true;
+    }
+    let Some(mut s) = load(path) else {
+        return false;
+    };
+    if !s.open_folders_in_arke && !s.win_e_opens_arke && !(uninstall && s.autostart) {
+        return true;
+    }
+    s.open_folders_in_arke = false;
+    s.win_e_opens_arke = false;
+    s.autostart &= !uninstall;
+    s.dirweave_integration = s.autostart;
+    save(path, &s).is_ok()
 }
 
 /// The "Win+E and the File Explorer icon open Arke too" switch, read straight from the settings
@@ -2829,6 +2862,26 @@ pub(crate) enum BackupError {
 const EXPORT_MARK: &str = "arke_settings_export";
 
 impl Settings {
+    pub(crate) fn toggle_folder_handler(&mut self) {
+        self.open_folders_in_arke = !self.open_folders_in_arke;
+        if self.open_folders_in_arke {
+            self.keep_running = true;
+        } else {
+            self.win_e_opens_arke = false;
+        }
+    }
+
+    pub(crate) fn normalize_integration(&mut self, installed: bool) {
+        self.start_menu = false;
+        if !installed || !self.dirweave_integration {
+            self.open_folders_in_arke = false;
+            self.autostart = false;
+        }
+        self.open_folders_in_arke &= self.keep_running;
+        self.win_e_opens_arke &= self.open_folders_in_arke;
+        self.dirweave_integration = self.open_folders_in_arke || self.autostart;
+    }
+
     /// Strips per-machine, per-session state for export (tabs, window placement, recent folders).
     fn for_export(&self) -> Self {
         let mut out = self.clone();
@@ -2838,6 +2891,9 @@ impl Settings {
         out.recent.clear();
         out.redirection_guard_by_policy = false;
         out.taskbar_pins_id = None;
+        if cfg!(feature = "standalone") {
+            out.normalize_integration(false);
+        }
         out
     }
 
@@ -2849,6 +2905,14 @@ impl Settings {
         from.recent.clone_from(&self.recent);
         from.redirection_guard_by_policy = self.redirection_guard_by_policy;
         from.taskbar_pins_id.clone_from(&self.taskbar_pins_id);
+        if cfg!(feature = "standalone") {
+            from.dirweave_integration = self.dirweave_integration;
+            from.open_folders_in_arke = self.open_folders_in_arke;
+            from.win_e_opens_arke = self.win_e_opens_arke;
+            from.autostart = self.autostart;
+            from.keep_running |= self.open_folders_in_arke;
+            from.start_menu = false;
+        }
         from
     }
 }
@@ -2878,6 +2942,25 @@ pub(crate) fn parse_export(bytes: &[u8]) -> Result<Settings, BackupError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dirweave_requires_new_consent_and_a_fixed_install() {
+        let mut s = Settings {
+            open_folders_in_arke: true,
+            win_e_opens_arke: true,
+            autostart: true,
+            ..Settings::default()
+        };
+        let mut old = s.clone();
+        old.normalize_integration(true);
+        assert!(!old.open_folders_in_arke && !old.win_e_opens_arke && !old.autostart);
+        s.dirweave_integration = true;
+        s.normalize_integration(true);
+        assert!(s.open_folders_in_arke && s.win_e_opens_arke && s.autostart);
+        s.normalize_integration(false);
+        assert!(!s.open_folders_in_arke && !s.win_e_opens_arke && !s.autostart);
+        assert!(s.keep_running && s.tray_icon);
+    }
 
     /// 0.10's enum: three variants, same rename rule. It must read what this version saves.
     #[derive(Deserialize)]

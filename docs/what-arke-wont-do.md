@@ -2,7 +2,7 @@
 
 Some requests come up again and again, and the answer to them is settled. Here is what Arke won't do,
 why, and what to use instead, so you don't have to open an issue and wait for the same reply. Issues
-that ask for these are closed with a link to the [short list](../README.md#what-arke-wont-do).
+that ask for these are closed with a link to the [short list in the upstream Arke README](https://github.com/Koimsurai/Arke/blob/5336b7c2c0c8b4e9ecea9019e949df6c61feb747/README.md#what-arke-wont-do).
 
 ## Plugins or extensions that run inside Arke
 

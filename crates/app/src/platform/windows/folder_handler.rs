@@ -35,7 +35,7 @@ impl Handler {
     /// `None` when the exe or the settings folder is unknown, or when a test environment asks to
     /// keep the shell alone.
     pub(crate) fn real() -> Option<Self> {
-        if !shell_allowed() {
+        if cfg!(feature = "standalone") || !shell_allowed() {
             log::info!("folder handler: disabled by the environment");
             return None;
         }
@@ -213,7 +213,8 @@ fn settings_dir() -> Option<PathBuf> {
 /// hook); live checks and test runs turn it off through the environment.
 pub(crate) fn shell_allowed() -> bool {
     // A portable copy leaves the registry alone, even to undo (#345).
-    !crate::paths::is_portable() && allowed_here(|name| std::env::var_os(name).is_some())
+    crate::platform::takeover::integration_available()
+        && allowed_here(|name| std::env::var_os(name).is_some())
 }
 
 /// Live checks (`ARKE_TAKEOVER_TEST_ROOT`) and `ARKE_NO_FOLDER_HANDLER` never touch the shell
@@ -273,6 +274,12 @@ pub(crate) fn follow_setting(store: &Entity<SettingsStore>, handler: Handler, cx
 /// resident or not (a standalone Arke started through the folder verb keeps it repaired too). Only
 /// the resident Arke answers COM, so only it decides whether the verbs use it.
 pub(crate) fn follow_registration(store: &Entity<SettingsStore>, resident: bool, cx: &mut App) {
+    if cfg!(feature = "standalone") {
+        if resident && crate::platform::takeover::integration_available() {
+            follow_dirweave(store, cx);
+        }
+        return;
+    }
     if crate::paths::is_portable() {
         log::info!("portable: no folder handler registration");
         return;
@@ -292,6 +299,148 @@ pub(crate) fn follow_registration(store: &Entity<SettingsStore>, resident: bool,
         handler
     };
     follow_setting(store, handler, cx);
+}
+
+const DIRWEAVE_BACKUP: &str = "dirweave-shell.json";
+
+fn sync_folders(wanted: Option<bool>) -> bool {
+    let (Ok(exe), Some(dir)) = (std::env::current_exe(), settings_dir()) else {
+        return false;
+    };
+    let backup = FileBackup(dir.join(DIRWEAVE_BACKUP));
+    if !shell_allowed() {
+        return wanted.is_none() && matches!(backup.0.try_exists(), Ok(false));
+    }
+    match folder_handler::sync_dirweave(
+        &super::registry::UserRegistry,
+        &backup,
+        &exe,
+        wanted,
+        &super::folder_com::works,
+    ) {
+        Ok(()) => true,
+        Err(err) => {
+            log::warn!("DirWeave folder integration: {err}");
+            false
+        }
+    }
+}
+
+/// The uninstaller must not delete the command target if restoration failed.
+pub(crate) fn remove_integration(uninstall: bool) -> bool {
+    if !crate::platform::takeover::integration_available() || crate::instance::resident_exists() {
+        return false;
+    }
+    sync_folders(None)
+        && (!uninstall || super::set_autostart(false).is_ok())
+        && crate::settings::default_path()
+            .is_some_and(|path| crate::settings::clear_dirweave_integration(&path, uninstall))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Integration {
+    startup: bool,
+    folders: Option<bool>,
+}
+
+impl Integration {
+    fn of(s: &crate::settings::Settings) -> Self {
+        Self {
+            startup: s.autostart,
+            folders: (s.keep_running && s.open_folders_in_arke).then_some(s.win_e_opens_arke),
+        }
+    }
+}
+
+/// Serialize rapid changes so a slow COM check can never overtake a later disable.
+fn follow_dirweave(store: &Entity<SettingsStore>, cx: &mut App) {
+    follow_integration(store, super::set_autostart, sync_folders, cx);
+}
+
+fn follow_integration(
+    store: &Entity<SettingsStore>,
+    startup: impl Fn(bool) -> Result<(), crate::shell::ShellError> + Send + 'static,
+    folders: impl Fn(Option<bool>) -> bool + Send + 'static,
+    cx: &mut App,
+) {
+    let (tx, rx) = flume::unbounded::<Option<Integration>>();
+    let (errors, failures) = flume::unbounded();
+    let (stopped, done) = flume::bounded(1);
+    crate::platform::spawn_thread("dirweave-integration", move || {
+        let mut last = None::<Integration>;
+        while let Ok(Some(wanted)) = rx.recv() {
+            let mut actual = last.unwrap_or(Integration {
+                startup: false,
+                folders: None,
+            });
+            if last.is_none_or(|v| v.startup != wanted.startup) {
+                match startup(wanted.startup) {
+                    Ok(()) => actual.startup = wanted.startup,
+                    Err(err) => {
+                        log::warn!("DirWeave startup: {err}");
+                        let _ = errors.send((wanted, true, actual));
+                    }
+                }
+            }
+            if last.is_none_or(|v| v.folders != wanted.folders) {
+                if folders(wanted.folders) {
+                    actual.folders = wanted.folders;
+                } else {
+                    if wanted.folders.is_some() {
+                        actual.folders = None;
+                    }
+                    let _ = errors.send((wanted, false, actual));
+                }
+            }
+            last = Some(actual);
+        }
+        let _ = stopped.send(());
+    });
+    let shutdown = tx.clone();
+    cx.on_app_quit(move |_| {
+        let _ = shutdown.send(None);
+        let done = done.clone();
+        async move {
+            let _ = done.recv_async().await;
+        }
+    })
+    .detach();
+    let mut requested = None;
+    let mut apply = move |s: &SettingsStore| {
+        if s.loaded {
+            let wanted = Integration::of(&s.settings);
+            if requested.replace(wanted) != Some(wanted) {
+                let _ = tx.send(Some(wanted));
+            }
+        }
+    };
+    apply(store.read(cx));
+    cx.observe(store, move |store, cx| apply(store.read(cx)))
+        .detach();
+    let weak = store.downgrade();
+    cx.spawn(async move |cx| {
+        while let Ok((wanted, startup, actual)) = failures.recv_async().await {
+            let _ = weak.update(cx, |store, cx| {
+                store.update(
+                    |s| {
+                        if startup && s.autostart == wanted.startup {
+                            s.autostart = actual.startup;
+                        } else if !startup && Integration::of(s).folders == wanted.folders {
+                            s.open_folders_in_arke = actual.folders.is_some();
+                            s.win_e_opens_arke = actual.folders == Some(true);
+                            s.keep_running |= s.open_folders_in_arke;
+                        }
+                    },
+                    cx,
+                );
+                crate::platform::tray::notify(
+                    "DirWeave",
+                    &rust_i18n::t!("brand.integration_failed"),
+                );
+            });
+        }
+    })
+    .detach();
 }
 
 /// Who the registry says handles folders and Win+E now, and whether Windows sends Win+E straight
@@ -325,6 +474,9 @@ pub(crate) fn describe() -> Vec<String> {
 /// the one that opened folders was deleted, and then no folder opens. What it undoes is the other
 /// copy's, so it goes by that one's backup and settings in `%APPDATA%\Arke`, not its own.
 pub(crate) fn restore_cli() -> bool {
+    if cfg!(feature = "standalone") {
+        return remove_integration(false);
+    }
     if !allowed_here(|name| std::env::var_os(name).is_some()) {
         return false;
     }
@@ -396,6 +548,102 @@ mod tests {
             assert!(Instant::now() < deadline, "timed out waiting for: {what}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    #[gpui::test]
+    fn dirweave_switches_sync_and_restore_in_order(cx: &mut TestAppContext) {
+        // The integration worker wakes GPUI from outside the test scheduler.
+        cx.executor().allow_parking();
+        let reg = Arc::new(MemoryRegistry::default());
+        let backup = Arc::new(MemoryBackup::default());
+        let exe = PathBuf::from(r"D:\My Tools\DirWeave\DirWeave.exe");
+        let (tx, rx) = flume::unbounded();
+        let (login, logged) = flume::unbounded();
+        reg.put(DIR_CMD, "", "previous manager");
+        let before = reg.snapshot();
+        let store = cx.update(|cx| {
+            let store = SettingsStore::global(cx);
+            store.update(cx, SettingsStore::mark_loaded);
+            let reg = Arc::clone(&reg);
+            let backup = Arc::clone(&backup);
+            follow_integration(
+                &store,
+                move |on| {
+                    login.send(on).unwrap();
+                    Ok(())
+                },
+                move |wanted| {
+                    folder_handler::sync_dirweave(&*reg, &*backup, &exe, wanted, &|| true).unwrap();
+                    tx.send(wanted).unwrap();
+                    true
+                },
+                cx,
+            );
+            store
+        });
+        let set = |cx: &mut TestAppContext, f: fn(&mut crate::settings::Settings)| {
+            cx.update(|cx| store.update(cx, |s, cx| s.update(f, cx)));
+        };
+        let next = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(next(), None);
+        assert!(!logged.recv().unwrap());
+        set(cx, |s| {
+            s.toggle_folder_handler();
+            s.autostart = true;
+        });
+        assert_eq!(next(), Some(false));
+        assert!(logged.recv().unwrap());
+        assert_eq!(
+            reg.text(DIR_CMD, "DelegateExecute").as_deref(),
+            Some(folder_handler::DIRWEAVE_CLSID)
+        );
+        set(cx, |s| s.win_e_opens_arke = true);
+        set(cx, |s| s.win_e_opens_arke = false);
+        set(cx, |s| {
+            s.toggle_folder_handler();
+            s.autostart = false;
+        });
+        assert_eq!(next(), Some(true));
+        assert_eq!(next(), Some(false));
+        assert_eq!(next(), None);
+        assert!(!logged.recv().unwrap());
+        assert_eq!(reg.snapshot(), before);
+        assert!(backup.load().unwrap().is_none());
+    }
+
+    #[gpui::test]
+    fn dirweave_failed_registration_does_not_stay_checked(cx: &mut TestAppContext) {
+        cx.executor().allow_parking();
+        let store = cx.update(|cx| {
+            let store = SettingsStore::global(cx);
+            store.update(cx, SettingsStore::mark_loaded);
+            follow_integration(&store, |_| Ok(()), |wanted| wanted.is_none(), cx);
+            store
+        });
+        // GPUI installs the observer at the end of the previous update.
+        cx.update(|cx| {
+            store.update(cx, |s, cx| {
+                s.update(
+                    |st| {
+                        st.toggle_folder_handler();
+                        st.win_e_opens_arke = true;
+                    },
+                    cx,
+                );
+            });
+            assert!(store.read(cx).settings.win_e_opens_arke);
+        });
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if cx.update(|cx| !store.read(cx).settings.open_folders_in_arke) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        cx.update(|cx| {
+            let s = &store.read(cx).settings;
+            assert!(!s.open_folders_in_arke && !s.win_e_opens_arke);
+        });
     }
 
     #[test]

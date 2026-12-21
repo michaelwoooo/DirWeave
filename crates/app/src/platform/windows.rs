@@ -148,7 +148,11 @@ fn start_menu_programs(appdata: &std::path::Path) -> PathBuf {
 pub(crate) fn autostart_shortcut(appdata: &std::path::Path) -> PathBuf {
     start_menu_programs(appdata)
         .join("Startup")
-        .join("Arke.lnk")
+        .join(if cfg!(feature = "standalone") {
+            "DirWeave.lnk"
+        } else {
+            "Arke.lnk"
+        })
 }
 
 /// Path of Arke's Start menu shortcut.
@@ -167,7 +171,27 @@ fn appdata() -> Result<PathBuf, ShellError> {
 /// Creates or removes the Startup folder shortcut. It points at this exe with `--background`
 /// (stay resident without a window). Just a file in the profile, no registry. Background thread.
 fn set_autostart(on: bool) -> Result<(), ShellError> {
-    set_shortcut(&autostart_shortcut(&appdata()?), on, "--background")
+    let path = autostart_shortcut(&appdata()?);
+    if cfg!(feature = "standalone") {
+        if !crate::platform::takeover::integration_available() {
+            return Ok(());
+        }
+        let exe = std::env::current_exe()?;
+        if path.try_exists()?
+            && !read_shortcut(&path)
+                .is_some_and(|(target, _)| crate::instance::same_file(&target, &exe))
+        {
+            if on {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    "Startup shortcut belongs to another application",
+                )
+                .into());
+            }
+            return Ok(());
+        }
+    }
+    set_shortcut(&path, on, "--background")
 }
 
 /// Creates or removes the Start menu shortcut to this exe. Rewritten on every start while on, so
@@ -613,6 +637,13 @@ pub(crate) fn run_helper(args: &[String]) -> Option<std::process::ExitCode> {
         Some(picker::PICK_ARG) => {
             picker::run();
             Some(std::process::ExitCode::SUCCESS)
+        }
+        Some("--remove-integration") if cfg!(feature = "standalone") => {
+            Some(if folder_handler::remove_integration(true) {
+                std::process::ExitCode::SUCCESS
+            } else {
+                std::process::ExitCode::FAILURE
+            })
         }
         Some(folder_com::CHECK_ARG) => Some(folder_com::check_cli()),
         _ => None,

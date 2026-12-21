@@ -975,9 +975,14 @@ fn a_screen_reader_hears_the_update_state(cx: &mut TestAppContext) {
         "{:?}",
         card.description()
     );
+    let expected = if crate::build_info::RELEASES_REPO.is_empty() {
+        t!("update.no_source").into_owned()
+    } else {
+        up_to_date
+    };
     let status = screen
         .with_role("Status")
-        .find(|n| n.label() == t!("update.no_source"))
+        .find(|n| n.label() == expected)
         .expect("the state line is a status");
     assert!(
         status.actions().contains(&"Focus"),
