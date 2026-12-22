@@ -1418,8 +1418,9 @@ fn index_status_text(cx: &App) -> Option<String> {
         (Some(n), None) => t!("search.index_ready", count = format_count(n)),
     };
     let mut text = text.into_owned();
-    if global.everything_active() {
-        text.push_str(" · Everything");
+    if let Some(name) = global.provider_name() {
+        text.push_str(" · ");
+        text.push_str(name);
     }
     if status.waiting {
         text.push_str(&t!("search.index_waiting"));

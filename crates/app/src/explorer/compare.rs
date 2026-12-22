@@ -22,6 +22,27 @@ use crate::workspace::TooltipBelowExt as _;
 pub(crate) type Marks = Arc<HashMap<Arc<str>, Mark>>;
 
 impl Explorer {
+    pub(crate) fn compare_selection(
+        &self,
+    ) -> Result<Option<std::path::PathBuf>, crate::plugins::Problem> {
+        let count = if self.search.mode {
+            self.search_selected_count()
+        } else {
+            self.selection.len()
+        };
+        if count == 0 {
+            return Ok(None);
+        }
+        if count > 1 {
+            return Err(crate::plugins::Problem::Selection);
+        }
+        self.selected_targets()
+            .into_iter()
+            .next()
+            .map(|(path, _)| Some(path))
+            .ok_or(crate::plugins::Problem::Selection)
+    }
+
     /// Shows (or clears) the marks of a folder comparison.
     pub(crate) fn set_compare(&mut self, marks: Option<Marks>, cx: &mut Context<Self>) {
         self.compare = marks;
@@ -133,8 +154,18 @@ impl Explorer {
             "toggle-compare",
             Icon::Compare,
             self.pane.comparing,
-            crate::commands::with_key(t!("compare.compare_tip"), "compare_folders", cx),
-            cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(ExplorerEvent::ToggleCompare)),
+            format!(
+                "{} · {}",
+                crate::commands::with_key(t!("compare.compare_tip"), "compare_folders", cx),
+                t!("plugins.shift")
+            ),
+            cx.listener(|_, event: &ClickEvent, window, cx| {
+                if event.modifiers().shift {
+                    window.dispatch_action(Box::new(crate::workspace::PluginCompare), cx);
+                } else {
+                    cx.emit(ExplorerEvent::ToggleCompare);
+                }
+            }),
         )
         .into_any_element()
     }

@@ -126,6 +126,7 @@ mod palette;
 use platform::paths;
 mod place_names;
 mod platform;
+mod plugins;
 mod prefs;
 mod press_guard;
 mod properties;

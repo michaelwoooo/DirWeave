@@ -1036,6 +1036,9 @@ pub(crate) struct Settings {
     pub(crate) search_default: crate::explorer::scope::Scope,
     /// Ctrl+T searches the whole PC. Needs an index, off by default.
     pub(crate) global_search: bool,
+    pub(crate) plugins_enabled: bool,
+    pub(crate) compare_enabled: bool,
+    pub(crate) plugins: Arc<crate::plugins::Catalog>,
     /// Query an already running local Everything for fixed disks it covers.
     pub(crate) search_everything: bool,
     /// Global search skips build and package cache folders (`node_modules`, Rust `target`, ...).
@@ -1425,6 +1428,9 @@ impl Default for Settings {
             external_preview_switch: String::new(),
             search_default: crate::explorer::scope::Scope::default(),
             global_search: false,
+            plugins_enabled: true,
+            compare_enabled: true,
+            plugins: Arc::default(),
             search_everything: cfg!(all(windows, feature = "standalone")),
             search_network: Vec::new(),
             search_network_auto: true,
@@ -2899,6 +2905,7 @@ impl Settings {
         out.recent.clear();
         out.redirection_guard_by_policy = false;
         out.taskbar_pins_id = None;
+        out.plugins = Arc::default();
         Arc::make_mut(&mut out.xy_style).local_tools_from(None);
         if cfg!(feature = "standalone") {
             out.normalize_integration(false);
@@ -2914,6 +2921,10 @@ impl Settings {
         from.recent.clone_from(&self.recent);
         from.redirection_guard_by_policy = self.redirection_guard_by_policy;
         from.taskbar_pins_id.clone_from(&self.taskbar_pins_id);
+        from.plugins = Arc::clone(&self.plugins);
+        from.plugins_enabled = self.plugins_enabled;
+        from.compare_enabled = self.compare_enabled;
+        from.search_everything = self.search_everything;
         Arc::make_mut(&mut from.xy_style).local_tools_from(Some(&self.xy_style));
         if cfg!(feature = "standalone") {
             from.dirweave_integration = self.dirweave_integration;

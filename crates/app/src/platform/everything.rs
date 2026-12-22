@@ -235,8 +235,8 @@ fn item(data: &[u8], i: u32, count: u32) -> Option<(PathBuf, u64, u64, u32)> {
 }
 
 pub(crate) struct Source {
-    pub(crate) roots: Vec<PathBuf>,
-    pub(crate) count: usize,
+    roots: Vec<PathBuf>,
+    count: usize,
     rules: BuildRules,
 }
 
@@ -362,8 +362,19 @@ impl Source {
             is_build_dir(&name, &mut siblings.iter().map(String::as_str))
         })
     }
+}
 
-    pub(crate) fn search(
+impl crate::plugins::IndexSource for Source {
+    fn name(&self) -> &'static str {
+        "Everything"
+    }
+    fn roots(&self) -> &[PathBuf] {
+        &self.roots
+    }
+    fn count(&self) -> usize {
+        self.count
+    }
+    fn search(
         &self,
         query: &Query,
         mut hits: Vec<IndexHit>,
@@ -432,6 +443,7 @@ impl Source {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugins::IndexSource as _;
 
     #[test]
     fn bounded_replies_and_local_scope() {

@@ -178,6 +178,19 @@ pub(crate) static COMMANDS: &[Command] = &[
         crate::workspace::ToggleSyncBrowsing
     ),
     command!(
+        "plugin_compare",
+        WORKSPACE,
+        ["ctrl-alt-d"],
+        crate::workspace::PluginCompare
+    ),
+    command!(
+        "plugin_compare_folders",
+        WORKSPACE,
+        [],
+        crate::workspace::PluginCompareFolders
+    ),
+    command!("open_plugins", WORKSPACE, [], crate::workspace::OpenPlugins),
+    command!(
         "compare_folders",
         WORKSPACE,
         ["ctrl-shift-d"],

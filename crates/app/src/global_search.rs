@@ -96,8 +96,7 @@ static LOCAL_SERVICE: parking_lot::RwLock<Weak<LocalIndex>> = parking_lot::RwLoc
 /// to exactly one backend; network indexes are never handed to Everything.
 pub(crate) struct LocalIndex {
     native: Option<Arc<IndexService>>,
-    #[cfg(windows)]
-    fast: Option<crate::platform::everything::Source>,
+    fast: Option<Box<dyn crate::plugins::IndexSource>>,
     changes: flume::Sender<LocalChange>,
 }
 
@@ -117,10 +116,9 @@ impl LocalIndex {
             },
             |s| s.status(),
         );
-        #[cfg(windows)]
         if let Some(fast) = &self.fast {
             return IndexStatus {
-                count: Some(fast.count + status.count.unwrap_or(0)),
+                count: Some(fast.count() + status.count.unwrap_or(0)),
                 live: self.native.is_none() || status.live,
                 ..status
             };
@@ -129,14 +127,7 @@ impl LocalIndex {
     }
 
     fn accelerated(&self) -> bool {
-        #[cfg(windows)]
-        {
-            self.fast.is_some()
-        }
-        #[cfg(not(windows))]
-        {
-            false
-        }
+        self.fast.is_some()
     }
 
     pub(crate) fn search(
@@ -152,7 +143,6 @@ impl LocalIndex {
             Some(s) => s.search_until(text, clock, names, limit, hidden, cancel)?,
             None => Vec::new(),
         };
-        #[cfg(windows)]
         if let Some(fast) = &self.fast {
             let q = iq::Query {
                 names,
@@ -224,7 +214,7 @@ pub(crate) struct GlobalSearch {
     roots: Roots,
     cache: Option<PathBuf>,
     enabled: bool,
-    prefer_everything: bool,
+    index_plugin: Option<crate::plugins::IndexPlugin>,
     service: Option<Arc<LocalIndex>>,
     pub(crate) status: IndexStatus,
     /// Whether the background service is installed (`None`: not asked yet, or a system without
@@ -281,7 +271,7 @@ impl GlobalSearch {
                 roots,
                 cache,
                 enabled: false,
-                prefer_everything: settings.read(cx).settings.search_everything,
+                index_plugin: crate::plugins::IndexPlugin::selected(&settings.read(cx).settings),
                 service: None,
                 status: IndexStatus::default(),
                 service_installed: None,
@@ -367,8 +357,8 @@ impl GlobalSearch {
         };
         let same_drives = skip == self.skip_build_dirs
             && scope.0 == self.skipped_drives
-            && settings.search_everything == self.prefer_everything;
-        self.prefer_everything = settings.search_everything;
+            && crate::plugins::IndexPlugin::selected(settings) == self.index_plugin;
+        self.index_plugin = crate::plugins::IndexPlugin::selected(settings);
         if same_drives
             && scope.1 != self.excluded
             && let Some(local) = &self.service
@@ -411,20 +401,18 @@ impl GlobalSearch {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
-        self.start_local(self.prefer_everything, cx);
+        self.start_local(self.index_plugin, cx);
     }
 
-    pub(crate) fn everything_active(&self) -> bool {
-        self.service.as_ref().is_some_and(|s| s.accelerated())
+    pub(crate) fn provider_name(&self) -> Option<&'static str> {
+        self.service.as_ref()?.fast.as_ref().map(|s| s.name())
     }
 
     pub(crate) fn local_index(cx: &App) -> Option<Arc<LocalIndex>> {
         Self::global(cx).and_then(|g| g.read(cx).service.clone())
     }
 
-    fn start_local(&mut self, prefer: bool, cx: &mut Context<Self>) {
-        #[cfg(not(windows))]
-        let _ = prefer;
+    fn start_local(&mut self, plugin: Option<crate::plugins::IndexPlugin>, cx: &mut Context<Self>) {
         let fs = Arc::clone(&self.fs);
         let shell = Arc::clone(&self.shell);
         let roots = self.roots.clone();
@@ -447,29 +435,26 @@ impl GlobalSearch {
                 Roots::LocalDrives => local_drives(shell.as_ref()),
             };
             let roots = without_skipped(roots, &skipped_drives);
-            #[cfg(windows)]
-            let fast = (prefer && real && cfg!(feature = "standalone"))
-                .then(|| {
-                    crate::platform::everything::Source::detect(
-                        &roots,
-                        arke_core::index::BuildRules {
-                            skip_build_dirs,
-                            excluded: excluded.clone(),
-                            max_items: None,
-                        },
-                    )
-                })
-                .flatten();
-            #[cfg(windows)]
+            let fast = plugin.filter(|_| real).and_then(|plugin| {
+                plugin.connect(
+                    &roots,
+                    arke_core::index::BuildRules {
+                        skip_build_dirs,
+                        excluded: excluded.clone(),
+                        max_items: None,
+                    },
+                )
+            });
             let (roots, cache) = if let Some(ref provider) = fast {
                 let remaining: Vec<_> = roots
                     .into_iter()
-                    .filter(|r| !provider.roots.contains(r))
+                    .filter(|r| !provider.roots().contains(r))
                     .collect();
                 log::info!(
-                    "global search: Everything covers {} drives ({} items), native: {}",
-                    provider.roots.len(),
-                    provider.count,
+                    "global search: {} covers {} drives ({} items), native: {}",
+                    provider.name(),
+                    provider.roots().len(),
+                    provider.count(),
                     remaining.len()
                 );
                 (
@@ -511,7 +496,6 @@ impl GlobalSearch {
             let service = LocalIndex {
                 native,
                 changes,
-                #[cfg(windows)]
                 fast,
             };
             let _ = service_tx.send((Arc::new(service), installed, outdated));
@@ -548,7 +532,7 @@ impl GlobalSearch {
                         g.refresh_status(cx);
                         if g.enabled {
                             g.start_local(
-                                action == LocalChange::Rediscover && g.prefer_everything,
+                                g.index_plugin.filter(|_| action == LocalChange::Rediscover),
                                 cx,
                             );
                         }

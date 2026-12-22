@@ -48,6 +48,7 @@ mod context_menu;
 mod exclude_box;
 mod files;
 mod general;
+mod plugin_page;
 mod registry;
 mod reset;
 mod rows;
@@ -204,6 +205,7 @@ pub(crate) struct SettingsPanel {
     /// Keyboard shortcuts: search and the key being recorded.
     shortcuts: shortcuts::Page,
     backup: Option<backup::BackupNote>,
+    plugin_note: Option<String>,
     /// Open dropdown.
     dropdown: Option<rows::Dropdown>,
     /// Scroll position of a long dropdown list (fonts), so the open list can show the selection.
@@ -563,6 +565,20 @@ impl Workspace {
         // Open in a new tab as Files does, keeping the folder tab.
         self.open_page_tab(window, cx);
         self.show_settings(window, cx);
+    }
+
+    pub(super) fn open_plugins(
+        &mut self,
+        _: &super::OpenPlugins,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_settings(&OpenSettings, window, cx);
+        if let Some(page) = &self.pages.settings {
+            page.panel.update(cx, |panel, cx| {
+                panel.show_category(registry::PageId::Plugins.ix(), cx)
+            });
+        }
     }
 
     /// Opens Settings on the page that says what Home shows (the button of a Home with every part
@@ -941,6 +957,7 @@ impl SettingsPanel {
             switch_input,
             shortcuts,
             backup: None,
+            plugin_note: None,
             dropdown: None,
             list_scroll: UniformListScrollHandle::new(),
             list_scrollbar: ScrollbarDrag::default(),
@@ -1167,11 +1184,12 @@ impl SettingsPanel {
         }
     }
 
-    /// While the Search page is shown (and the whole-PC search is on), draws it again every
-    /// [`search_page::INDEX_STATUS_REFRESH`]: the busiest folders change without the index
-    /// announcing it. Nothing runs on any other page, and the task ends with the panel.
+    /// Search and Plugins show index state that can change without a settings notification.
     fn watch_index(&mut self, cx: &mut Context<Self>) {
-        let on_search = PAGES[self.category.min(PAGES.len() - 1)].id == registry::PageId::Search;
+        let on_search = matches!(
+            PAGES[self.category.min(PAGES.len() - 1)].id,
+            registry::PageId::Search | registry::PageId::Plugins
+        );
         if !on_search {
             self.index_watch = None;
             self.hot_shown.borrow_mut().clear();

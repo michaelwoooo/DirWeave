@@ -56,10 +56,19 @@ pub(super) fn everything(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyEle
     card(
         Icon::Bolt,
         t!("brand.everything"),
-        Some(t!("brand.everything_desc")),
-        switch("search-everything", p.s.search_everything, |st| {
-            st.search_everything = !st.search_everything;
+        Some(if p.s.plugins_enabled {
+            t!("brand.everything_desc")
+        } else {
+            t!("plugins.disabled")
         }),
+        needs(
+            p.s.plugins_enabled,
+            switch("search-everything", p.s.search_everything, |st| {
+                if st.plugins_enabled {
+                    st.search_everything = !st.search_everything;
+                }
+            }),
+        ),
     )
 }
 
@@ -83,10 +92,10 @@ pub(super) const INDEX_STATUS_REFRESH: Duration = Duration::from_secs(2);
 /// a way to leave it out of the search. It always shows, drawn from what the index service
 /// already holds (`IndexService::root_status`, `hot_folders`): no disk access.
 pub(super) fn index_status(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
-    let title = if crate::global_search::GlobalSearch::global(cx)
-        .is_some_and(|g| g.read(cx).everything_active())
+    let title = if let Some(name) =
+        crate::global_search::GlobalSearch::global(cx).and_then(|g| g.read(cx).provider_name())
     {
-        SharedString::from(format!("{} · Everything", t!("settings.index_status")))
+        SharedString::from(format!("{} · {name}", t!("settings.index_status")))
     } else {
         SharedString::from(t!("settings.index_status").into_owned())
     };

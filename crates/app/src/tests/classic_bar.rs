@@ -322,3 +322,176 @@ fn keyboard_menu_runs_a_list_command_and_rows_follow_layout_settings(cx: &mut Te
     change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
     assert!(cx.debug_bounds("classic-bar").is_none());
 }
+
+#[gpui::test]
+fn classic_plugin_compare_uses_physical_order_and_respects_disabling(cx: &mut TestAppContext) {
+    use crate::plugins::Problem;
+    let (ws, cx) = open(cx);
+    let left = ws.update(cx, |w, _| w.active_view().clone());
+    let paths =
+        |cx: &mut VisualTestContext, dirs| ws.update(cx, |w, cx| w.comparison_paths(dirs, cx));
+    assert_eq!(paths(cx, false), Err(Problem::Same));
+    click_drawn(cx, "classic-tool-plugin_compare");
+    assert_eq!(
+        left.update(cx, |e, _| e.notice.text.clone()),
+        Some(Problem::Same.message().into_owned())
+    );
+    cx.dispatch_action(FocusOtherPane);
+    cx.run_until_parked();
+    let right = ws.update(cx, |w, _| w.active_view().clone());
+    right.update(cx, |e, cx| e.navigate(THERE.into(), NavKind::New, cx));
+    wait_until(cx, &right, "right", loaded(THERE));
+    assert_eq!(
+        paths(cx, false).unwrap(),
+        [PathBuf::from(HERE), PathBuf::from(THERE)]
+    );
+    left.update(cx, |e, _| e.selection.select_name("one.txt".into()));
+    assert_eq!(
+        paths(cx, false).unwrap(),
+        [
+            PathBuf::from(HERE).join("one.txt"),
+            PathBuf::from(THERE).join("one.txt")
+        ]
+    );
+    left.update(cx, |e, _| {
+        e.selection
+            .select_names(["one.txt".into(), "two.txt".into()])
+    });
+    assert_eq!(paths(cx, false), Err(Problem::Selection));
+    assert_eq!(
+        paths(cx, true).unwrap(),
+        [PathBuf::from(HERE), PathBuf::from(THERE)]
+    );
+    change(cx, |s| s.compare_enabled = false);
+    cx.simulate_keystrokes("ctrl-alt-d");
+    cx.run_until_parked();
+    assert_eq!(
+        right.update(cx, |e, _| e.notice.text.clone()),
+        Some(Problem::Disabled.message().into_owned())
+    );
+    cx.dispatch_action(crate::workspace::OpenPlugins);
+    cx.run_until_parked();
+    assert_eq!(paths(cx, false), Err(Problem::Pair));
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[gpui::test]
+fn plugin_compare_in_a_split_accepts_different_names(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(HERE, vec![file("a.txt", 1)]);
+    fs.insert_dir(THERE, vec![file("b.txt", 2)]);
+    let (ws, cx) = setup_workspace(cx, fs, HERE);
+    let first = ws.update(cx, |w, _| w.active_view().clone());
+    wait_until(cx, &first, "left", loaded(HERE));
+    assert_eq!(
+        ws.update(cx, |w, cx| w.comparison_paths(false, cx)),
+        Err(crate::plugins::Problem::Pair)
+    );
+    let (l, r) = super::tabs::split_to(&ws, cx, THERE);
+    l.update(cx, |e, _| e.selection.select_name("a.txt".into()));
+    r.update(cx, |e, _| e.selection.select_name("b.txt".into()));
+    assert_eq!(
+        ws.update(cx, |w, cx| w.comparison_paths(false, cx))
+            .unwrap(),
+        [
+            PathBuf::from(HERE).join("a.txt"),
+            PathBuf::from(THERE).join("b.txt")
+        ]
+    );
+}
+
+#[cfg(all(windows, feature = "standalone"))]
+#[gpui::test]
+fn plugin_management_is_explicit_and_falls_back_to_native(cx: &mut TestAppContext) {
+    use crate::global_search::{GlobalSearch, Roots};
+    let fs = FakeFs::new();
+    fs.insert_dir(HERE, vec![file("a.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, Arc::clone(&fs), Arc::clone(&shell), HERE);
+    let view = ws.update(cx, |w, _| w.active_view().clone());
+    wait_until(cx, &view, "left", loaded(HERE));
+    cx.simulate_resize(size(px(1440.), px(1100.)));
+    cx.update(|_, cx| {
+        GlobalSearch::init(fs, shell.clone(), Roots::Fixed(vec![HERE.into()]), None, cx)
+    });
+    change(cx, |s| {
+        s.global_search = true;
+        s.search_everything = true;
+    });
+    cx.dispatch_action(crate::workspace::OpenPlugins);
+    cx.run_until_parked();
+    click_drawn(cx, "plugins-master");
+    assert!(!settings(cx).plugins_enabled);
+    click_drawn(cx, "plugins-index");
+    assert!(settings(cx).search_everything);
+    wait_until_app(cx, &view, "fallback index", |_, cx| {
+        GlobalSearch::local_service(cx)
+            .is_some_and(|s| s.status().count.is_some() && s.status().scanning.is_none())
+    });
+    let index = cx.update(|_, cx| {
+        assert_eq!(
+            GlobalSearch::global(cx).unwrap().read(cx).provider_name(),
+            None
+        );
+        GlobalSearch::local_index(cx).unwrap()
+    });
+    let hits = index
+        .search(
+            "a.txt",
+            Default::default(),
+            arke_core::index_query::NameMatch::Exact,
+            10,
+            false,
+            &std::sync::atomic::AtomicBool::new(false),
+        )
+        .unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].path, PathBuf::from(HERE).join("a.txt"));
+    drop(index);
+    click_drawn(cx, "plugins-master");
+    click_drawn(cx, "plugins-index");
+    assert!(!settings(cx).search_everything);
+    click_drawn(cx, "plugins-compare");
+    assert!(!settings(cx).compare_enabled);
+    click_drawn(cx, "plugins-compare");
+    let exe = std::env::current_exe().unwrap();
+    shell
+        .local_disks
+        .lock()
+        .push(exe.parent().unwrap().to_owned());
+    shell.picks.lock().extend([
+        Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../docs/plugins/example.json")),
+        Some(exe.clone()),
+    ]);
+    click_drawn(cx, "plugins-provider");
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(settings(cx).plugins.selected, crate::plugins::BEYOND);
+    click_drawn(cx, "plugin-install");
+    wait_until_app(cx, &view, "manifest", |_, cx| {
+        SettingsStore::try_global(cx)
+            .unwrap()
+            .read(cx)
+            .settings
+            .plugins
+            .custom()
+            .is_some()
+    });
+    assert!(settings(cx).plugins.bindings.is_empty());
+    click_drawn(cx, "plugin-browse");
+    wait_until_app(cx, &view, "binding", |_, cx| {
+        SettingsStore::try_global(cx)
+            .unwrap()
+            .read(cx)
+            .settings
+            .plugins
+            .bindings
+            .get("org.example.compare")
+            == Some(&exe)
+    });
+    click_drawn(cx, "plugin-clear");
+    assert!(settings(cx).plugins.bindings.is_empty());
+    click_drawn(cx, "plugin-remove");
+    assert_eq!(*settings(cx).plugins, crate::plugins::Catalog::default());
+    assert!(exe.is_file());
+}

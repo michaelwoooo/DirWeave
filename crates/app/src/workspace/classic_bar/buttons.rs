@@ -168,6 +168,14 @@ impl Menu {
                 group(
                     &mut rows,
                     [
+                        Cmd("plugin_compare"),
+                        Cmd("plugin_compare_folders"),
+                        Cmd("open_plugins"),
+                    ],
+                );
+                group(
+                    &mut rows,
+                    [
                         Cmd("edit_layout"),
                         Cmd("open_settings"),
                         Cmd("open_setup_guide"),
@@ -224,7 +232,10 @@ pub(super) fn toolbar(
                 Item::Sort => &[Drop(Menu::Sort)],
                 Item::View => &VIEWS,
                 Item::Sync if pair_tools || edit.is_some() => &[Cmd("toggle_sync_browsing")],
-                Item::Compare if pair_tools || edit.is_some() => &[Cmd("compare_folders")],
+                Item::Compare if pair_tools || edit.is_some() => {
+                    &[Cmd("compare_folders"), Cmd("plugin_compare")]
+                }
+                Item::Compare if split => &[Cmd("plugin_compare")],
                 Item::Preview => &[Preview],
                 Item::Split => &[Split],
                 _ => &[],
@@ -335,6 +346,7 @@ impl Action {
             Cmd("toggle_hidden") => Icon::EyeOff,
             Cmd("toggle_sync_browsing") => Icon::Link,
             Cmd("compare_folders") => Icon::Compare,
+            Cmd("plugin_compare" | "plugin_compare_folders" | "open_plugins") => Icon::Bolt,
             Cmd("edit_layout") => Icon::Grip,
             Cmd("open_settings") => Icon::Settings,
             Open => Icon::Open,
@@ -362,6 +374,7 @@ impl Action {
                         | "command_palette"
                         | "edit_layout"
                         | "open_settings"
+                        | "open_plugins"
                         | "open_setup_guide")
             );
         }
@@ -392,6 +405,13 @@ impl Action {
                 split && selected > 0 && !e.search.mode && e.pane.peer.is_some()
             }
             Cmd("focus_other_pane") => split,
+            Cmd("plugin_compare" | "plugin_compare_folders") => {
+                split
+                    && SettingsStore::try_global(cx).is_some_and(|store| {
+                        let settings = &store.read(cx).settings;
+                        settings.plugins_enabled && settings.compare_enabled
+                    })
+            }
             Cmd("compare_folders") => workspace.tabs[workspace.active].is_split(),
             Cmd("toggle_sync_browsing") => split && e.pane.syncable,
             Cmd("reopen_closed_tab") => !workspace.closed.is_empty(),

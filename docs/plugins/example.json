@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "org.example.compare",
+  "name": "Example Compare",
+  "version": "1.0.0",
+  "capability": "compare",
+  "targets": "both",
+  "protocol": "dirweave_v1"
+}

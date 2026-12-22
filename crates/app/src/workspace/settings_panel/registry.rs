@@ -14,8 +14,8 @@ use rust_i18n::t;
 
 use super::rows::{group_with, needs};
 use super::{
-    Page, SettingsPanel, about, appearance, arrangement, context_menu, files, general, reset,
-    search, search_page, shortcuts, sorting, startup, tabs_sidebar,
+    Page, SettingsPanel, about, appearance, arrangement, context_menu, files, general, plugin_page,
+    reset, search, search_page, shortcuts, sorting, startup, tabs_sidebar,
 };
 use crate::assets::Icon;
 use crate::settings::{HomePart, LayoutProfile, Settings};
@@ -37,6 +37,7 @@ pub(super) enum PageId {
     ContextMenu,
     Shortcuts,
     Integration,
+    Plugins,
     About,
 }
 
@@ -56,7 +57,7 @@ pub(super) struct PageDef {
 
 /// The categories, in the order the list shows them; a line goes before the last one, which is
 /// about Arke rather than a setting.
-pub(super) const PAGES: [PageDef; 11] = [
+pub(super) const PAGES: [PageDef; 12] = [
     PageDef {
         id: PageId::General,
         title: "settings.page_general",
@@ -108,6 +109,11 @@ pub(super) const PAGES: [PageDef; 11] = [
         icon: Icon::WindowStart,
     },
     PageDef {
+        id: PageId::Plugins,
+        title: "plugins.title",
+        icon: Icon::Bolt,
+    },
+    PageDef {
         id: PageId::About,
         title: "settings.about",
         icon: Icon::Info,
@@ -144,6 +150,9 @@ pub(super) enum GroupId {
     IntegrationNote,
     WindowsShell,
     Programs,
+    PluginMaster,
+    PluginIndex,
+    PluginCompare,
     AboutHead,
     AboutRows,
     AboutAdvanced,
@@ -323,6 +332,10 @@ pub(super) static GROUPS: &[GroupDef] = &[
         PageId::Integration,
         Some("settings.group_programs"),
     ),
+    GroupDef::boxed(G::PluginMaster, P::Plugins, None),
+    GroupDef::boxed(G::PluginIndex, P::Plugins, Some("plugins.index")).needs(|s| s.plugins_enabled),
+    GroupDef::boxed(G::PluginCompare, P::Plugins, Some("plugins.tools"))
+        .needs(|s| s.plugins_enabled),
     GroupDef::bare(GroupId::AboutHead, PageId::About),
     GroupDef::boxed(GroupId::AboutRows, PageId::About, None),
     GroupDef::boxed(
@@ -1519,6 +1532,51 @@ pub(super) static ROWS: &[Row] = &[
         files::external_copy,
     )
     .holds(plain!(external_copy, |s| command_words(&s.external_copy))),
+    Row::new(
+        (P::Plugins, G::PluginMaster, 10),
+        "plugins-master",
+        "plugins.master",
+        plugin_page::master,
+    )
+    .holds(on_off!(plugins_enabled)),
+    Row::new(
+        (P::Plugins, G::PluginIndex, 10),
+        "plugins-index",
+        "brand.everything",
+        plugin_page::index,
+    )
+    .when(|_| cfg!(all(windows, feature = "standalone")))
+    .words(&["Everything", "NTFS"]),
+    Row::new(
+        (P::Plugins, G::PluginCompare, 10),
+        "plugins-compare",
+        "plugins.compare",
+        plugin_page::compare,
+    )
+    .holds(on_off!(compare_enabled)),
+    Row::new(
+        (P::Plugins, G::PluginCompare, 20),
+        "plugins-provider",
+        "plugins.provider",
+        plugin_page::provider,
+    )
+    .words(&["Beyond Compare", "WinMerge"])
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Plugins, G::PluginCompare, 30),
+        "plugin-program",
+        "plugins.program",
+        plugin_page::program,
+    )
+    .holds(Holds::UserData),
+    Row::new(
+        (P::Plugins, G::PluginCompare, 40),
+        "plugin-install",
+        "plugins.install",
+        plugin_page::install,
+    )
+    .words(&["JSON", "API"])
+    .holds(Holds::UserData),
     // About and updates.
     Row::new(
         (P::About, G::AboutHead, 10),

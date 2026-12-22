@@ -47,6 +47,7 @@ mod palette_overlay;
 mod panes;
 pub(crate) mod pindrop;
 mod place_rename;
+mod plugin_compare;
 mod rail;
 mod recycle_page;
 mod render;
@@ -121,6 +122,9 @@ actions!(
         ToggleSyncBrowsing,
         /// Dual pane: mark what differs between the two folders (Ctrl+Shift+D).
         CompareFolders,
+        PluginCompare,
+        PluginCompareFolders,
+        OpenPlugins,
         /// Dual pane: select the items the comparison marked, in both panes.
         SelectDifferences,
         /// The saved workspaces panel.
@@ -158,6 +162,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         KeyBinding::new("ctrl-pageup", PrevTab, ctx),
         KeyBinding::new("ctrl-shift-s", ToggleSyncBrowsing, ctx),
         KeyBinding::new("ctrl-shift-d", CompareFolders, ctx),
+        KeyBinding::new("ctrl-alt-d", PluginCompare, ctx),
         KeyBinding::new("ctrl-b", ToggleSidebar, ctx),
         KeyBinding::new("f6", sidebar_keys::FocusNextRegion, ctx),
         KeyBinding::new("shift-f6", sidebar_keys::FocusPrevRegion, ctx),
