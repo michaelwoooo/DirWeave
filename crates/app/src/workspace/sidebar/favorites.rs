@@ -321,6 +321,7 @@ impl Sidebar {
                     custom.map_or_else(|| icon.into(), TreeIcon::Custom),
                     0,
                     None,
+                    None,
                     current,
                     true,
                     &mut pinned_rows,

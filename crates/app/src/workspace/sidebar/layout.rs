@@ -336,20 +336,14 @@ impl Sidebar {
                     if rule {
                         items.push(section_rule(section_id(SidebarSection::ThisPc).0));
                     }
-                    items.push(
-                        self.section_header(
-                            SidebarSection::ThisPc,
-                            this_pc_collapsed,
-                            Vec::new(),
-                            cx,
-                        )
-                        .into_any_element(),
+                    self.render_this_pc(
+                        places,
+                        current,
+                        network_hidden,
+                        this_pc_collapsed,
+                        &mut items,
+                        cx,
                     );
-                    if !this_pc_collapsed {
-                        let start = items.len();
-                        self.render_this_pc(places, current, network_hidden, &mut items, cx);
-                        self.drop_in(SidebarSection::ThisPc, &mut items, start);
-                    }
                 }
                 Item::Network => {
                     // Hidden (#387): no heading, rows or add button.

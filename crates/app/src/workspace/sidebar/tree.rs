@@ -35,7 +35,7 @@ mod guides;
 
 /// One tree indent level.
 fn tree_indent() -> gpui::Pixels {
-    crate::theme::scaled_px(if theme::classic() { 14. } else { 16. })
+    crate::theme::scaled_px(if theme::classic() { 11. } else { 16. })
 }
 /// Drive usage bar: a hairline under the label, inside the row (a drive's row is a little taller,
 /// so the bar doesn't sit against the next row's label).
@@ -460,7 +460,8 @@ impl Sidebar {
         space: Option<DriveSpace>,
         icon: TreeIcon,
         depth: usize,
-        parent: Option<(&SharedString, guides::Branch)>,
+        parent: Option<&SharedString>,
+        guides: Option<guides::Branch>,
         current: Option<&Path>,
         favorite: bool,
         out: &mut Vec<AnyElement>,
@@ -498,7 +499,12 @@ impl Sidebar {
         };
         // A drive: what the number on the right is, as File Explorer's navigation pane tells.
         let space_tip = space.as_ref().map(|s| s.bytes);
-        let indent = tree_indent() * depth as f32;
+        let classic = theme::classic();
+        let branch = guides.unwrap_or_else(|| self.root_guides(cx));
+        // This PC is a visual parent only. Keep the existing depth for accessibility,
+        // keyboard navigation, menu targets and persisted expansion keys.
+        let level = if classic { branch.level } else { depth };
+        let indent = tree_indent() * level as f32;
         // A name the row cuts off shows whole on hover (#1672); a drive's row has its space there,
         // and a name being typed is covered by the box.
         let cut_tip = if space.is_none() && renaming.is_none() {
@@ -514,24 +520,8 @@ impl Sidebar {
             // F6 lands here when the current folder's own row isn't shown.
             self.keys.note_ancestor(path.components().count(), &key);
         }
-        let classic = theme::classic();
         let style = crate::xy_style::current();
         let ancestor = current.is_some_and(|dir| dir != path && dir.starts_with(path));
-        let (parent, branch) = match parent {
-            Some((key, branch)) => (Some(key), branch),
-            None if classic => {
-                let right = self
-                    .props
-                    .view
-                    .as_ref()
-                    .is_some_and(|view| view.read(cx).pane.right);
-                (
-                    None,
-                    guides::Branch::root(guides::Trace::new(&style, right)),
-                )
-            }
-            None => (None, guides::Branch::default()),
-        };
         // Use the order actually listed, not a lexical comparison: names are naturally sorted,
         // and a hidden or not-yet-listed child must not leave a trace down the whole list.
         let listed = children.as_ref().and_then(Option::as_deref);
@@ -616,7 +606,7 @@ impl Sidebar {
                         .when(!here && favorite && depth == 0, |d| {
                             d.when_some(color("tree_locked", 0xf0f0f0), |d, c| d.bg(c))
                         })
-                        .child(branch.draw(depth, down, here))
+                        .child(branch.draw(down, here))
                 })
                 .pr(theme::s_8())
                 .rounded(theme::r_8())
@@ -777,8 +767,7 @@ impl Sidebar {
             return;
         }
         let start = out.len();
-        let child_branch =
-            classic.then(|| branch.children(depth, listed.map_or(1, <[_]>::len), target));
+        let child_branch = classic.then(|| branch.children(listed.map_or(1, <[_]>::len), target));
         match children {
             Some(Some(list)) => {
                 for (ix, child) in list.iter().enumerate() {
@@ -791,7 +780,8 @@ impl Sidebar {
                         None,
                         TreeIcon::Folder,
                         depth + 1,
-                        Some((&key, guides)),
+                        Some(&key),
+                        Some(guides),
                         current,
                         favorite,
                         out,
@@ -801,7 +791,7 @@ impl Sidebar {
             }
             _ => out.push(loading_row(
                 indent + tree_indent() + theme::s_32(),
-                child_branch.map(|f| f(0).draw(depth + 1, None, false)),
+                child_branch.map(|f| f(0).draw(None, false)),
             )),
         }
         // Just expanded: the new rows drop in under their parent.
@@ -974,26 +964,72 @@ impl Sidebar {
             })
     }
 
-    /// This PC: user folders and all drives, all expandable (network drives go under Network).
-    /// Drawn straight into the places, so the current folder's row knows its index there.
+    fn root_guides(&self, cx: &App) -> guides::Branch {
+        if !theme::classic() {
+            return guides::Branch::default();
+        }
+        let right = self
+            .props
+            .view
+            .as_ref()
+            .is_some_and(|view| view.read(cx).pane.right);
+        guides::Branch::root(guides::Trace::new(&crate::xy_style::current(), right))
+    }
+
+    /// This PC is the shared guide origin for the visible drives and user folders.
     pub(super) fn render_this_pc(
         &self,
         places: &[Place],
         current: Option<&Path>,
         mapped: bool,
+        collapsed: bool,
         items: &mut Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) {
         self.here_row.set(None);
         let marked = current.map(marked_in_tree);
         let current = marked.as_deref();
-        for place in places.iter().filter(|p| in_this_pc(p.kind, mapped)) {
-            // Taken off the sidebar on its own (#670).
-            if place_hidden(&place.path, cx) {
-                continue;
-            }
-            self.render_device(place, current, items, cx);
+        let visible = places
+            .iter()
+            .filter(|p| !collapsed && in_this_pc(p.kind, mapped) && !place_hidden(&p.path, cx))
+            .collect::<Vec<_>>();
+        let root = self.root_guides(cx);
+        let target = current
+            .filter(|_| root.trace.is_some() && !self.fav_here.get())
+            .and_then(|path| {
+                visible
+                    .iter()
+                    .position(|p| {
+                        path == p.path
+                            || (path.starts_with(&p.path) && self.tree.is_open(&p.path, false))
+                    })
+                    .or_else(|| visible.iter().position(|p| path.starts_with(&p.path)))
+            });
+        let heading = self
+            .section_header(SidebarSection::ThisPc, collapsed, Vec::new(), cx)
+            .when(theme::classic(), |d| {
+                d.pl(theme::s_20())
+                    .child(root.draw((!visible.is_empty()).then_some(target.is_some()), false))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(theme::s_4())
+                            .top_0()
+                            .bottom_0()
+                            .w(theme::s_20())
+                            .child(guides::expander(!collapsed, None)),
+                    )
+            });
+        items.push(heading.into_any_element());
+        if collapsed {
+            return;
         }
+        let start = items.len();
+        let branches = root.children(visible.len(), target);
+        for (ix, place) in visible.into_iter().enumerate() {
+            self.render_device(place, current, Some(branches(ix)), items, cx);
+        }
+        self.drop_in(SidebarSection::ThisPc, items, start);
         // The tree just opened to the current folder: scroll its row into view if needed.
         if self.reveal.replace(false)
             && let Some(ix) = self.here_row.get()
@@ -1040,7 +1076,7 @@ impl Sidebar {
             if place_hidden(&place.path, cx) {
                 continue;
             }
-            self.render_device(place, current, out, cx);
+            self.render_device(place, current, None, out, cx);
         }
         // Named first, with the names borrowed rather than copied on every frame: drawing the rows
         // needs `cx` to itself.
@@ -1084,6 +1120,7 @@ impl Sidebar {
                 TreeIcon::Place(Icon::NetDrive),
                 0,
                 None,
+                None,
                 current,
                 false,
                 out,
@@ -1098,6 +1135,7 @@ impl Sidebar {
                 TreeIcon::Place(Icon::NetDrive),
                 0,
                 None,
+                None,
                 current,
                 false,
                 out,
@@ -1111,6 +1149,7 @@ impl Sidebar {
         &self,
         place: &Place,
         current: Option<&Path>,
+        branch: Option<guides::Branch>,
         out: &mut Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) {
@@ -1143,6 +1182,7 @@ impl Sidebar {
             TreeIcon::Place(icon),
             0,
             None,
+            branch,
             current,
             false,
             out,

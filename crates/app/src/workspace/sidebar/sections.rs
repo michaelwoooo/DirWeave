@@ -102,7 +102,7 @@ impl Sidebar {
                     .flex()
                     .items_center()
                     .child(section_label(id, section_icon(section), title))
-                    .child(
+                    .when(section != SidebarSection::ThisPc || !theme::classic(), |d| d.child(
                         div()
                             .h(theme::h_row_side())
                             .ml(-theme::s_4())
@@ -113,7 +113,7 @@ impl Sidebar {
                                 d.invisible().group_hover(id, gpui::Styled::visible)
                             })
                             .child(glyph),
-                    ),
+                    )),
             )
             .when(!buttons.is_empty(), |d| {
                 d.child(
