@@ -1631,6 +1631,54 @@ sel.left_out_other:
   it: " (escluse %{count} cartelle)"
   pl: " (bez folderów: %{count})"
   uk: " (крім папок: %{count})"
+size.timeout:
+  en: Timed out
+  zh-TW: 逾時
+  zh-CN: 超时
+  de: Zeitlimit
+  es: Tiempo agotado
+  pt-BR: Tempo esgotado
+  ja: タイムアウト
+  ru: Тайм-аут
+  fr: Délai dépassé
+  ko: 시간 초과
+  th: หมดเวลา
+  vi: Hết giờ
+  it: Tempo scaduto
+  pl: Limit czasu
+  uk: Час вичерпано
+size.unreadable:
+  en: Unreadable
+  zh-TW: 無法讀取
+  zh-CN: 无法读取
+  de: Nicht lesbar
+  es: Ilegible
+  pt-BR: Ilegível
+  ja: 読取不可
+  ru: Нет доступа
+  fr: Illisible
+  ko: 읽기 실패
+  th: อ่านไม่ได้
+  vi: Không đọc được
+  it: Illeggibile
+  pl: Błąd odczytu
+  uk: Не читається
+size.recalculate:
+  en: Recalculate folder size
+  zh-TW: 重新計算資料夾大小
+  zh-CN: 重新计算文件夹大小
+  de: Ordnergröße neu berechnen
+  es: Recalcular tamaño de carpeta
+  pt-BR: Recalcular tamanho da pasta
+  ja: フォルダーのサイズを再計算
+  ru: Пересчитать размер папки
+  fr: Recalculer la taille du dossier
+  ko: 폴더 크기 다시 계산
+  th: คำนวณขนาดโฟลเดอร์ใหม่
+  vi: Tính lại kích thước thư mục
+  it: Ricalcola dimensione cartella
+  pl: Przelicz rozmiar folderu
+  uk: Перерахувати розмір папки
 sel.calculate_size:
   en: Calculate size
   zh-TW: 計算大小

@@ -170,6 +170,7 @@ impl Explorer {
                     self.new_item_in(kind, path, cx);
                 }
             }
+            C::CalculateSizes => self.recalculate_sizes(&targets, cx),
             C::SearchInFolder => {
                 if let Some((path, true)) = targets.first().cloned() {
                     self.search_in_folder(path, window, cx);

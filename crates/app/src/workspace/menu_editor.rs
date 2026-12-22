@@ -1676,7 +1676,7 @@ mod tests {
         &[
             (
                 K::Folder,
-                "open new_tab - new search_folder - archive move_new_folder - panes \
+                "open new_tab folder_sizes - new search_folder - archive move_new_folder - panes \
                  - new_window target pin terminal shelf cloud \
                  copy_path relative_path reveal properties - more_options",
             ),
@@ -1741,13 +1741,13 @@ mod tests {
             ),
             (
                 K::Folder,
-                "open new_tab - new search_folder - archive move_new_folder - panes \
+                "open new_tab folder_sizes - new search_folder - archive move_new_folder - panes \
                  - new_window target shelf cloud copy_path relative_path reveal terminal \
                  - pin properties - more_options",
             ),
             (
                 K::Several,
-                "open new_tab - extract - archive move_new_folder - panes \
+                "open new_tab folder_sizes - extract - archive move_new_folder - panes \
                  - new_window shelf cloud copy_path relative_path reveal - properties \
                  - more_options",
             ),
@@ -1787,7 +1787,7 @@ mod tests {
             ),
             (
                 K::Folder,
-                "open new_tab new_window - new search_folder - archive move_new_folder \
+                "open new_tab folder_sizes new_window - new search_folder - archive move_new_folder \
                  - panes - pin - terminal reveal target shelf cloud \
                  copy_path relative_path properties more_options",
             ),
@@ -1797,7 +1797,7 @@ mod tests {
             ),
             (
                 K::Several,
-                "open new_tab new_window - extract - archive move_new_folder - panes \
+                "open new_tab folder_sizes new_window - extract - archive move_new_folder - panes \
                  - reveal shelf cloud copy_path relative_path properties more_options",
             ),
             (

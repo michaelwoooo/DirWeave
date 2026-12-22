@@ -1,6 +1,6 @@
 //! Folder sizes (the Size column and selection totals).
 //!
-//! - Computed one by one on a background thread at lowest CPU and I/O priority, only after the
+//! - Computed by bounded background workers at low CPU and I/O priority, only after the
 //!   listing completes and only on local disks (network locations are skipped, like thumbnails).
 //!   Canceled when the folder changes. At most [`WALKS_AT_ONCE`] walks run at a time across all
 //!   windows and tabs.
@@ -35,7 +35,11 @@
 //! - Sorting by size uses these values for folders (`Explorer::ensure_sorted`); any change bumps
 //!   `rev` so the list re-sorts.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+mod queue;
+
+pub(super) use queue::SizeQueue;
+pub(crate) use queue::{SizeJob, SizeResult};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -48,7 +52,7 @@ use arke_core::site::off_disk;
 use gpui::{App, Context, Global};
 use parking_lot::{Condvar, Mutex};
 
-use super::{AppEvent, Explorer, spawn_thread};
+use super::{Explorer, spawn_thread};
 
 /// How long a computed size is used as is when its folder's modified time hasn't changed.
 pub(crate) const REUSE_FOR: Duration = Duration::from_mins(10);
@@ -56,6 +60,8 @@ pub(crate) const REUSE_FOR: Duration = Duration::from_mins(10);
 const SEED_DEPTH: usize = 2;
 /// Folder walks running at once, app-wide (each is one low-priority thread).
 const WALKS_AT_ONCE: usize = 2;
+/// At most two additional Windows reads may be draining after cancellation or a timeout.
+const MAX_OUTSTANDING: usize = 4;
 /// Cached sizes kept; beyond this the expired ones go, then all.
 const CACHE_MAX: usize = 100_000;
 
@@ -97,16 +103,19 @@ pub(crate) struct SharedSizes {
     /// shows may have (#1349).
     outdated_rev: AtomicU64,
     /// Walks running right now.
-    walking: Mutex<usize>,
+    walking: Mutex<Vec<Arc<AtomicBool>>>,
     walk_done: Condvar,
 }
 
 /// One of the [`WALKS_AT_ONCE`] walk slots; frees it when dropped.
-struct WalkSlot<'a>(&'a SharedSizes);
+struct WalkSlot<'a>(&'a SharedSizes, Arc<AtomicBool>);
 
 impl Drop for WalkSlot<'_> {
     fn drop(&mut self) {
-        *self.0.walking.lock() -= 1;
+        self.0
+            .walking
+            .lock()
+            .retain(|flag| !Arc::ptr_eq(flag, &self.1));
         self.0.walk_done.notify_one();
     }
 }
@@ -162,18 +171,24 @@ impl SharedSizes {
     }
 
     /// Waits for a walk slot; `None` if cancelled meanwhile.
-    fn walk_slot(&self, cancel: &AtomicBool) -> Option<WalkSlot<'_>> {
+    fn walk_slot(&self, cancel: &Arc<AtomicBool>) -> Option<WalkSlot<'_>> {
         let mut walking = self.walking.lock();
-        while *walking >= WALKS_AT_ONCE {
+        while walking.len() >= MAX_OUTSTANDING
+            || walking
+                .iter()
+                .filter(|c| !c.load(Ordering::Relaxed))
+                .count()
+                >= WALKS_AT_ONCE
+        {
             if cancel.load(Ordering::Relaxed) {
                 return None;
             }
             self.walk_done
                 .wait_for(&mut walking, Duration::from_millis(250));
         }
-        *walking += 1;
+        walking.push(Arc::clone(cancel));
         drop(walking);
-        Some(WalkSlot(self))
+        Some(WalkSlot(self, Arc::clone(cancel)))
     }
 
     /// The total size of the folder `path`, for a place that shows one folder's size (the preview
@@ -181,7 +196,7 @@ impl SharedSizes {
     /// the cache is used as it is; otherwise the folder is walked (waiting for one of the
     /// [`WALKS_AT_ONCE`] slots, like the list's) and the totals found on the way are kept for the
     /// list. `None` if cancelled or the folder can't be read. Background thread.
-    fn total_of(&self, fs: &dyn Fs, path: &Path, cancel: &AtomicBool) -> Option<u64> {
+    fn total_of(&self, fs: &dyn Fs, path: &Path, cancel: &Arc<AtomicBool>) -> Option<u64> {
         // The folder's own time, as its parent lists it, which the cache compares.
         let modified = fs.stat(path).ok().and_then(|e| e.modified);
         if let Some(bytes) = self.reusable(path, modified) {
@@ -189,9 +204,29 @@ impl SharedSizes {
         }
         let slot = self.walk_slot(cancel)?;
         let size = arke_core::dirsize::dir_size_tree(fs, path, SEED_DEPTH, cancel, &mut |sub| {
-            self.put(sub.path, sub.size.bytes, sub.modified);
+            if !sub.size.partial && !cancel.load(Ordering::Relaxed) {
+                self.put(sub.path, sub.size.bytes, sub.modified);
+            }
         })?;
         drop(slot);
+        if size.partial {
+            return None;
+        }
+        if cancel.load(Ordering::Relaxed) {
+            // Moving off a preview during its last read can still yield a complete total.
+            // Seed an empty cache entry only; a later request may have superseded this one.
+            let mut known = self.known.lock();
+            if known.len() < CACHE_MAX {
+                known.entry(path.to_owned()).or_insert_with(|| Known {
+                    bytes: size.bytes,
+                    modified,
+                    at: Instant::now(),
+                    outdated: false,
+                });
+            }
+            drop(known);
+            return None;
+        }
         self.put(path.to_path_buf(), size.bytes, modified);
         Some(size.bytes)
     }
@@ -291,7 +326,7 @@ impl TotalWalk {
         }
         let shared = shared(cx);
         spawn_thread("folder-total", move || {
-            // Not in tests, as the list's workers (see `start_size_worker`).
+            // Keep the same priority as list workers.
             #[cfg(not(test))]
             crate::platform::sys::lower_io_priority();
             let bytes = shared.total_of(&*fs, &path, &cancel);
@@ -333,43 +368,6 @@ impl TotalWalk {
         walk
     }
 
-    /// Works out the totals of `paths` one after the other on a low-priority thread (the
-    /// selected folders the status row was asked about, #991); `each` is called from it with each
-    /// result (`None`: unreadable, or not on this disk). Stops at the next folder once dropped.
-    pub(super) fn start_each(
-        paths: Vec<PathBuf>,
-        fs: Arc<dyn Fs>,
-        cx: &mut App,
-        each: impl Fn(PathBuf, Option<u64>) + Send + 'static,
-    ) -> Self {
-        let cancel = Arc::new(AtomicBool::new(false));
-        let walk = Self {
-            cancel: Arc::clone(&cancel),
-        };
-        let shared = shared(cx);
-        spawn_thread("folder-totals", move || {
-            #[cfg(not(test))]
-            crate::platform::sys::lower_io_priority();
-            for path in paths {
-                if cancel.load(Ordering::Relaxed) {
-                    return;
-                }
-                let bytes = if in_archive(&path) {
-                    archived_total(&*fs, &path)
-                } else if off_disk(&path) {
-                    None
-                } else {
-                    shared.total_of(&*fs, &path, &cancel)
-                };
-                if cancel.load(Ordering::Relaxed) {
-                    return;
-                }
-                each(path, bytes);
-            }
-        });
-        walk
-    }
-
     /// Stops the walk; its result, if it still arrives, is `None`.
     pub(super) fn stop(&self) {
         self.cancel.store(true, Ordering::Relaxed);
@@ -390,7 +388,8 @@ pub(crate) struct FolderSizes {
     /// Shared as `Arc` so background sorting doesn't copy it
     sizes: Arc<HashMap<Arc<str>, u64>>,
     /// Handed to the worker, not computed yet
-    pending: HashSet<Arc<str>>,
+    pending: HashMap<Arc<str>, Arc<SizeJob>>,
+    failed: HashMap<Arc<str>, FolderSize>,
     /// Not handed to the worker yet: off screen, not selected, not sorting by size
     waiting: HashMap<Arc<str>, Option<SystemTime>>,
     /// The worker's queue for `dir`
@@ -413,86 +412,17 @@ pub(crate) struct FolderSizes {
     shared: Option<Arc<SharedSizes>>,
 }
 
-/// Subfolders for one tab's worker thread to compute, in order. The thread runs while there is
-/// work and quits when the queue is empty; adding more starts it again.
-struct SizeQueue {
-    dir: PathBuf,
-    /// Take sizes another tab computed meanwhile (not after F5)
-    reuse: bool,
-    cancel: AtomicBool,
-    /// The queue, and whether a thread is working on it.
-    todo: Mutex<(Todo, bool)>,
-}
-
-type Todo = VecDeque<(Arc<str>, Option<SystemTime>)>;
-
-/// A tab's size worker. If it stops without finishing its queue, the list must not wait for
-/// those folders forever before sorting by size: a folder it panicked on is reported unknown
-/// and the rest are left for a new worker ([`Explorer::handle_folder_size`] starts one); if its
-/// thread couldn't start at all, they are all reported unknown.
-struct SizeWorker {
-    queue: Arc<SizeQueue>,
-    tx: flume::Sender<AppEvent>,
-    /// The thread started.
-    started: bool,
-    /// The folder being computed.
-    current: Option<Arc<str>>,
-    /// Stopped as it should: the queue ran out or the folder was left.
-    finished: bool,
-}
-
-impl SizeWorker {
-    fn send(&self, name: Arc<str>, bytes: Option<u64>) {
-        let _ = self.tx.send(AppEvent::FolderSize {
-            dir: self.queue.dir.clone(),
-            name,
-            bytes,
-        });
-    }
-
-    const fn finish(&mut self) {
-        self.finished = true;
-    }
-}
-
-impl Drop for SizeWorker {
-    fn drop(&mut self) {
-        if self.finished {
-            return;
-        }
-        let lost: Vec<Arc<str>> = {
-            let mut todo = self.queue.todo.lock();
-            // No thread works on the queue anymore: the next request starts one.
-            todo.1 = false;
-            match self.current.take() {
-                Some(name) if self.started => vec![name],
-                current => current
-                    .into_iter()
-                    .chain(todo.0.drain(..).map(|(name, _)| name))
-                    .collect(),
-            }
-        };
-        log::warn!(
-            "folder sizes stopped in {}: {} left unknown",
-            self.queue.dir.display(),
-            lost.len()
-        );
-        for name in lost {
-            self.send(name, None);
-        }
-    }
-}
-
 impl FolderSizes {
     fn stop(&mut self) {
         if let Some(queue) = self.queue.take() {
-            queue.cancel.store(true, Ordering::Relaxed);
+            queue.stop();
         }
     }
 
     /// Recompute after the listing reloads (F5).
     pub(crate) fn invalidate(&mut self) {
         self.stop();
+        self.pending.clear();
         self.stale = true;
     }
 
@@ -502,6 +432,7 @@ impl FolderSizes {
         self.dir = None;
         self.stale = false;
         self.pending.clear();
+        self.failed.clear();
         self.waiting.clear();
         self.seen.clear();
         self.tree_checked = None;
@@ -564,9 +495,14 @@ pub(crate) enum FolderSize {
     Unknown,
     /// Done; `fresh` means computed this time (or recently enough to reuse) rather than an old
     /// cached value
-    Known { bytes: u64, fresh: bool },
-    /// Still computing (or waiting to be shown) with no old value
+    Known {
+        bytes: u64,
+        fresh: bool,
+    },
+    Queued,
     Computing,
+    TimedOut,
+    Unreadable,
 }
 
 /// The "Calculate folder sizes" setting.
@@ -576,7 +512,7 @@ pub(super) fn enabled(cx: &App) -> bool {
 }
 
 /// Subfolder names with their modified times, as listed.
-type Subfolders = Vec<(Arc<str>, Option<SystemTime>)>;
+pub(super) type Subfolders = Vec<(Arc<str>, Option<SystemTime>)>;
 
 impl Explorer {
     /// Before each render: once the current folder is listed, look up what is known and hand
@@ -648,16 +584,12 @@ impl Explorer {
         self.folder_sizes.sizes = Arc::new(sizes);
         self.folder_sizes.rev += 1;
         self.folder_sizes.pending.clear();
+        self.folder_sizes.failed.clear();
         self.folder_sizes.waiting = waiting;
         self.folder_sizes.seen = dirs.into_iter().collect();
         self.folder_sizes.tree_checked = None;
         self.folder_sizes.dir = Some(path.clone());
-        self.folder_sizes.queue = Some(Arc::new(SizeQueue {
-            dir: path,
-            reuse,
-            cancel: AtomicBool::new(false),
-            todo: Mutex::default(),
-        }));
+        self.folder_sizes.queue = Some(SizeQueue::new(self, path, reuse, cx));
         self.track_expanded_folders(cx);
         // With previous values, sort by them first when sorting by size.
         self.ensure_sorted(cx);
@@ -672,8 +604,7 @@ impl Explorer {
             return;
         }
         let names: Vec<Arc<str>> = if self.sort.uses(arke_core::SortColumn::Size) {
-            // In the list's order (the worker takes one at a time): a map's order was random, so
-            // a slow folder could come first and hold up the rest at random.
+            // Submit in list order, not the arbitrary order of a hash map.
             let in_list: Vec<Arc<str>> = self.model.as_ref().map_or_default(|m| {
                 m.entries
                     .iter()
@@ -740,7 +671,10 @@ impl Explorer {
 
     /// Moves `names` from waiting to the worker's queue, starting the worker if it is idle.
     fn request_sizes(&mut self, names: Vec<Arc<str>>, cx: &mut App) {
-        let mut todo: Subfolders = Vec::new();
+        let Some(queue) = &self.folder_sizes.queue else {
+            return;
+        };
+        let mut todo = Vec::new();
         let dir = self.folder_sizes.dir.clone();
         for name in names {
             // A folder an operation is deleting or moving right now stays waiting: walked while it
@@ -753,27 +687,14 @@ impl Explorer {
                 continue;
             }
             if let Some(modified) = self.folder_sizes.waiting.remove(&name) {
-                self.folder_sizes.pending.insert(Arc::clone(&name));
-                todo.push((name, modified));
+                let job = SizeJob::new(Arc::clone(&name), modified, false);
+                self.folder_sizes.failed.remove(&name);
+                self.folder_sizes.pending.insert(name, Arc::clone(&job));
+                todo.push(job);
             }
         }
-        if todo.is_empty() {
-            return;
-        }
-        self.enqueue_sizes(todo, cx);
-    }
-
-    fn enqueue_sizes(&mut self, todo: Subfolders, cx: &mut App) {
-        let Some(queue) = self.folder_sizes.queue.clone() else {
-            return;
-        };
-        let start = {
-            let mut guard = queue.todo.lock();
-            guard.0.extend(todo);
-            !std::mem::replace(&mut guard.1, true)
-        };
-        if start {
-            self.start_size_worker(queue, cx);
+        if !todo.is_empty() {
+            queue.enqueue(todo, false, cx);
         }
     }
 
@@ -822,7 +743,7 @@ impl Explorer {
             let known = shared.known.lock();
             for (name, modified) in &self.folder_sizes.seen {
                 // Already being worked out, or waiting to be.
-                if self.folder_sizes.pending.contains(name)
+                if self.folder_sizes.pending.contains_key(name)
                     || self.folder_sizes.waiting.contains_key(name)
                 {
                     continue;
@@ -886,132 +807,102 @@ impl Explorer {
         }
     }
 
-    /// Computes the queued subfolders on a background thread, from the index when it covers the
-    /// folder, otherwise one by one by walking. Quits when the queue is empty.
-    fn start_size_worker(&self, queue: Arc<SizeQueue>, cx: &mut App) {
-        let fs = Arc::clone(&self.services.fs);
-        let index = crate::global_search::GlobalSearch::local_service(cx);
-        let shared = shared(cx);
-        // Made out here so that a thread that can't start reports its folders too.
-        let mut worker = SizeWorker {
-            queue,
-            tx: self.events_tx.clone(),
-            started: false,
-            current: None,
-            finished: false,
+    /// The menu belongs to its original targets, not to whatever was selected since.
+    pub(super) fn recalculate_sizes(
+        &mut self,
+        targets: &[(PathBuf, bool)],
+        cx: &mut Context<Self>,
+    ) {
+        if self.search.mode
+            || self.off_disk()
+            || targets.is_empty()
+            || targets.iter().any(|(_, dir)| !dir)
+        {
+            return;
+        }
+        let (Some(model), Some(list)) = (&self.model, self.view()) else {
+            return;
         };
-        spawn_thread("folder-sizes", move || {
-            worker.started = true;
-            // Not in tests: a lowest-priority thread can starve for many seconds while the whole
-            // suite saturates the CPU, and the tests wait on it with a wall-clock deadline.
-            #[cfg(not(test))]
-            crate::platform::sys::lower_io_priority();
-            let queue = Arc::clone(&worker.queue);
-            let path = &queue.dir;
-            let cancel = &queue.cancel;
-            // The index answers the whole folder in one pass (subfolders it lacks are walked).
-            let indexed: HashMap<String, u64> = index
-                .and_then(|svc| svc.child_dir_sizes(path, cancel))
-                .map_or_default(|sizes| {
-                    sizes
-                        .into_iter()
-                        .map(|(name, size)| (name.to_lowercase(), size.bytes))
-                        .collect()
-                });
-            loop {
-                let next = {
-                    let mut guard = queue.todo.lock();
-                    let next = guard.0.pop_front();
-                    if next.is_none() {
-                        guard.1 = false;
-                    }
-                    next
-                };
-                let Some((name, modified)) = next else {
-                    worker.finish();
-                    return;
-                };
-                if cancel.load(Ordering::Relaxed) {
-                    worker.finish();
-                    return;
-                }
-                worker.current = Some(Arc::clone(&name));
-                let full = path.join(&*name);
-                if let Some(&bytes) = indexed.get(&name.to_lowercase()) {
-                    shared.put(full, bytes, modified);
-                    worker.current = None;
-                    worker.send(name, Some(bytes));
-                    continue;
-                }
-                let Some(slot) = shared.walk_slot(cancel) else {
-                    worker.finish();
-                    return;
-                };
-                // Another tab may have just computed it.
-                let reused = queue
-                    .reuse
-                    .then(|| shared.reusable(&full, modified))
-                    .flatten();
-                let bytes = if reused.is_some() {
-                    reused
-                } else {
-                    let size = arke_core::dirsize::dir_size_tree(
-                        &*fs,
-                        &full,
-                        SEED_DEPTH,
-                        cancel,
-                        &mut |sub| shared.put(sub.path, sub.size.bytes, sub.modified),
-                    );
-                    if cancel.load(Ordering::Relaxed) {
-                        worker.finish();
-                        return;
-                    }
-                    if let Some(size) = size {
-                        shared.put(full, size.bytes, modified);
-                    }
-                    size.map(|s| s.bytes)
-                };
-                drop(slot);
-                worker.current = None;
-                worker.send(name, bytes);
+        let dir = model.path.clone();
+        let selected: std::collections::HashSet<_> =
+            targets.iter().map(|(path, _)| path.as_path()).collect();
+        let items: Subfolders = list
+            .iter()
+            .filter(|entry| entry.kind == EntryKind::Dir)
+            .filter(|entry| selected.contains(dir.join(&*entry.name).as_path()))
+            .map(|entry| (Arc::clone(&entry.name), entry.modified))
+            .collect();
+        if items.is_empty() {
+            return;
+        }
+        let Some(queue) = self
+            .folder_sizes
+            .queue
+            .clone()
+            .filter(|_| self.folder_sizes.of(&dir))
+        else {
+            self.ask_for_sizes(dir, items, true, cx);
+            return;
+        };
+        let mut jobs = Vec::new();
+        for (name, modified) in items {
+            if arke_core::watches::held(&dir.join(&*name)) {
+                continue;
             }
-        });
+            self.folder_sizes.waiting.remove(&name);
+            self.folder_sizes.failed.remove(&name);
+            let job = SizeJob::new(Arc::clone(&name), modified, true);
+            if let Some(old) = self.folder_sizes.pending.insert(name, Arc::clone(&job)) {
+                old.cancel();
+            }
+            jobs.push(job);
+        }
+        if !jobs.is_empty() {
+            queue.enqueue(jobs, true, cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn handle_folder_size(
         &mut self,
-        dir: &Path,
-        name: Arc<str>,
-        bytes: Option<u64>,
+        job: Arc<SizeJob>,
+        result: SizeResult,
         cx: &mut Context<Self>,
     ) {
-        if self.folder_sizes.dir.as_deref() != Some(dir) {
+        let name = &job.name;
+        if !self
+            .folder_sizes
+            .pending
+            .get(name)
+            .is_some_and(|pending| Arc::ptr_eq(pending, &job))
+        {
+            self.handle_asked_size(job, result, cx);
             return;
         }
-        self.folder_sizes.pending.remove(&name);
-        let before = self.folder_sizes.sizes.get(&name).copied();
-        if before != bytes {
-            // Same as the last value: leave it so no re-sort is needed.
+        self.folder_sizes.pending.remove(name);
+        let bytes = match result {
+            SizeResult::Bytes(bytes) => Some(bytes),
+            SizeResult::Timeout => {
+                self.folder_sizes
+                    .failed
+                    .insert(Arc::clone(name), FolderSize::TimedOut);
+                None
+            }
+            SizeResult::Unreadable => {
+                self.folder_sizes
+                    .failed
+                    .insert(Arc::clone(name), FolderSize::Unreadable);
+                None
+            }
+        };
+        if self.folder_sizes.sizes.get(name).copied() != bytes {
             let sizes = Arc::make_mut(&mut self.folder_sizes.sizes);
             match bytes {
-                Some(bytes) => sizes.insert(Arc::clone(&name), bytes),
-                None => sizes.remove(&name),
+                Some(bytes) => sizes.insert(Arc::clone(name), bytes),
+                None => sizes.remove(name),
             };
             self.folder_sizes.rev += 1;
         }
-        // A worker that stopped on a folder (see `SizeWorker`) left the rest queued: go on.
-        if let Some(queue) = self.folder_sizes.queue.clone() {
-            let restart = {
-                let mut todo = queue.todo.lock();
-                let idle = !todo.0.is_empty() && !todo.1;
-                todo.1 |= idle;
-                idle
-            };
-            if restart {
-                self.start_size_worker(queue, cx);
-            }
-        }
-        // Re-sort when sorting by size (always once when everything is done).
         self.ensure_sorted(cx);
         cx.notify();
     }
@@ -1024,6 +915,11 @@ impl Explorer {
         {
             cx.set_global(SizesOutdated);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn check_size_progress(&self, now: Instant) {
+        self.folder_sizes.queue.as_ref().unwrap().check(now);
     }
 
     #[cfg(test)]
@@ -1041,22 +937,12 @@ impl Explorer {
     #[cfg(test)]
     pub(crate) fn folder_sizes_state(&self) -> String {
         let f = &self.folder_sizes;
-        let queue = f.queue.as_ref().map(|q| {
-            let (todo, running) = {
-                let t = q.todo.lock();
-                (
-                    t.0.iter().map(|x| Arc::clone(&x.0)).collect::<Vec<_>>(),
-                    t.1,
-                )
-            };
-            let cancel = q.cancel.load(Ordering::Relaxed);
-            format!("todo={todo:?} running={running} cancel={cancel}")
-        });
+        let queue = f.queue.as_ref().map(|q| q.describe());
         format!(
             "dir={:?} sizes={:?} pending={:?} waiting={:?} stale={} queue={queue:?} rev={}",
             f.dir,
             f.sizes,
-            f.pending,
+            f.pending.keys(),
             f.waiting.keys().collect::<Vec<_>>(),
             f.stale,
             f.rev
@@ -1074,15 +960,24 @@ impl Explorer {
             // Not worked out by the list here: one the status row was asked for, if any.
             return self.asked_size(name);
         }
-        let pending = self.folder_sizes.pending.contains(name)
+        let pending = self.folder_sizes.pending.contains_key(name)
             || self.folder_sizes.waiting.contains_key(name);
         match self.folder_sizes.sizes.get(name) {
             Some(&bytes) => FolderSize::Known {
                 bytes,
                 fresh: !pending,
             },
-            None if pending => FolderSize::Computing,
-            None => FolderSize::Unknown,
+            None if pending => self
+                .folder_sizes
+                .pending
+                .get(name)
+                .map_or(FolderSize::Queued, |job| job.state()),
+            None => self
+                .folder_sizes
+                .failed
+                .get(name)
+                .copied()
+                .unwrap_or(FolderSize::Unknown),
         }
     }
 
@@ -1121,7 +1016,7 @@ mod tests {
                 let (shared, running, most) =
                     (Arc::clone(&shared), Arc::clone(&running), Arc::clone(&most));
                 std::thread::spawn(move || {
-                    let never = AtomicBool::new(false);
+                    let never = Arc::new(AtomicBool::new(false));
                     let _slot = shared.walk_slot(&never).unwrap();
                     let now = running.fetch_add(1, Ordering::SeqCst) + 1;
                     most.fetch_max(now, Ordering::SeqCst);
@@ -1137,9 +1032,9 @@ mod tests {
 
         // A waiting walk gives up once its folder is left.
         let held: Vec<_> = (0..WALKS_AT_ONCE)
-            .map(|_| shared.walk_slot(&AtomicBool::new(false)).unwrap())
+            .map(|_| shared.walk_slot(&Arc::new(AtomicBool::new(false))).unwrap())
             .collect();
-        assert!(shared.walk_slot(&AtomicBool::new(true)).is_none());
+        assert!(shared.walk_slot(&Arc::new(AtomicBool::new(true))).is_none());
         drop(held);
     }
 

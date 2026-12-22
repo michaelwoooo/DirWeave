@@ -24,6 +24,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::Weak;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use arke_core::Fs;
 use arke_core::index::{IndexHit, ItemSink, RootDrive};
@@ -32,6 +33,7 @@ use arke_core::index_service::{IndexOptions, IndexService, IndexStatus};
 use arke_core::journal::Journal;
 use gpui::{App, AppContext, Context, Entity, Global, Subscription, Task};
 
+use crate::plugins::IndexSource;
 use crate::settings::SettingsStore;
 use crate::shell::{PlaceKind, Shell};
 
@@ -73,6 +75,11 @@ pub(crate) enum Roots {
     /// Explicit roots (tests)
     #[cfg_attr(not(test), expect(dead_code, reason = "only tests use fixed roots"))]
     Fixed(Vec<PathBuf>),
+    #[cfg(all(test, windows, feature = "standalone"))]
+    WithProvider(
+        Vec<PathBuf>,
+        Arc<dyn Fn() -> Option<Box<dyn IndexSource>> + Send + Sync>,
+    ),
 }
 
 /// Most items one network location's index holds. A share can be far larger than anyone searches
@@ -96,18 +103,56 @@ static LOCAL_SERVICE: parking_lot::RwLock<Weak<LocalIndex>> = parking_lot::RwLoc
 /// to exactly one backend; network indexes are never handed to Everything.
 pub(crate) struct LocalIndex {
     native: Option<Arc<IndexService>>,
-    fast: Option<Box<dyn crate::plugins::IndexSource>>,
-    changes: flume::Sender<LocalChange>,
+    fast: Option<Box<dyn IndexSource>>,
+    changes: flume::WeakSender<LocalChange>,
+    retry: Option<flume::Sender<()>>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum LocalChange {
+    Ready(Arc<LocalIndex>, bool, Option<String>),
     Progress,
     Rediscover,
     Fallback,
 }
 
+/// One worker per native fallback. A burst of keystrokes queues at most one early probe.
+/// Dropping the index closes the wake channel, including during the long idle wait.
+fn reconnect(
+    wake: &flume::Receiver<()>,
+    owner: &flume::WeakSender<LocalChange>,
+    connect: impl Fn() -> Option<Box<dyn IndexSource>>,
+    cooldown: Duration,
+) -> Option<Box<dyn IndexSource>> {
+    let mut delay = Duration::from_secs(1);
+    let mut minimum = cooldown;
+    loop {
+        let earliest = Instant::now() + minimum;
+        if let Err(flume::RecvTimeoutError::Disconnected) = wake.recv_timeout(delay.max(minimum)) {
+            return None;
+        }
+        while Instant::now() < earliest {
+            if let Err(flume::RecvTimeoutError::Disconnected) = wake.recv_deadline(earliest) {
+                return None;
+            }
+        }
+        if wake.is_disconnected() || owner.upgrade().is_none() {
+            return None;
+        }
+        if let Some(source) = connect() {
+            return Some(source);
+        }
+        minimum = Duration::from_secs(1);
+        delay = (delay * 2).min(Duration::from_secs(30));
+    }
+}
+
 impl LocalIndex {
+    fn signal(&self, change: LocalChange) {
+        if let Some(tx) = self.changes.upgrade() {
+            let _ = tx.send(change);
+        }
+    }
+
     fn status(&self) -> IndexStatus {
         let status = self.native.as_ref().map_or_else(
             || IndexStatus {
@@ -150,7 +195,7 @@ impl LocalIndex {
             };
             let result = fast.search(&q, hits, limit, hidden, cancel);
             if result.is_none() && !cancel.load(Ordering::Relaxed) {
-                let _ = self.changes.send(LocalChange::Fallback);
+                self.signal(LocalChange::Fallback);
             }
             return result;
         }
@@ -216,6 +261,8 @@ pub(crate) struct GlobalSearch {
     enabled: bool,
     index_plugin: Option<crate::plugins::IndexPlugin>,
     service: Option<Arc<LocalIndex>>,
+    generation: u64,
+    last_failure: Option<Instant>,
     pub(crate) status: IndexStatus,
     /// Whether the background service is installed (`None`: not asked yet, or a system without
     /// one)
@@ -273,6 +320,8 @@ impl GlobalSearch {
                 enabled: false,
                 index_plugin: crate::plugins::IndexPlugin::selected(&settings.read(cx).settings),
                 service: None,
+                generation: 0,
+                last_failure: None,
                 status: IndexStatus::default(),
                 service_installed: None,
                 service_outdated: None,
@@ -401,7 +450,7 @@ impl GlobalSearch {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
-        self.start_local(self.index_plugin, cx);
+        self.start_local(false, cx);
     }
 
     #[cfg(windows)]
@@ -409,7 +458,11 @@ impl GlobalSearch {
         if self.index_plugin.is_some()
             && let Some(service) = &self.service
         {
-            let _ = service.changes.send(LocalChange::Rediscover);
+            if let Some(retry) = &service.retry {
+                let _ = retry.try_send(());
+            } else {
+                service.signal(LocalChange::Rediscover);
+            }
         }
     }
 
@@ -421,134 +474,171 @@ impl GlobalSearch {
         Self::global(cx).and_then(|g| g.read(cx).service.clone())
     }
 
-    fn start_local(&mut self, plugin: Option<crate::plugins::IndexPlugin>, cx: &mut Context<Self>) {
+    fn start_local(&mut self, fallback: bool, cx: &mut Context<Self>) {
         let fs = Arc::clone(&self.fs);
         let shell = Arc::clone(&self.shell);
         let roots = self.roots.clone();
         let real = matches!(roots, Roots::LocalDrives);
+        let plugin = self.index_plugin;
         let skip_build_dirs = self.skip_build_dirs;
         let skipped_drives = self.skipped_drives.clone();
         let excluded = self.excluded.clone();
         let cache = self.cache.clone();
-        let (changed_tx, changed_rx) = flume::unbounded::<LocalChange>();
-        let (service_tx, service_rx) = flume::bounded::<(Arc<LocalIndex>, bool, Option<String>)>(1);
+        // A server may answer discovery but consistently fail real queries. Don't loop
+        // between a full native walk and the same failing query on every notification.
+        let cooldown = if fallback {
+            let previous = self.last_failure.replace(Instant::now());
+            if previous.is_some_and(|at| at.elapsed() < Duration::from_secs(90)) {
+                Duration::from_secs(60)
+            } else {
+                Duration::from_secs(2)
+            }
+        } else {
+            Duration::from_millis(500)
+        };
+        // A queued Ready contains the service itself. Only the UI task owns a strong
+        // sender so cancelling it also releases unpublished indexes and their watchers.
+        let probe_exclusions = excluded.clone();
+        let (owner, changed_rx) = flume::unbounded::<LocalChange>();
+        let changed_tx = owner.downgrade();
         crate::explorer::spawn_thread("index-roots", move || {
-            // The background service only applies to real drives, not the fake ones in tests.
-            let installed = matches!(roots, Roots::LocalDrives)
-                && crate::platform::sys::search_service_installed();
+            let installed = real && crate::platform::sys::search_service_installed();
             let outdated = installed
                 .then(|| service_outdated(crate::platform::sys::search_service_version()))
                 .flatten();
-            let roots = match roots {
-                Roots::Fixed(roots) => roots,
+            let drives = match &roots {
+                Roots::Fixed(roots) => roots.clone(),
+                #[cfg(all(test, windows, feature = "standalone"))]
+                Roots::WithProvider(roots, _) => roots.clone(),
                 Roots::LocalDrives => local_drives(shell.as_ref()),
             };
-            let roots = without_skipped(roots, &skipped_drives);
-            let fast = plugin.filter(|_| real).and_then(|plugin| {
+            let drives = without_skipped(drives, &skipped_drives);
+            let detect = || {
+                let plugin = plugin?;
+                #[cfg(all(test, windows, feature = "standalone"))]
+                if let Roots::WithProvider(_, connect) = &roots {
+                    return connect();
+                }
                 plugin.connect(
-                    &roots,
+                    &drives,
                     arke_core::index::BuildRules {
                         skip_build_dirs,
                         excluded: excluded.clone(),
                         max_items: None,
                     },
                 )
-            });
-            let (roots, cache) = if let Some(ref provider) = fast {
-                let remaining: Vec<_> = roots
-                    .into_iter()
-                    .filter(|r| !provider.roots().contains(r))
-                    .collect();
-                log::info!(
-                    "global search: {} covers {} drives ({} items), native: {}",
-                    provider.name(),
-                    provider.roots().len(),
-                    provider.count(),
-                    remaining.len()
-                );
-                (
-                    remaining,
-                    cache.map(|p| p.with_file_name("index-local-extra.bin")),
-                )
-            } else {
-                (roots, cache)
             };
-            log::info!("global search index roots: {roots:?}");
-            // Only real drives are asked about their disks; the fake ones in tests have none.
-            let drives = if real {
-                root_drives(&roots, crate::platform::sys::drive_seeks, |root| {
-                    shell.drive_key(root)
-                })
-            } else {
-                Vec::new()
+            let can_connect =
+                plugin.is_some() && !drives.is_empty() && !matches!(roots, Roots::Fixed(_));
+            let publish = |fast: Option<Box<dyn IndexSource>>, retry| {
+                let (roots, cache) = if let Some(ref provider) = fast {
+                    let remaining: Vec<_> = drives
+                        .iter()
+                        .filter(|r| !provider.roots().contains(r))
+                        .cloned()
+                        .collect();
+                    log::info!(
+                        "global search: {} covers {} drives ({} items), native: {}",
+                        provider.name(),
+                        provider.roots().len(),
+                        provider.count(),
+                        remaining.len()
+                    );
+                    (
+                        remaining,
+                        cache
+                            .as_ref()
+                            .map(|p| p.with_file_name("index-local-extra.bin")),
+                    )
+                } else {
+                    (drives.clone(), cache.clone())
+                };
+                log::info!("global search index roots: {roots:?}");
+                let disks = if real {
+                    root_drives(&roots, crate::platform::sys::drive_seeks, |root| {
+                        shell.drive_key(root)
+                    })
+                } else {
+                    Vec::new()
+                };
+                let Some(tx) = changed_tx.upgrade() else {
+                    return false;
+                };
+                let native = (!roots.is_empty()).then(|| {
+                    let options = local_index_options(
+                        roots,
+                        disks,
+                        cache,
+                        installed.then(|| {
+                            Arc::new(crate::platform::sys::SearchServiceJournal::new())
+                                as Arc<dyn Journal>
+                        }),
+                        can_build(real),
+                        skip_build_dirs,
+                        excluded.clone(),
+                    );
+                    let progress = changed_tx.clone();
+                    Arc::new(IndexService::start(fs.clone(), options, move || {
+                        if let Some(tx) = progress.upgrade() {
+                            let _ = tx.send(LocalChange::Progress);
+                        }
+                    }))
+                });
+                let service = Arc::new(LocalIndex {
+                    native,
+                    changes: changed_tx.clone(),
+                    fast,
+                    retry,
+                });
+                tx.send(LocalChange::Ready(service, installed, outdated.clone()))
+                    .is_ok()
             };
-            let options = local_index_options(
-                roots,
-                drives,
-                cache,
-                installed.then(|| {
-                    Arc::new(crate::platform::sys::SearchServiceJournal::new()) as Arc<dyn Journal>
-                }),
-                can_build(real),
-                skip_build_dirs,
-                excluded,
-            );
-            if service_tx.is_disconnected() {
+            let fast = if can_connect && !fallback {
+                detect()
+            } else {
+                None
+            };
+            if fast.is_some() || !can_connect {
+                publish(fast, None);
                 return;
             }
-            let changes = changed_tx.clone();
-            let native = (!options.roots.is_empty()).then(|| {
-                Arc::new(IndexService::start(fs, options, move || {
-                    let _ = changed_tx.send(LocalChange::Progress);
-                }))
-            });
-            let service = LocalIndex {
-                native,
-                changes,
-                fast,
-            };
-            let _ = service_tx.send((Arc::new(service), installed, outdated));
+            let (retry, wake) = flume::bounded(1);
+            if publish(None, Some(retry))
+                && let Some(source) = reconnect(&wake, &changed_tx, detect, cooldown)
+            {
+                publish(Some(source), None);
+            }
         });
         self.worker = Some(cx.spawn(async move |this, cx| {
-            let Ok((service, installed, outdated)) = service_rx.recv_async().await else {
-                return;
-            };
-            let stored = this.update(cx, |this, cx| {
-                this.service = Some(service);
-                // Only Windows and Linux have the service to offer; elsewhere nothing asks about
-                // it, so the search panel shows no button to install it.
-                this.service_installed =
-                    (cfg!(windows) || cfg!(target_os = "linux")).then_some(installed);
-                this.service_outdated = outdated;
-                this.refresh_status(cx);
-            });
-            if stored.is_err() {
-                return;
-            }
+            let _owner = owner;
             while let Ok(change) = changed_rx.recv_async().await {
-                let action = changed_rx.try_iter().fold(change, |a, b| match (a, b) {
-                    (LocalChange::Fallback, _) | (_, LocalChange::Fallback) => {
-                        LocalChange::Fallback
+                let restart = matches!(change, LocalChange::Rediscover | LocalChange::Fallback);
+                let updated = this.update(cx, |g, cx| match change {
+                    LocalChange::Ready(service, installed, outdated) => {
+                        // Exclusions can change in place while the native index keeps answering.
+                        // Never publish a recovered provider with the old exclusion rules.
+                        if service.accelerated() && g.excluded != probe_exclusions {
+                            g.start(cx);
+                            return;
+                        }
+                        g.service = Some(service);
+                        g.generation += 1;
+                        g.service_installed =
+                            (cfg!(windows) || cfg!(target_os = "linux")).then_some(installed);
+                        g.service_outdated = outdated;
+                        g.refresh_status(cx);
+                        cx.notify();
                     }
-                    (LocalChange::Rediscover, _) | (_, LocalChange::Rediscover) => {
-                        LocalChange::Rediscover
-                    }
-                    _ => LocalChange::Progress,
-                });
-                if action != LocalChange::Progress {
-                    let _ = this.update(cx, |g, cx| {
+                    LocalChange::Progress => g.refresh_status(cx),
+                    LocalChange::Rediscover | LocalChange::Fallback => {
                         g.service = None;
                         g.refresh_status(cx);
                         if g.enabled {
-                            g.start_local(
-                                g.index_plugin.filter(|_| action == LocalChange::Rediscover),
-                                cx,
-                            );
+                            g.start_local(matches!(change, LocalChange::Fallback), cx);
                         }
-                    });
-                    return;
-                }
-                if this.update(cx, Self::refresh_status).is_err() {
+                    }
+                });
+                if restart || updated.is_err() {
                     return;
                 }
             }
@@ -752,6 +842,13 @@ impl GlobalSearch {
         self.status.count.map(|n| n + net)
     }
 
+    /// A new provider may have exactly the same count, or no count yet on first use.
+    pub(crate) fn query_revision(&self) -> Option<(u64, Option<usize>)> {
+        self.service
+            .as_ref()
+            .map(|_| (self.generation, self.total_count()))
+    }
+
     fn refresh_status(&mut self, cx: &mut Context<Self>) {
         self.publish_services();
         for net in &mut self.net {
@@ -785,6 +882,9 @@ impl GlobalSearch {
         cx: &App,
     ) -> Option<Task<Found>> {
         let service = self.service.clone()?;
+        if let Some(retry) = &service.retry {
+            let _ = retry.try_send(());
+        }
         let net: Vec<Arc<IndexService>> =
             self.net.iter().filter_map(|n| n.service.clone()).collect();
         let history = crate::search_history::SearchHistory::snapshot_for_search(cx);
@@ -883,7 +983,7 @@ impl GlobalSearch {
     pub(crate) fn rebuild(&self) {
         if let Some(service) = &self.service {
             if service.accelerated() {
-                let _ = service.changes.send(LocalChange::Rediscover);
+                service.signal(LocalChange::Rediscover);
             } else if let Some(native) = &service.native {
                 native.rebuild();
             }
@@ -895,7 +995,7 @@ impl GlobalSearch {
     pub(crate) fn drives_changed(&self) {
         if let Some(service) = &self.service {
             if service.accelerated() {
-                let _ = service.changes.send(LocalChange::Rediscover);
+                service.signal(LocalChange::Rediscover);
             } else if let Some(native) = &service.native {
                 native.drives_changed();
             }

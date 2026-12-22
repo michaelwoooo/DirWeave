@@ -46,17 +46,30 @@ pub struct SubSize {
 type SubDir = (PathBuf, Option<SystemTime>);
 
 /// Adds one directory's files to `total` and returns its subfolders. `None` if unreadable.
-fn scan(fs: &dyn Fs, dir: &Path, total: &mut DirSize) -> Option<Vec<SubDir>> {
+fn scan(
+    fs: &dyn Fs,
+    dir: &Path,
+    total: &mut DirSize,
+    progress: &mut dyn FnMut(),
+) -> Option<Vec<SubDir>> {
     let mut dirs = Vec::new();
-    fs.scan_sizes(dir, &mut |item| match item {
-        SizeItem::File(bytes) => {
-            total.bytes += bytes;
-            total.files += 1;
+    let mut entries = 0usize;
+    progress();
+    fs.scan_sizes(dir, &mut |item| {
+        entries += 1;
+        if entries.is_multiple_of(4096) {
+            progress();
         }
-        SizeItem::Dir { name, modified } => dirs.push((dir.join(name), modified)),
-        SizeItem::Unreadable => total.partial = true,
-        // Links are skipped; the target is counted wherever it lives.
-        SizeItem::Link | SizeItem::Skip => {}
+        match item {
+            SizeItem::File(bytes) => {
+                total.bytes += bytes;
+                total.files += 1;
+            }
+            SizeItem::Dir { name, modified } => dirs.push((dir.join(name), modified)),
+            SizeItem::Unreadable => total.partial = true,
+            // Links are skipped; the target is counted wherever it lives.
+            SizeItem::Link | SizeItem::Skip => {}
+        }
     })
     .ok()?;
     Some(dirs)
@@ -64,6 +77,15 @@ fn scan(fs: &dyn Fs, dir: &Path, total: &mut DirSize) -> Option<Vec<SubDir>> {
 
 /// Total size of all files under `path`. `None` if cancelled or `path` itself is unreadable.
 pub fn dir_size(fs: &dyn Fs, path: &Path, cancel: &AtomicBool) -> Option<DirSize> {
+    sum_tree(fs, path, cancel, &mut || {})
+}
+
+fn sum_tree(
+    fs: &dyn Fs,
+    path: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(),
+) -> Option<DirSize> {
     crate::fs::debug_assert_not_ui_thread("dir_size", path);
     let mut total = DirSize::default();
     let mut stack: Vec<PathBuf> = vec![path.to_path_buf()];
@@ -72,7 +94,7 @@ pub fn dir_size(fs: &dyn Fs, path: &Path, cancel: &AtomicBool) -> Option<DirSize
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
-        match scan(fs, &dir, &mut total) {
+        match scan(fs, &dir, &mut total, progress) {
             Some(dirs) => stack.extend(dirs.into_iter().map(|(path, _)| path)),
             None if first => return None,
             None => total.partial = true,
@@ -92,17 +114,30 @@ pub fn dir_size_tree(
     cancel: &AtomicBool,
     found: &mut dyn FnMut(SubSize),
 ) -> Option<DirSize> {
+    dir_size_tree_with_progress(fs, path, depth, cancel, found, &mut || {})
+}
+
+/// Like [`dir_size_tree`], but reports activity even below the cache depth and within
+/// large flat directories. Activity is not a completed or a partial size.
+pub fn dir_size_tree_with_progress(
+    fs: &dyn Fs,
+    path: &Path,
+    depth: usize,
+    cancel: &AtomicBool,
+    found: &mut dyn FnMut(SubSize),
+    progress: &mut dyn FnMut(),
+) -> Option<DirSize> {
     crate::fs::debug_assert_not_ui_thread("dir_size_tree", path);
     if depth == 0 {
-        return dir_size(fs, path, cancel);
+        return sum_tree(fs, path, cancel, progress);
     }
     if cancel.load(Ordering::Relaxed) {
         return None;
     }
     let mut total = DirSize::default();
-    let dirs = scan(fs, path, &mut total)?;
+    let dirs = scan(fs, path, &mut total, progress)?;
     for (dir, modified) in dirs {
-        match dir_size_tree(fs, &dir, depth - 1, cancel, found) {
+        match dir_size_tree_with_progress(fs, &dir, depth - 1, cancel, found, progress) {
             Some(size) => {
                 total += size;
                 found(SubSize {
@@ -1398,6 +1433,27 @@ mod tests {
         assert_eq!(dir_size(&*fs, Path::new(r"C:\nope"), &cancel), None);
         cancel.store(true, Ordering::Relaxed);
         assert_eq!(dir_size(&*fs, Path::new(r"C:\s"), &cancel), None, "cancel");
+    }
+
+    #[test]
+    fn sizing_reports_activity_below_the_cache_depth_and_in_flat_folders() {
+        let fs = FakeFs::new();
+        let root = Path::new("top");
+        fs.insert_dir(root, vec![dir("many")]);
+        fs.insert_many(root.join("many"), 8192);
+        let mut ticks = 0;
+        let total = dir_size_tree_with_progress(
+            &*fs,
+            root,
+            0,
+            &AtomicBool::new(false),
+            &mut |_| {},
+            &mut || ticks += 1,
+        )
+        .unwrap();
+        assert!(ticks >= 4);
+        assert_eq!(total.files, 8192);
+        assert!(!total.partial);
     }
 
     #[test]

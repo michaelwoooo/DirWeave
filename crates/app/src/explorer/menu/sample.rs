@@ -531,6 +531,7 @@ fn folder() -> Vec<MenuEntry> {
             KEYED,
             C::OpenInNewTab,
         ),
+        item(t!("size.recalculate"), None, C::CalculateSizes),
         MenuEntry::Separator,
         submenu("new", t!("menu.new"), Some(Icon::Plus), "new"),
         item(
@@ -578,6 +579,7 @@ fn several() -> Vec<MenuEntry> {
             KEYED,
             C::OpenInNewTab,
         ),
+        item(t!("size.recalculate"), None, C::CalculateSizes),
         MenuEntry::Separator,
         item(
             lab("extract_each", t!("menu.extract_each")),

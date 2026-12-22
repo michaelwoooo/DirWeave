@@ -162,6 +162,7 @@ const fn entry(key: &'static str, icon: Icon, label: &'static [&'static str]) ->
 pub(crate) const MENU_PREFS: &[MenuPref] = &[
     entry("open", Icon::Open, &["menu.open"]),
     entry("new_tab", Icon::TabOpen, &["menu.open_in_new_tab"]),
+    entry("folder_sizes", Icon::Refresh, &["size.recalculate"]),
     entry("new", Icon::Plus, &["menu.new"]),
     entry(
         "view",

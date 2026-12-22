@@ -781,10 +781,11 @@ fn tree_folder_menu_creates_inside_nested_folders(cx: &mut TestAppContext) {
     right_click(&view, cx, Some(1));
     let labels = menu_labels(&view, cx).unwrap();
     assert_eq!(
-        labels[..5],
+        labels[..6],
         [
             tr("menu.open"),
             tr("menu.open_in_new_tab"),
+            tr("size.recalculate"),
             "—".into(),
             format!("{} ›", tr("menu.new")),
             tr("menu.search_in_folder"),

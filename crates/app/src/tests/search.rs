@@ -940,6 +940,9 @@ fn search_box_scopes_reach_the_whole_computer(cx: &mut TestAppContext) {
     );
 }
 
+#[cfg(all(windows, feature = "standalone"))]
+mod first_search;
+
 /// The search panel works from the keyboard: Tab from the box onto the scopes, arrows between
 /// rows, Enter opens a filter's menu and picks, Delete removes the filter, Space switches
 /// Contents (the box takes focus to type), letters go on into the box, Esc closes the panel.

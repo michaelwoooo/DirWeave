@@ -892,7 +892,10 @@ pub(in crate::explorer) fn size_text(
     if entry.is_dir_like() {
         match folder {
             FolderSize::Known { bytes, fresh } => (format_size_column(bytes).into(), !fresh),
-            FolderSize::Computing => ("…".into(), true),
+            FolderSize::Queued => (t!("ops.state_queued").into_owned().into(), true),
+            FolderSize::Computing => (t!("props.calculating").into_owned().into(), true),
+            FolderSize::TimedOut => (t!("size.timeout").into_owned().into(), true),
+            FolderSize::Unreadable => (t!("size.unreadable").into_owned().into(), true),
             FolderSize::Unknown => (fallback.clone(), false),
         }
     } else {

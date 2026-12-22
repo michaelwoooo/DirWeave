@@ -39,6 +39,141 @@ fn folder_sizes_are_computed_in_the_background(cx: &mut TestAppContext) {
     assert_eq!(view.update(cx, |v, _| v.selected_size()), Some(1031));
 }
 
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn stalled_middle_folder_does_not_hold_up_visible_siblings(cx: &mut TestAppContext) {
+    use crate::explorer::FolderSize;
+    let fs = FakeFs::new();
+    let root = Path::new(r"C:\sizes");
+    fs.insert_dir(root, vec![dir("a"), dir("b"), dir("c")]);
+    for name in ["a", "b", "c"] {
+        fs.insert_dir(root.join(name), vec![file("data.bin", 42)]);
+    }
+    fs.hang(root.join("b"));
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::default(), r"C:\sizes");
+    wait_until(cx, &view, "load", loaded(r"C:\sizes"));
+    let known = FolderSize::Known {
+        bytes: 42,
+        fresh: true,
+    };
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline {
+        cx.run_until_parked();
+        if view.update(cx, |v, _| {
+            v.folder_size("a") == known && v.folder_size("c") == known
+        }) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = view.update(cx, |v, _| ["a", "b", "c"].map(|n| v.folder_size(n)));
+    fs.release_all();
+    assert_eq!(before, [known, FolderSize::Computing, known]);
+    wait_until(cx, &view, "middle folder resumes", |v| {
+        v.folder_size("b") == known
+    });
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn timed_out_reads_release_capacity_and_can_be_retried(cx: &mut TestAppContext) {
+    use crate::explorer::FolderSize;
+    let fs = FakeFs::new();
+    let root = Path::new(r"C:\stall");
+    fs.insert_dir(root, vec![dir("a"), dir("b"), dir("c")]);
+    for n in ["a", "b", "c"] {
+        fs.insert_dir(root.join(n), vec![file("file.txt", 17)]);
+    }
+    fs.hang(root.join("a"));
+    fs.hang(root.join("b"));
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::default(), r"C:\stall");
+    wait_until(cx, &view, "workers blocked", |_| {
+        fs.listings_of(&root.join("a")) == 1 && fs.listings_of(&root.join("b")) == 1
+    });
+    let now = Instant::now();
+    view.update(cx, |v, _| {
+        assert_eq!(v.folder_size("c"), FolderSize::Queued);
+        v.check_size_progress(now);
+        v.check_size_progress(now + Duration::from_secs(61));
+    });
+    let known = FolderSize::Known {
+        bytes: 17,
+        fresh: true,
+    };
+    wait_until(
+        cx,
+        &view,
+        "third row without unblocking the first two",
+        |v| v.folder_size("c") == known && !v.folder_sizes_computing(),
+    );
+    view.update(cx, |v, _| {
+        assert_eq!(v.folder_size("a"), FolderSize::TimedOut);
+        assert_eq!(v.folder_size("b"), FolderSize::TimedOut);
+    });
+    right_click(&view, cx, Some(0));
+    assert!(
+        menu_labels(&view, cx)
+            .unwrap()
+            .contains(&t!("size.recalculate").into_owned())
+    );
+    run_command(&view, cx, MenuCommand::CalculateSizes);
+    wait_until(cx, &view, "retry ran before old read returned", |_| {
+        fs.listings_of(&root.join("a")) == 2
+    });
+    fs.release_all();
+    wait_until(cx, &view, "retry finished", |v| v.folder_size("a") == known);
+    assert_eq!(
+        view.update(cx, |v, _| v.folder_size("b")),
+        FolderSize::TimedOut
+    );
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn manual_size_bypasses_cache_only_for_target_folders(cx: &mut TestAppContext) {
+    use crate::explorer::FolderSize;
+    let fs = FakeFs::new();
+    let root = Path::new(r"C:\refresh");
+    fs.insert_dir(root, vec![dir("a"), dir("b"), file("x.txt", 100)]);
+    for n in ["a", "b"] {
+        fs.insert_dir(root.join(n), vec![file("file.txt", 7)]);
+    }
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::default(), r"C:\refresh");
+    let known = |bytes| FolderSize::Known { bytes, fresh: true };
+    wait_until(cx, &view, "initial sizes", |v| {
+        v.folder_size("a") == known(7) && v.folder_size("b") == known(7)
+    });
+    fs.add_file(&root.join("a"), "extra.bin", 22);
+    let before = fs.listings_of(&root.join("b"));
+    right_click(&view, cx, Some(0));
+    run_command(&view, cx, MenuCommand::CalculateSizes);
+    wait_until(cx, &view, "fresh size", |v| v.folder_size("a") == known(29));
+    assert_eq!(fs.listings_of(&root.join("b")), before);
+    right_click(&view, cx, Some(2));
+    let menu = menu_labels(&view, cx).unwrap();
+    assert!(!menu.contains(&t!("size.recalculate").into_owned()));
+    assert!(!menu.contains(&t!("sel.calculate_size").into_owned()));
+    cx.simulate_keystrokes("escape");
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx)
+            .update(cx, |s, cx| s.update(|st| st.folder_sizes = false, cx));
+    });
+    wait_until(cx, &view, "automatic sizing off", |v| {
+        v.folder_size("a") == FolderSize::Unknown
+    });
+    cx.simulate_keystrokes("home shift-down");
+    right_click(&view, cx, Some(0));
+    assert!(
+        menu_labels(&view, cx)
+            .unwrap()
+            .contains(&t!("sel.calculate_size").into_owned())
+    );
+    run_command(&view, cx, MenuCommand::CalculateSizes);
+    wait_until(cx, &view, "manual multi-folder total", |v| {
+        v.folder_size("a") == known(29) && v.folder_size("b") == known(7)
+    });
+}
+
 /// Opening a folder measures the subfolders on screen, not all of them: the rest follow when
 /// scrolled to, or all at once when sorting by size needs them.
 #[gpui::test]
@@ -71,7 +206,7 @@ fn only_folders_on_screen_are_measured_until_needed(cx: &mut TestAppContext) {
     view.update(cx, |v, _| {
         assert_eq!(
             v.folder_size("d299"),
-            FolderSize::Computing,
+            FolderSize::Queued,
             "off screen: not yet"
         );
         assert!(reads < 1 + 300, "walked {reads} folders for one screen");
@@ -644,6 +779,6 @@ fn a_folder_size_walk_that_panics_still_lets_the_list_sort(cx: &mut TestAppConte
     });
     assert_eq!(
         view.update(cx, |v, _| v.folder_size("a-crash")),
-        crate::explorer::FolderSize::Unknown
+        crate::explorer::FolderSize::Unreadable
     );
 }

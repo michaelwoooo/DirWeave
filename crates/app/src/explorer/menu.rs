@@ -192,6 +192,7 @@ pub(crate) enum MenuCommand {
     NewFileIn,
     /// Folder item: a subfolder search rooted at it, like VS Code's "Find in Folder".
     SearchInFolder,
+    CalculateSizes,
     /// Undo the last file operation (Ctrl+Z).
     Undo,
     /// Redo the last undone file operation (Ctrl+Y).
@@ -358,7 +359,7 @@ pub(crate) const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::Redo => Icon::Redo,
         C::OpenTerminal => Icon::Terminal,
         C::Compress | C::ExtractAll => Icon::Zip,
-        C::Refresh => Icon::Refresh,
+        C::Refresh | C::CalculateSizes => Icon::Refresh,
         C::ViewDetails => Icon::ViewList,
         C::ViewList => Icon::ViewFlow,
         C::ViewIcons => Icon::ViewGrid,

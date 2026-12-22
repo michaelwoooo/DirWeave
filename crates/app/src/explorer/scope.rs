@@ -294,12 +294,12 @@ fn to_results(found: Found, generation: arke_core::service::Gen) -> SearchResult
 }
 
 /// The "this PC" scope's query against the index: its serial (stale results are dropped), the
-/// task waiting for it, the index size at the last query and the watch on the index. Only this
+/// task waiting for it, the index revision at the last query and the watch on the index. Only this
 /// module reads or changes it; others cancel the query in flight.
 pub(super) struct PcQuery {
     serial: u64,
     task: Option<gpui::Task<()>>,
-    count: Option<usize>,
+    revision: Option<(u64, Option<usize>)>,
     watch: Option<gpui::Subscription>,
 }
 
@@ -308,7 +308,7 @@ impl PcQuery {
         Self {
             serial: 0,
             task: None,
-            count: None,
+            revision: None,
             watch: None,
         }
     }
@@ -699,7 +699,7 @@ impl Explorer {
         let query = iq::without_content(&self.query).trim().to_string();
         let search = GlobalSearch::global(cx).and_then(|g| {
             let g = g.read(cx);
-            self.pc_query.count = g.total_count();
+            self.pc_query.revision = g.query_revision();
             if query.is_empty() || !g.enabled() {
                 None
             } else {
@@ -743,8 +743,7 @@ impl Explorer {
             if this.active_scope() != Scope::Computer {
                 return;
             }
-            let count = global.read(cx).total_count();
-            if count != this.pc_query.count {
+            if global.read(cx).query_revision() != this.pc_query.revision {
                 this.run_global(cx);
             }
             cx.notify();

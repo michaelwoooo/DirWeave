@@ -2103,6 +2103,10 @@ impl MediaStore {
         });
     }
 
+    pub(crate) fn disk_seeks(&self, path: &Path) -> bool {
+        self.turns.seeks(path) == Some(true)
+    }
+
     /// Whether this folder can get thumbnails and system icons. The first time a drive is seen this
     /// returns false, and a redraw follows once the background check finishes (drives are never
     /// probed on the UI thread).

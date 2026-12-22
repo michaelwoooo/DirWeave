@@ -3,7 +3,7 @@
 //! Where the list doesn't work out folder sizes ("Calculate folder sizes" off, or a network
 //! location), the selection's total in the status row counts files only. The row then says how
 //! many selected folders it leaves out, with "Calculate" after it. A click walks just those
-//! folders, one after the other (the list's own walk and cache, `sizes.rs`); their sizes show in
+//! folders (the list's own queue and cache, `sizes.rs`); their sizes show in
 //! the Size column and join the total as they come. Nothing else is walked, and nothing is
 //! asked for again until the user clicks.
 //!
@@ -18,8 +18,8 @@ use std::sync::Arc;
 
 use gpui::Context;
 
-use super::sizes::{FolderSize, Total, TotalWalk};
-use super::{AppEvent, Explorer};
+use super::Explorer;
+use super::sizes::{FolderSize, SizeJob, SizeQueue, SizeResult, Subfolders};
 
 /// The folder sizes asked for in the folder shown.
 #[derive(Default)]
@@ -27,9 +27,9 @@ pub(super) struct AskedSizes {
     /// The folder they belong to.
     dir: Option<PathBuf>,
     /// By name: being worked out, known, or unreadable.
-    sizes: HashMap<Arc<str>, Total>,
-    /// Stops the walks when dropped.
-    walks: Vec<TotalWalk>,
+    sizes: HashMap<Arc<str>, FolderSize>,
+    pending: HashMap<Arc<str>, Arc<SizeJob>>,
+    queue: Option<Arc<SizeQueue>>,
     /// Bumped whenever `sizes` changes (the selection's totals are kept until it does).
     rev: u64,
 }
@@ -41,12 +41,21 @@ impl AskedSizes {
 
     /// Forgets them and stops the walks.
     fn clear(&mut self) {
-        self.walks.clear();
+        if let Some(queue) = self.queue.take() {
+            queue.stop();
+        }
+        self.pending.clear();
         self.dir = None;
         if !self.sizes.is_empty() {
             self.sizes.clear();
             self.rev += 1;
         }
+    }
+}
+
+impl Drop for AskedSizes {
+    fn drop(&mut self) {
+        self.clear();
     }
 }
 
@@ -57,14 +66,14 @@ impl Explorer {
         if self.asked_sizes.dir.is_none() || self.asked_sizes.dir.as_deref() != here {
             return FolderSize::Unknown;
         }
-        match self.asked_sizes.sizes.get(name) {
-            Some(Total::Known(bytes)) => FolderSize::Known {
-                bytes: *bytes,
-                fresh: true,
-            },
-            Some(Total::Calculating) => FolderSize::Computing,
-            Some(Total::Unknown | Total::Ask) | None => FolderSize::Unknown,
+        if let Some(job) = self.asked_sizes.pending.get(name) {
+            return job.state();
         }
+        self.asked_sizes
+            .sizes
+            .get(name)
+            .copied()
+            .unwrap_or(FolderSize::Unknown)
     }
 
     /// Whether the selection's total may offer to work out folder `name`: the list doesn't work
@@ -78,82 +87,87 @@ impl Explorer {
         !self.search.mode && !self.folder_sizes.of(here) && !asked
     }
 
-    /// "Calculate" in the status row: works out the sizes of the selected folders that have
-    /// none, one after the other.
     pub(super) fn calculate_selected_sizes(&mut self, cx: &mut Context<Self>) {
-        let Some(model) = self.model.as_ref() else {
+        let (Some(model), Some(list)) = (&self.model, self.view()) else {
             return;
         };
-        let Some(list) = self.view() else {
-            return;
-        };
-        let dir = model.path.clone();
-        let names: Vec<Arc<str>> = list
+        let items = list
             .iter()
-            .filter(|e| e.is_dir_like() && self.selection.contains(&e.name))
-            .filter(|e| self.may_ask_size(&e.name))
-            .map(|e| Arc::clone(&e.name))
+            .filter(|e| {
+                e.is_dir_like() && self.selection.contains(&e.name) && self.may_ask_size(&e.name)
+            })
+            .map(|e| (Arc::clone(&e.name), e.modified))
             .collect();
-        if names.is_empty() {
+        self.ask_for_sizes(model.path.clone(), items, false, cx);
+    }
+
+    pub(super) fn ask_for_sizes(
+        &mut self,
+        dir: PathBuf,
+        items: Subfolders,
+        force: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if items.is_empty() {
             return;
         }
         if self.asked_sizes.dir.as_ref() != Some(&dir) {
             self.asked_sizes.clear();
             self.asked_sizes.dir = Some(dir.clone());
         }
-        // A row of an expanded folder is named by its path from the folder shown.
-        let paths: Vec<PathBuf> = names.iter().map(|n| dir.join(&**n)).collect();
-        let by_path: HashMap<PathBuf, Arc<str>> =
-            paths.iter().cloned().zip(names.iter().cloned()).collect();
-        for name in names {
-            self.asked_sizes.sizes.insert(name, Total::Calculating);
+        let queue = self
+            .asked_sizes
+            .queue
+            .clone()
+            .unwrap_or_else(|| SizeQueue::new(self, dir, true, cx));
+        self.asked_sizes.queue = Some(Arc::clone(&queue));
+        let mut jobs = Vec::new();
+        for (name, modified) in items {
+            self.asked_sizes
+                .sizes
+                .insert(Arc::clone(&name), FolderSize::Queued);
+            let job = SizeJob::new(Arc::clone(&name), modified, force);
+            if let Some(old) = self.asked_sizes.pending.insert(name, Arc::clone(&job)) {
+                old.cancel();
+            }
+            jobs.push(job);
         }
         self.asked_sizes.rev += 1;
-        let tx = self.events_tx.clone();
-        let walk = TotalWalk::start_each(
-            paths,
-            Arc::clone(&self.services.fs),
-            cx,
-            move |path, bytes| {
-                if let Some(name) = by_path.get(&path) {
-                    let _ = tx.send(AppEvent::AskedFolderSize {
-                        dir: dir.clone(),
-                        name: Arc::clone(name),
-                        bytes,
-                    });
-                }
-            },
-        );
-        self.asked_sizes.walks.push(walk);
+        queue.enqueue(jobs, force, cx);
         cx.notify();
     }
 
-    /// One of the asked folders is worked out (`None`: it couldn't be read).
     pub(super) fn handle_asked_size(
         &mut self,
-        dir: &Path,
-        name: Arc<str>,
-        bytes: Option<u64>,
+        job: Arc<SizeJob>,
+        result: SizeResult,
         cx: &mut Context<Self>,
     ) {
-        if self.asked_sizes.dir.as_deref() != Some(dir) {
-            return;
-        }
-        if let Some(bytes) = bytes {
-            let path = dir.join(&*name);
-            self.preview
-                .update(cx, |p, cx| p.take_folder_total(&path, bytes, cx));
-        }
-        self.asked_sizes.sizes.insert(name, Total::found(bytes));
-        self.asked_sizes.rev += 1;
+        let name = &job.name;
         if !self
             .asked_sizes
-            .sizes
-            .values()
-            .any(|t| *t == Total::Calculating)
+            .pending
+            .get(name)
+            .is_some_and(|pending| Arc::ptr_eq(pending, &job))
         {
-            self.asked_sizes.walks.clear();
+            return;
         }
+        self.asked_sizes.pending.remove(name);
+        let Some(dir) = &self.asked_sizes.dir else {
+            return;
+        };
+        let size = match result {
+            SizeResult::Bytes(bytes) => {
+                let path = dir.join(&**name);
+                self.preview
+                    .update(cx, |p, cx| p.take_folder_total(&path, bytes, cx));
+                FolderSize::Known { bytes, fresh: true }
+            }
+            SizeResult::Timeout => FolderSize::TimedOut,
+            SizeResult::Unreadable => FolderSize::Unreadable,
+        };
+        self.asked_sizes.sizes.insert(Arc::clone(name), size);
+        self.asked_sizes.rev += 1;
         cx.notify();
     }
 
@@ -178,7 +192,9 @@ impl Explorer {
             self.asked_sizes.clear();
             self.asked_sizes.dir = Some(dir);
         }
-        self.asked_sizes.sizes.insert(name, Total::Known(bytes));
+        self.asked_sizes
+            .sizes
+            .insert(name, FolderSize::Known { bytes, fresh: true });
         self.asked_sizes.rev += 1;
         cx.notify();
     }
@@ -197,7 +213,9 @@ impl Explorer {
     pub(super) fn sync_asked_sizes(&mut self) {
         let here = self.model.as_ref().map(|m| m.path.as_path());
         if self.asked_sizes.dir.is_some()
-            && (self.search.mode || self.asked_sizes.dir.as_deref() != here)
+            && (self.search.mode
+                || self.asked_sizes.dir.as_deref() != here
+                || here.is_some_and(|dir| self.folder_sizes.of(dir)))
         {
             self.asked_sizes.clear();
         }

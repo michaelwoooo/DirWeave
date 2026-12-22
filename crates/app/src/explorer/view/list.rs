@@ -277,7 +277,11 @@ impl Explorer {
                 };
                 match size {
                     FolderSize::Known { bytes, .. } => format_size(bytes),
-                    FolderSize::Computing | FolderSize::Unknown => String::new(),
+                    FolderSize::Queued
+                    | FolderSize::Computing
+                    | FolderSize::TimedOut
+                    | FolderSize::Unreadable
+                    | FolderSize::Unknown => String::new(),
                 }
             }
             Col::Size => format_size(entry.size),

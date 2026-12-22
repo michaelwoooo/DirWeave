@@ -208,12 +208,8 @@ impl Explorer {
             AppEvent::ExtractProgress { job, progress } => {
                 self.handle_extract_progress(job, progress, cx);
             }
-            AppEvent::FolderSize { dir, name, bytes } => {
-                self.handle_folder_size(&dir, name, bytes, cx);
-            }
-            AppEvent::AskedFolderSize { dir, name, bytes } => {
-                self.handle_asked_size(&dir, name, bytes, cx);
-            }
+            AppEvent::FolderSize { job, result } => self.handle_folder_size(job, result, cx),
+            AppEvent::SizeActivity => cx.notify(),
             AppEvent::StatusFolderTotal { request, bytes } => {
                 self.handle_status_total(request, bytes, cx);
             }

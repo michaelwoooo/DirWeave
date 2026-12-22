@@ -759,6 +759,20 @@ impl Explorer {
                 KEYED,
                 C::OpenInNewTab,
             ));
+            if !self.search.mode
+                && !self.off_disk()
+                && !targets.iter().any(|(p, _)| self.target_is_link(p))
+            {
+                let label = if self.folder_sizes.is_on()
+                    || self.selection.names().any(|name| {
+                        self.folder_size(name) != crate::explorer::sizes::FolderSize::Unknown
+                    }) {
+                    t!("size.recalculate")
+                } else {
+                    t!("sel.calculate_size")
+                };
+                entries.push(item(label, None, C::CalculateSizes));
+            }
         }
         if single && *is_dir {
             entries.push(MenuEntry::Separator);
@@ -1272,6 +1286,7 @@ fn pref_key(entry: &MenuEntry) -> Option<&'static str> {
             C::CopyPath => Some("copy_path"),
             C::CopyRelativePath => Some("relative_path"),
             C::SearchInFolder => Some("search_folder"),
+            C::CalculateSizes => Some("folder_sizes"),
             C::RevealInExplorer => Some("reveal"),
             C::Properties => Some("properties"),
             C::SetBackground => Some("set_background"),
@@ -1376,6 +1391,7 @@ const fn local_only(command: &MenuCommand) -> bool {
     matches!(
         command,
         C::OpenTerminal
+            | C::CalculateSizes
             | C::Compress
             | C::ExtractToFolder
             | C::ExtractHere

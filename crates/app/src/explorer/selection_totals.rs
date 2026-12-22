@@ -181,8 +181,14 @@ impl Explorer {
                     FolderSize::Unknown if self.may_ask_size(&entry.name) => {
                         totals.unsized_dirs += 1;
                     }
-                    FolderSize::Computing if asked_here => totals.asked_dirs_computing += 1,
-                    FolderSize::Unknown | FolderSize::Computing => {}
+                    FolderSize::Queued | FolderSize::Computing if asked_here => {
+                        totals.asked_dirs_computing += 1;
+                    }
+                    FolderSize::Unknown
+                    | FolderSize::Queued
+                    | FolderSize::Computing
+                    | FolderSize::TimedOut
+                    | FolderSize::Unreadable => {}
                 }
             } else {
                 totals.files += 1;

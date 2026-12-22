@@ -537,19 +537,11 @@ pub(crate) enum AppEvent {
         job: u64,
         progress: arke_core::archive::ExtractProgress,
     },
-    /// One subfolder's size finished (None if unreadable).
     FolderSize {
-        dir: PathBuf,
-        name: Arc<str>,
-        bytes: Option<u64>,
+        job: Arc<sizes::SizeJob>,
+        result: sizes::SizeResult,
     },
-    /// The size of a selected folder the status row was asked to work out (#991; `None` if
-    /// unreadable).
-    AskedFolderSize {
-        dir: PathBuf,
-        name: Arc<str>,
-        bytes: Option<u64>,
-    },
+    SizeActivity,
     CompressDone {
         job: u64,
         result: Result<arke_core::archive::CompressSummary, arke_core::archive::ArchiveError>,
