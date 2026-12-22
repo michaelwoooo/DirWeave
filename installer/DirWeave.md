@@ -12,7 +12,7 @@ DirWeave 是 Mr.聽風 基于 Arke 0.14.0 修改的分支。默认经典双窗�
 
 ### 插件
 
-「插件 → 插件管理器」管理 Everything 搜索与双窗格对比。Everything 默认关闭，升级沿用已保存的选择；导入设置备份不会安装插件或改变本机程序绑定。移动便携版后请重新检查对比程序路径。内置 DirWeave Text 可只读对比 UTF-8 文件。安装版和便携版都内置 WinMerge 2.16.60.2，按 Ctrl+Alt+D 可直接离线对比文件和文件夹。Beyond Compare 和 Everything 需要单独安装，详见[插件指南](../docs/plugins/README.md)。
+「插件 → 插件管理器」管理 Everything 搜索与双窗格对比。Everything 插件默认开启，全局搜索需另行开启，升级沿用已保存的选择；导入设置备份不会安装插件或改变本机程序绑定。移动便携版后请重新检查对比程序路径。内置 DirWeave Text 可只读对比 UTF-8 文件。安装版和便携版都内置 WinMerge 2.16.60.2，按 Ctrl+Alt+D 可直接离线对比文件和文件夹。Beyond Compare 和 Everything 需要单独安装，详见[插件指南](../docs/plugins/README.md)。
 
 ### 当前用户的 Windows 集成
 

@@ -51,7 +51,7 @@ impl IndexSource for Provider {
 fn first_query<'a>(
     cx: &'a mut TestAppContext,
     server: &Arc<Server>,
-    opt_in: bool,
+    use_everything: bool,
 ) -> (
     Entity<Explorer>,
     Entity<GlobalSearch>,
@@ -64,10 +64,10 @@ fn first_query<'a>(
     let (ws, cx) = setup_workspace_with(cx, fs.clone(), shell.clone(), r"C:\work");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\work"));
-    if opt_in {
+    if !use_everything {
         cx.update(|_, cx| {
             crate::settings::SettingsStore::global(cx)
-                .update(cx, |s, cx| s.update(|st| st.search_everything = true, cx));
+                .update(cx, |s, cx| s.update(|st| st.search_everything = false, cx));
         });
     }
     let server = server.clone();

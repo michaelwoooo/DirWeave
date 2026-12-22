@@ -30,7 +30,7 @@ The two editions store settings separately. Windows File Explorer remains the de
 - **Panes:** Press `F10` to switch between one and two panes. In dual-pane mode, `Alt`-click a folder in the tree to open it on the opposite side.
 - **Visual cues:** The active pane has a white background and a blue (left) or brown (right) path bar. Dark green marks changes in the last 30 minutes and light green marks earlier changes today.
 - **F9 → Colors and Styles:** Customize tree, tabs, panes, lists, highlights, dark mode, ordered color filters, fonts and templates. Change or disable time-based rules in Color Filters.
-- **Whole-PC search:** Enable it to build and reuse Arke’s native index. Since 1.2.2 the Everything plugin is off by default. Upgrades keep your saved preference. To reuse a running Everything 1.4-compatible index, enable the plugin under Plugins → Plugin Manager. DirWeave never installs or starts Everything.
+- **Whole-PC search:** When enabled, it prefers a running Everything 1.4-compatible index by default. Uncovered drives and systems without Everything use Arke’s native index. Upgrades keep your preference under Plugins → Plugin Manager. DirWeave never installs or starts Everything.
 - **Folder sizes:** Right-click one or more local folders and choose **Calculate size** or **Recalculate folder size**. You can retry a timed-out scan without rebuilding the search index.
 - **Filenames:** The Name column shows full filenames such as `manual.pdf` by default. Show or hide the separate Extension column independently.
 - **Navigation:** Press `Ctrl+L` to enter a path, `Ctrl+J` to filter the current list, or `Ctrl+F` to search by scope, type, date or size.

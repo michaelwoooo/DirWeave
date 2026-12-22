@@ -1431,7 +1431,7 @@ impl Default for Settings {
             plugins_enabled: true,
             compare_enabled: true,
             plugins: Arc::default(),
-            search_everything: false,
+            search_everything: cfg!(all(windows, feature = "standalone")),
             search_network: Vec::new(),
             search_network_auto: true,
             search_network_excluded: Vec::new(),

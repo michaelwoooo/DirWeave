@@ -585,19 +585,26 @@ mod tests {
         assert_eq!(c.install(m), Err(Problem::Limit));
     }
     #[test]
-    fn everything_requires_an_explicit_preference() {
+    fn everything_defaults_on_for_windows_standalone_and_respects_opt_out() {
+        let supported = cfg!(all(windows, feature = "standalone"));
         let old: Settings = serde_json::from_str(r#"{"global_search":true}"#).unwrap();
         assert!(old.global_search);
+        assert!(!Settings::default().global_search);
         for settings in [Settings::default(), old] {
-            assert!(!settings.search_everything);
+            assert_eq!(settings.search_everything, supported);
+            assert_eq!(IndexPlugin::selected(&settings).is_some(), supported);
+        }
+        for saved in [false, true] {
+            let json = serde_json::json!({"search_everything": saved});
+            let mut settings: Settings = serde_json::from_value(json).unwrap();
+            assert_eq!(settings.search_everything, saved);
+            assert_eq!(
+                IndexPlugin::selected(&settings).is_some(),
+                supported && saved
+            );
+            settings.plugins_enabled = false;
             assert_eq!(IndexPlugin::selected(&settings), None);
         }
-        let opted_in: Settings = serde_json::from_str(r#"{"search_everything":true}"#).unwrap();
-        assert!(opted_in.search_everything);
-        assert_eq!(
-            IndexPlugin::selected(&opted_in).is_some(),
-            cfg!(all(windows, feature = "standalone"))
-        );
     }
 
     #[cfg(windows)]
