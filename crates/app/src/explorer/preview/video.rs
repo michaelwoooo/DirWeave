@@ -263,7 +263,7 @@ impl PreviewPane {
         let wanted = self
             .preview
             .as_ref()
-            .filter(|_| self.props.look_open)
+            .filter(|_| self.props.look_open && self.previewer.formats.allows(FileKind::Video))
             .filter(|p| plays(&p.path, &p.entry) && self.on_disk(&p.path).is_some())
             .map(|p| p.path.as_path());
         let current = self.previewer.video.as_ref().map(|v| v.path.as_path());

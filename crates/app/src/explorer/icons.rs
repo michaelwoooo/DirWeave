@@ -83,6 +83,10 @@ impl Default for IconSize {
 }
 
 impl IconSize {
+    #[cfg(windows)]
+    pub(crate) fn pixels(self) -> u16 {
+        self.0
+    }
     /// Explorer's small icons (Ctrl+Shift+4), the smallest size.
     pub(crate) const SMALL: Self = Self(48);
     /// Medium icons (Ctrl+Shift+3).

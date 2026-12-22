@@ -10,6 +10,7 @@ use std::collections::HashSet;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use arke_core::Selection;
 use arke_core::archive_path::{holding_file, in_archive};
@@ -88,8 +89,54 @@ pub(crate) fn bind_keys(cx: &mut App) {
 /// Where Ctrl+Z and Ctrl+Y undo and redo file operations.
 pub(crate) const UNDO_CONTEXTS: &[&str] = &["Explorer", "Sidebar", "HomePage", "RecycleBin"];
 
-/// Undo history for file operations, global across windows and tabs like Explorer. Holds up to
-/// `UNDO_MAX`.
+/// Applied file-history preferences. Zero capacity disables both stacks, not the progress center.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct UndoPolicy {
+    limit: usize,
+    item_limit: usize,
+    prompt: i32,
+    prompt_delete: bool,
+}
+
+impl Global for UndoPolicy {}
+
+impl UndoPolicy {
+    fn from_style(style: &crate::xy_style::Style) -> Self {
+        Self {
+            limit: if style.flag("undo_enabled", true) {
+                usize::try_from(style.number("undo_limit", 30).clamp(1, 256)).unwrap_or(30)
+            } else {
+                0
+            },
+            item_limit: usize::try_from(style.number("undo_item_limit", 0).clamp(0, 1_000_000))
+                .unwrap_or(0),
+            prompt: style.number("undo_prompt", 0),
+            prompt_delete: style.flag("undo_prompt_delete", false),
+        }
+    }
+
+    fn get(cx: &App) -> Self {
+        cx.try_global::<Self>()
+            .copied()
+            .unwrap_or_else(|| Self::from_style(&crate::xy_style::current()))
+    }
+
+    fn logs(self, items: usize) -> bool {
+        self.limit != 0 && (self.item_limit == 0 || items <= self.item_limit)
+    }
+
+    fn asks(self, age: Duration, removes: bool) -> bool {
+        (removes && self.prompt_delete)
+            || self.prompt == 1
+            || (self.prompt == 2 && age > Duration::from_secs(600))
+    }
+
+    fn trim<T>(self, entries: &mut Vec<T>) {
+        entries.drain(..entries.len().saturating_sub(self.limit));
+    }
+}
+
+/// In-memory file history shared across windows and tabs like Explorer.
 #[derive(Default)]
 pub(crate) struct UndoHistory {
     entries: Vec<UndoEntry>,
@@ -105,6 +152,7 @@ pub(crate) struct UndoEntry {
     /// Original operation (locale key, `op.*`).
     pub(crate) verb: &'static str,
     pub(crate) undo: Undo,
+    recorded: Instant,
     /// What redoes it once undone (see [`crate::shell::redo_of`]); `None` if it can't be redone.
     redo: Option<FileOp>,
     /// An extraction: undone only while what it made is as it left it.
@@ -117,11 +165,12 @@ pub(crate) struct UndoEntry {
 }
 
 impl UndoEntry {
-    const fn blocked(id: u64, verb: &'static str) -> Self {
+    fn blocked(id: u64, verb: &'static str) -> Self {
         Self {
             id,
             verb,
             undo: Undo::Remove(Vec::new()),
+            recorded: Instant::now(),
             redo: None,
             made: None,
             into_new: None,
@@ -130,20 +179,44 @@ impl UndoEntry {
     }
 }
 
-const UNDO_MAX: usize = 30;
-
 impl Global for UndoHistory {}
 
 impl UndoHistory {
-    /// Records an operation for Ctrl+Z and returns its id. A new operation (`fresh`, anything but
-    /// a redo) clears what Ctrl+Y could redo, like every editor.
+    /// Drop the oldest entries immediately when the limit shrinks. Disabling clears both stacks
+    /// without resetting ids: stale buttons and open confirmations must never target a later job.
+    pub(crate) fn apply_settings(cx: &mut App) {
+        Self::apply_style(&crate::xy_style::current(), cx);
+    }
+
+    pub(crate) fn apply_style(style: &crate::xy_style::Style, cx: &mut App) {
+        let policy = UndoPolicy::from_style(style);
+        if cx.try_global::<UndoPolicy>() == Some(&policy) {
+            return;
+        }
+        cx.set_global(policy);
+        if cx
+            .try_global::<Self>()
+            .is_some_and(|h| h.entries.len() > policy.limit)
+        {
+            policy.trim(&mut cx.global_mut::<Self>().entries);
+        }
+        if cx
+            .try_global::<RedoStack>()
+            .is_some_and(|s| s.entries.len() > policy.limit)
+        {
+            policy.trim(&mut cx.global_mut::<RedoStack>().entries);
+        }
+    }
+
+    /// Records an operation for Ctrl+Z and returns its id, unless logging is off or the operation
+    /// exceeds the item limit. A fresh operation invalidates redo even when it is too big to log.
     pub(crate) fn push(
         cx: &mut App,
         verb: &'static str,
         undo: Undo,
         redo: Option<FileOp>,
         fresh: bool,
-    ) -> u64 {
+    ) -> Option<u64> {
         if fresh {
             RedoStack::clear(cx);
         }
@@ -153,6 +226,7 @@ impl UndoHistory {
                 id: 0,
                 verb,
                 undo,
+                recorded: Instant::now(),
                 redo,
                 made: None,
                 into_new: None,
@@ -174,12 +248,12 @@ impl UndoHistory {
         verb: &'static str,
         undo: Undo,
         made: Arc<Made>,
-    ) -> u64 {
-        let id = Self::push(cx, verb, undo, None, true);
+    ) -> Option<u64> {
+        let id = Self::push(cx, verb, undo, None, true)?;
         if let Some(entry) = cx.global_mut::<Self>().entries.last_mut() {
             entry.made = Some(made);
         }
-        id
+        Some(id)
     }
 
     /// Records an operation that can't be undone: until a newer one is recorded, Ctrl+Z says so
@@ -192,40 +266,47 @@ impl UndoHistory {
     /// The operation `id`, taken to be undone, turned out not to be: it is back in its place, as
     /// one that can't be.
     fn block(cx: &mut App, id: u64, verb: &'static str) {
+        let policy = UndoPolicy::get(cx);
+        if policy.limit == 0 {
+            return;
+        }
         let entries = &mut cx.default_global::<Self>().entries;
         let at = entries.partition_point(|e| e.id < id);
         entries.insert(at, UndoEntry::blocked(id, verb));
+        policy.trim(entries);
     }
 
     /// Adds `entry` as the newest, with an id of its own.
-    fn add(cx: &mut App, mut entry: UndoEntry) -> u64 {
+    fn add(cx: &mut App, mut entry: UndoEntry) -> Option<u64> {
+        let policy = UndoPolicy::get(cx);
+        if !policy.logs(entry.undo.len()) {
+            return None;
+        }
         let history = cx.default_global::<Self>();
         history.next_id += 1;
         let id = history.next_id;
         entry.id = id;
         history.entries.push(entry);
-        if history.entries.len() > UNDO_MAX {
-            history.entries.remove(0);
-        }
-        id
+        policy.trim(&mut history.entries);
+        Some(id)
+    }
+
+    fn get(cx: &App, id: u64) -> Option<&UndoEntry> {
+        cx.try_global::<Self>()?.entries.iter().find(|e| e.id == id)
     }
 
     /// Whether this operation can still be undone (not undone yet, not dropped as too old).
     pub(crate) fn has(cx: &App, id: u64) -> bool {
-        cx.try_global::<Self>()
-            .is_some_and(|h| h.entries.iter().any(|e| e.id == id && !e.blocked))
-    }
-
-    /// Whether this operation is there only to say that it can't be undone.
-    fn is_blocked(cx: &App, id: u64) -> bool {
-        cx.try_global::<Self>()
-            .is_some_and(|h| h.entries.iter().any(|e| e.id == id && e.blocked))
+        Self::get(cx, id).is_some_and(|e| !e.blocked)
     }
 
     /// Removes and returns this operation's entry, wherever it is in the history.
     fn take(cx: &mut App, id: u64) -> Option<UndoEntry> {
         let history = cx.try_global::<Self>()?;
-        let ix = history.entries.iter().position(|e| e.id == id)?;
+        let ix = history
+            .entries
+            .iter()
+            .position(|e| e.id == id && !e.blocked)?;
         Some(cx.global_mut::<Self>().entries.remove(ix))
     }
 
@@ -248,6 +329,7 @@ pub(crate) struct RedoEntry {
     pub(crate) id: u64,
     /// Original operation (locale key, `op.*`).
     pub(crate) verb: &'static str,
+    recorded: Instant,
     op: FileOp,
     /// See [`OpFollowUp::into_new`].
     into_new: Option<PathBuf>,
@@ -256,20 +338,28 @@ pub(crate) struct RedoEntry {
 impl Global for RedoStack {}
 
 impl RedoStack {
-    fn push(cx: &mut App, verb: &'static str, op: FileOp, into_new: Option<PathBuf>) -> u64 {
+    fn push(
+        cx: &mut App,
+        verb: &'static str,
+        op: FileOp,
+        into_new: Option<PathBuf>,
+    ) -> Option<u64> {
+        let policy = UndoPolicy::get(cx);
+        if !policy.logs(crate::op_center::item_count(&op)) {
+            return None;
+        }
         let stack = cx.default_global::<Self>();
         stack.next_id += 1;
         let id = stack.next_id;
         stack.entries.push(RedoEntry {
             id,
             verb,
+            recorded: Instant::now(),
             op,
             into_new,
         });
-        if stack.entries.len() > UNDO_MAX {
-            stack.entries.remove(0);
-        }
-        id
+        policy.trim(&mut stack.entries);
+        Some(id)
     }
 
     fn clear(cx: &mut App) {
@@ -281,10 +371,13 @@ impl RedoStack {
         }
     }
 
+    fn get(cx: &App, id: u64) -> Option<&RedoEntry> {
+        cx.try_global::<Self>()?.entries.iter().find(|e| e.id == id)
+    }
+
     /// Whether this undone operation can still be redone.
     pub(crate) fn has(cx: &App, id: u64) -> bool {
-        cx.try_global::<Self>()
-            .is_some_and(|s| s.entries.iter().any(|e| e.id == id))
+        Self::get(cx, id).is_some()
     }
 
     fn take(cx: &mut App, id: u64) -> Option<RedoEntry> {
@@ -1788,7 +1881,7 @@ impl Explorer {
 
     /// Full paths of the selection (only visible items while filtering), with their names. In
     /// search mode, the selected results, which may be in different folders.
-    pub(super) fn selected_targets(&self) -> Vec<(PathBuf, Arc<str>)> {
+    pub(crate) fn selected_targets(&self) -> Vec<(PathBuf, Arc<str>)> {
         if self.search.mode {
             return self
                 .selected_hits()
@@ -2626,7 +2719,9 @@ impl Explorer {
         // With extensions hidden, the box holds only the stem, as in File Explorer, so the
         // extension can't be edited by mistake; it is put back on commit. A shortcut's never
         // shows, so it never is in the box either (#889).
+        let options = crate::xy_style::current();
         let hide = (!self.display.show_extensions
+            || (!fresh && options.flag("rename_hide_ext", false))
             || arke_core::filetype::never_shows_extension(&entry))
             && !entry.is_dir_like()
             && entry.shown.is_none();
@@ -2635,7 +2730,8 @@ impl Explorer {
         } else {
             (leaf, "")
         };
-        let range = if fresh || entry.shown.is_some() || hide {
+        let range = if fresh || entry.shown.is_some() || hide || !options.flag("rename_stem", true)
+        {
             0..stem.len()
         } else {
             arke_core::path::rename_selection(leaf, entry.is_dir_like())
@@ -3327,23 +3423,48 @@ impl Explorer {
 
     /// Ctrl+Z: undoes the last file operation from any tab. Restored items in the current folder
     /// get selected.
-    pub(crate) fn undo_file_op(&mut self, _: &UndoFileOp, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn undo_file_op(
+        &mut self,
+        _: &UndoFileOp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let last = UndoHistory::last(cx).map(|e| e.id);
-        self.undo_by_id(last, cx);
+        self.undo_op(last, window, cx);
     }
 
     /// Ctrl+Y / Ctrl+Shift+Z: redoes the last undone file operation.
-    pub(crate) fn redo_file_op(&mut self, _: &RedoFileOp, _: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn redo_file_op(
+        &mut self,
+        _: &RedoFileOp,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let last = RedoStack::last(cx).map(|e| e.id);
-        self.redo_by_id(last, cx);
+        self.redo_op(last, window, cx);
     }
 
-    /// "Redo" in the progress center: redoes that undone operation, the same way Ctrl+Y does.
-    pub(crate) fn redo_op(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.redo_by_id(Some(id), cx);
+    /// Ctrl+Y and the progress center both confirm the specific operation, not the stack top
+    /// at the time the dialog is answered.
+    pub(super) fn redo_op(&mut self, id: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(entry) = id.and_then(|id| RedoStack::get(cx, id))
+            && UndoPolicy::get(cx).asks(entry.recorded.elapsed(), false)
+        {
+            self.ask(
+                t!("menu.redo_op", op = t!(entry.verb)).into_owned(),
+                redo_description(&entry.op),
+                t!("toast.redo").into_owned(),
+                matches!(entry.op, FileOp::Delete { .. }),
+                super::confirm::ConfirmAction::Redo(entry.id),
+                window,
+                cx,
+            );
+            return;
+        }
+        self.redo_by_id(id, cx);
     }
 
-    fn redo_by_id(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
+    pub(super) fn redo_by_id(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
         let Some(entry) = id.and_then(|id| RedoStack::take(cx, id)) else {
             self.notice.text = Some(t!("redo.nothing").into_owned());
             cx.notify();
@@ -3370,18 +3491,37 @@ impl Explorer {
         self.run_op(entry.op, follow, cx);
     }
 
-    /// "Undo" on a notice or in the progress center: undoes that operation (if it still can be),
-    /// the same way Ctrl+Z does.
-    pub(crate) fn undo_op(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.undo_by_id(Some(id), cx);
+    /// Ctrl+Z, the notice and the progress center all leave the entry in place until confirmed.
+    pub(crate) fn undo_op(&mut self, id: Option<u64>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(entry) = id.and_then(|id| UndoHistory::get(cx, id)) {
+            if entry.blocked {
+                self.notice.text = Some(t!("undo.blocked").into_owned());
+                cx.notify();
+                return;
+            }
+            let removes = matches!(entry.undo, Undo::Remove(_));
+            if UndoPolicy::get(cx).asks(entry.recorded.elapsed(), removes) {
+                let action = if removes {
+                    "op.recycle"
+                } else {
+                    "recycle.restore"
+                };
+                self.ask(
+                    t!("menu.undo_op", op = t!(entry.verb)).into_owned(),
+                    history_description(action, undo_subject(&entry.undo)),
+                    t!("toast.undo").into_owned(),
+                    removes,
+                    super::confirm::ConfirmAction::Undo(entry.id),
+                    window,
+                    cx,
+                );
+                return;
+            }
+        }
+        self.undo_by_id(id, cx);
     }
 
-    fn undo_by_id(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
-        if id.is_some_and(|id| UndoHistory::is_blocked(cx, id)) {
-            self.notice.text = Some(t!("undo.blocked").into_owned());
-            cx.notify();
-            return;
-        }
+    pub(super) fn undo_by_id(&mut self, id: Option<u64>, cx: &mut Context<Self>) {
         let Some(entry) = id.and_then(|id| UndoHistory::take(cx, id)) else {
             self.notice.text = Some(t!("undo.nothing").into_owned());
             cx.notify();
@@ -3900,17 +4040,23 @@ impl Explorer {
                 crate::op_center::OpCenter::finish(cx, id, verb, &result);
             }
         }
-        // Record whatever completed, even on cancel, so Ctrl+Z can undo it.
-        let redo = follow
-            .op
-            .as_ref()
-            .zip(follow.undo.as_ref())
-            .and_then(|(op, undo)| crate::shell::redo_of(op, undo));
-        let undo_id = follow
-            .undo
-            .clone()
-            .map(|undo| UndoHistory::push(cx, verb, undo, redo, follow.redone.is_none()))
-            .or_else(|| follow.restore.and_then(|restore| restore.record(cx)));
+        // Even with logging off, use the actual outcome to follow renamed folders.
+        let renamed = match follow.op.as_deref() {
+            Some(op) => renamed_paths(op, follow.undo.as_ref(), &result),
+            None => renamed_back(follow.renamed_back, &result),
+        };
+        // Record whatever completed, even on cancel, without cloning a large undo or building
+        // a replay for an operation that won't be logged.
+        let undo_id = if let Some(undo) = follow.undo.take() {
+            let redo = follow
+                .op
+                .as_deref()
+                .filter(|_| UndoPolicy::get(cx).logs(undo.len()))
+                .and_then(|op| crate::shell::redo_of(op, &undo));
+            UndoHistory::push(cx, verb, undo, redo, follow.redone.is_none())
+        } else {
+            follow.restore.and_then(|restore| restore.record(cx))
+        };
         if undo_id.is_some()
             && let Some(folder) = follow.into_new.clone()
         {
@@ -3924,10 +4070,10 @@ impl Explorer {
             UndoHistory::block(cx, id, verb);
         }
         // Undone completely: Ctrl+Y can redo it.
-        if let (Some(redo), Ok(OpOutcome::Done)) = (follow.redo.clone(), &result) {
+        if let (Some(redo), Ok(OpOutcome::Done)) = (follow.redo.take(), &result) {
             let (original, op) = *redo;
             let redo_id = RedoStack::push(cx, original, op, follow.into_new.clone());
-            if let Some(job) = follow.job {
+            if let (Some(job), Some(redo_id)) = (follow.job, redo_id) {
                 crate::op_center::OpCenter::set_redo(cx, job, redo_id);
             }
         }
@@ -3942,10 +4088,6 @@ impl Explorer {
             cx,
         );
         // Tabs on a renamed folder, in any window, and the favorites go on to its new path.
-        let renamed = match follow.op.as_deref() {
-            Some(op) => renamed_paths(op, follow.undo.as_ref(), &result),
-            None => renamed_back(follow.renamed_back, &result),
-        };
         if !renamed.is_empty() {
             // Later: this pane is one of those that may follow.
             cx.defer(move |cx| crate::workspace::follow_own_renames(&renamed, cx));
@@ -4148,7 +4290,33 @@ fn undone_in(undo: &Undo) -> Vec<PathBuf> {
     folders.into_iter().collect()
 }
 
-/// First name and item count of an undo, for the progress center title.
+/// The confirmation names the affected item, and the total for a batch.
+fn history_description(verb: &str, subject: Option<(String, usize)>) -> String {
+    match subject {
+        Some((name, 1)) => t!("ops.subject_one", op = t!(verb), name = name),
+        Some((name, count)) => t!(
+            "ops.subject_many",
+            op = t!(verb),
+            name = name,
+            count = arke_core::format::format_count(count)
+        ),
+        None => t!(verb),
+    }
+    .into_owned()
+}
+
+fn redo_description(op: &FileOp) -> String {
+    let subject = match op {
+        FileOp::Rename { new_name: name, .. }
+        | FileOp::NewFolder { name, .. }
+        | FileOp::NewFile { name, .. } => Some((name.clone(), 1)),
+        FileOp::RenameMany { items } => items.first().map(|(_, name)| (name.clone(), items.len())),
+        _ => op.subject(),
+    };
+    history_description(op.verb(), subject)
+}
+
+/// First name and item count of an undo, for the progress center title and confirmation.
 fn undo_subject(undo: &Undo) -> Option<(String, usize)> {
     let first = match undo {
         Undo::PutBack(items) => items.first().map(|i| i.name.clone()),
@@ -4343,6 +4511,81 @@ fn paste_not_there(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn undo_prompt_modes_and_limits() {
+        let mut style = crate::xy_style::Style::default();
+        let defaults = UndoPolicy::from_style(&style);
+        assert_eq!(defaults.limit, 30);
+        assert!(defaults.logs(usize::MAX));
+        assert!(!defaults.asks(Duration::from_secs(601), true));
+
+        style.values.insert("undo_limit".into(), "999".into());
+        style.values.insert("undo_prompt".into(), "2".into());
+        let older = UndoPolicy::from_style(&style);
+        assert_eq!(older.limit, 256);
+        assert!(!older.asks(Duration::from_secs(600), false));
+        assert!(older.asks(Duration::from_secs(601), false));
+
+        style.values.insert("undo_prompt_delete".into(), "1".into());
+        let deletes = UndoPolicy::from_style(&style);
+        assert!(deletes.asks(Duration::ZERO, true));
+        assert!(!deletes.asks(Duration::ZERO, false));
+        style.values.insert("undo_prompt".into(), "1".into());
+        assert!(UndoPolicy::from_style(&style).asks(Duration::ZERO, false));
+    }
+
+    #[gpui::test]
+    fn undo_settings_trim_disable_and_keep_stale_buttons_invalid(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            let mut style = crate::xy_style::Style::default();
+            let push = |cx: &mut App, count| {
+                let undo = Undo::Remove(vec![PathBuf::from("copy"); count]);
+                UndoHistory::push(cx, "op.copy", undo, None, true)
+            };
+            let redo = |cx: &mut App| {
+                let op = FileOp::NewFile {
+                    parent: PathBuf::new(),
+                    name: "new".into(),
+                };
+                RedoStack::push(cx, op.verb(), op, None)
+            };
+            UndoHistory::apply_style(&style, cx);
+            let old = push(cx, 2).unwrap();
+            let new = push(cx, 1).unwrap();
+            let old_redo = redo(cx).unwrap();
+            let new_redo = redo(cx).unwrap();
+            style.values.insert("undo_limit".into(), "1".into());
+            style.values.insert("undo_item_limit".into(), "1".into());
+            UndoHistory::apply_style(&style, cx);
+            assert!(!UndoHistory::has(cx, old));
+            assert!(UndoHistory::has(cx, new));
+            assert!(!RedoStack::has(cx, old_redo));
+            assert!(RedoStack::has(cx, new_redo));
+            assert_eq!(push(cx, 2), None, "oversized jobs aren't partially logged");
+            assert!(UndoHistory::has(cx, new));
+            assert!(RedoStack::last(cx).is_none(), "fresh job invalidates redo");
+            let latest = push(cx, 1).unwrap();
+            assert!(!UndoHistory::has(cx, new));
+            let latest_redo = redo(cx).unwrap();
+
+            style.values.insert("undo_enabled".into(), "0".into());
+            UndoHistory::apply_style(&style, cx);
+            assert_eq!(redo(cx), None);
+            assert!(RedoStack::last(cx).is_none());
+            assert_eq!(push(cx, 1), None);
+            UndoHistory::push_blocked(cx, "op.extract");
+            UndoHistory::block(cx, latest, "op.extract");
+            assert!(UndoHistory::last(cx).is_none());
+
+            style.values.remove("undo_enabled");
+            UndoHistory::apply_style(&style, cx);
+            assert!(push(cx, 1).unwrap() > latest);
+            assert!(redo(cx).unwrap() > latest_redo);
+            assert!(UndoHistory::take(cx, latest).is_none());
+            assert!(RedoStack::take(cx, latest_redo).is_none());
+        });
+    }
 
     /// A failed operation leaves one WARN line in the log: what it was, what kind of place the
     /// items were in, the error code and what ran it; never a name from the user's disk.

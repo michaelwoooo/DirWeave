@@ -471,14 +471,15 @@ impl Explorer {
                     self.notice.text = Some(msg);
                 }
                 // Ctrl+Z moves the new archive to the recycle bin.
-                let undo = crate::explorer::ops::UndoHistory::push(
+                if let Some(undo) = crate::explorer::ops::UndoHistory::push(
                     cx,
                     "op.compress",
                     crate::shell::Undo::Remove(vec![dest.clone()]),
                     None,
                     true,
-                );
-                crate::op_center::OpCenter::set_undo(cx, id, undo);
+                ) {
+                    crate::op_center::OpCenter::set_undo(cx, id, undo);
+                }
                 if dest.parent() == self.current_path() {
                     self.selection.select_name(Arc::from(name.as_str()));
                     self.scroll_to_cursor = Some(gpui::ScrollStrategy::Nearest);

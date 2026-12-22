@@ -231,7 +231,7 @@ impl EntityInputHandler for Explorer {
         // text, after the key message: whether that message was the keyboard repeating a held key
         // is what the window knows (`last_key_down_repeated`).
         let repeated = window.last_key_down_repeated();
-        if text == " " && !self.typeahead.is_typing(std::time::Instant::now()) {
+        if text == " " && !self.typing_name() {
             if self.list_ime.forwarding_space.get() {
                 return;
             }
@@ -269,7 +269,7 @@ impl EntityInputHandler for Explorer {
     ) {
         // The keys composing it are a key press each: none between the clicks and the rename.
         self.press.rename_wait = None;
-        if !self.takes_composed_text() {
+        if !self.takes_composed_text() || !crate::xy_style::current().flag("type_ahead", true) {
             return;
         }
         new_text.clone_into(&mut self.list_ime.marked);
@@ -303,7 +303,7 @@ impl EntityInputHandler for Explorer {
 
     /// Off where the list takes no type-ahead: the input method is off there too.
     fn accepts_text_input(&self, _window: &mut Window, _cx: &mut Context<Self>) -> bool {
-        self.takes_composed_text()
+        self.takes_composed_text() && crate::xy_style::current().flag("type_ahead", true)
     }
 }
 

@@ -132,6 +132,8 @@ pub(crate) enum PreviewEvent {
     /// anywhere in the preview does (it leaves the path and filter boxes, and in split view the
     /// side becomes the active one).
     Pressed,
+    /// A plain left press on an image in this pane or in Quick Look.
+    BlowUp(Point<Pixels>),
     /// The boundary under the frame was dragged or reset: its share is to be saved.
     SplitMoved,
     /// A right click on the previewed text, at `position` (window coordinates): the menu with
@@ -281,6 +283,8 @@ pub(crate) struct Previewer {
     /// Bumped by every read; a result of an older one is dropped when it arrives.
     pub(crate) generation: u64,
     pub(super) task: Option<gpui::Task<()>>,
+    /// Which preview categories were enabled when this read began.
+    pub(super) formats: super::load::Formats,
     /// The unpacking of a file in an archive for the read in flight: it stops when that isn't
     /// wanted any more.
     pub(super) unpacking: Arc<crate::shell::OpProgress>,
@@ -335,6 +339,7 @@ impl Previewer {
         Self {
             generation: 0,
             task: None,
+            formats: super::load::Formats::default(),
             unpacking: Arc::default(),
             unpacked: None,
             zoom: Zoom::default(),
@@ -1677,6 +1682,18 @@ impl PreviewPane {
                     .min_h(pane_frame_min_h())
                     .overflow_hidden()
                     .debug_selector(|| "preview-frame".into())
+                    .when(
+                        matches!(preview.body, PreviewBody::Image { .. })
+                            && super::super::hover_preview::blowup_enabled(),
+                        |frame| {
+                            frame.on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, e: &MouseDownEvent, _, cx| {
+                                    this.image_press(e, cx)
+                                }),
+                            )
+                        },
+                    )
                     .map(|d| {
                         if dragged.is_some() {
                             // The dragged height, giving way first when the window is too short.

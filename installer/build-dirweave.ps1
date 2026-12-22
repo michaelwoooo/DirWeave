@@ -12,6 +12,7 @@ if (!$OutputDir) { $OutputDir = Join-Path $root 'target' }
 $OutputDir = [IO.Directory]::CreateDirectory($OutputDir).FullName
 $oldVersion = $env:ARKE_VERSION
 $oldChannel = $env:ARKE_CHANNEL
+$oldBundle = $env:DIRWEAVE_WINMERGE
 Push-Location $root
 try {
     $manifest = Get-Content crates/app/Cargo.toml -Raw -Encoding UTF8
@@ -36,9 +37,14 @@ try {
     $setup = Join-Path $OutputDir "DirWeave-$version-x64-Setup.exe"
     $portable = Join-Path $OutputDir "DirWeave-$version-x64-Portable.exe"
     if ((Test-Path -LiteralPath $setup) -or (Test-Path -LiteralPath $portable)) { throw 'Output already exists; use a new -OutputDir.' }
+    python -I -X utf8 "$PSScriptRoot\winmerge.py"
+    if ($LASTEXITCODE) { throw 'Verified WinMerge binary and matching sources are required.' }
+    $env:DIRWEAVE_WINMERGE = '1'
     cargo build --locked --offline --profile release-fast -p arke-app --features standalone --bin arke -j 5
     if ($LASTEXITCODE) { throw 'DirWeave build failed.' }
     $exe = Get-Item 'target/release-fast/arke.exe'
+    python -I -X utf8 "$PSScriptRoot\winmerge.py" --verify-payload $exe.FullName
+    if ($LASTEXITCODE) { throw 'Missing WinMerge payload; packaging stopped before signing.' }
     $info = $exe.VersionInfo
     if ($info.ProductName -ne 'DirWeave' -or $info.ProductVersion -ne $label -or $info.FileVersion -ne $label -or $info.FilePrivatePart -ne [int]$fileVersion.Split('.')[-1]) { throw 'App metadata does not match this release.' }
     $kb = [math]::Ceiling($exe.Length / 1KB) + 256
@@ -64,11 +70,14 @@ try {
             $env:ARKE_TEST_RELEASE_DIR = $oldTestDir
             $env:ARKE_TEST_RELEASE_VERSION = $oldTestVersion
         }
-        if (@(Get-ChildItem -LiteralPath $OutputDir -File).Count -ne 14) { throw 'Unexpected release contents.' }
+        python -I -X utf8 "$PSScriptRoot\winmerge.py" $OutputDir
+        if ($LASTEXITCODE) { throw 'Missing matching WinMerge source package.' }
+        if (@(Get-ChildItem -LiteralPath $OutputDir -File).Count -ne 15) { throw 'Unexpected release contents.' }
     }
     Get-FileHash -Algorithm SHA256 -LiteralPath $setup, $portable | Format-List
 } finally {
     Pop-Location
     $env:ARKE_VERSION = $oldVersion
+    $env:DIRWEAVE_WINMERGE = $oldBundle
     $env:ARKE_CHANNEL = $oldChannel
 }

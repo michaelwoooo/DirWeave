@@ -490,7 +490,7 @@ impl Popup {
                 .map(|(ix, Button { action, line, .. })| {
                     let enabled = action.enabled(workspace, cx);
                     let checked = action.checked(view, settings, split);
-                    let label = action.label(split);
+                    let label = action.menu_label(split);
                     let mark = ix == self.at;
                     let item = div()
                         .id(("classic-command", ix))

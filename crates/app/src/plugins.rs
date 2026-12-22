@@ -1,7 +1,7 @@
 //! Plugin API v1. A manifest describes a contract; it never supplies an executable,
 //! working directory, shell snippet or arbitrary command line. Only an explicit user
 //! action may start a comparison. Index backends are trusted in-process adapters.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -14,6 +14,16 @@ use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
 use crate::settings::Settings;
+
+#[cfg(windows)]
+mod winmerge;
+
+#[derive(Debug, PartialEq, Eq)]
+enum Program {
+    #[cfg(windows)]
+    Bundled,
+    External(PathBuf, Protocol),
+}
 
 pub(crate) const API: u8 = 1;
 pub(crate) const AUTO: &str = "auto";
@@ -59,6 +69,8 @@ pub(crate) struct Catalog {
     pub(crate) selected: String,
     pub(crate) installed: Vec<Manifest>,
     pub(crate) bindings: BTreeMap<String, PathBuf>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) disabled: BTreeSet<String>,
 }
 
 impl Default for Catalog {
@@ -67,6 +79,7 @@ impl Default for Catalog {
             selected: AUTO.into(),
             installed: Vec::new(),
             bindings: BTreeMap::new(),
+            disabled: BTreeSet::new(),
         }
     }
 }
@@ -87,6 +100,7 @@ pub(crate) enum Problem {
 }
 
 pub(crate) const BEYOND: &str = "dirweave.beyond-compare";
+pub(crate) const TEXT: &str = "dirweave.text";
 pub(crate) const WINMERGE: &str = "dirweave.winmerge";
 const PROGRAMS: &[(&str, &str, &[&str])] = &[
     (
@@ -174,11 +188,55 @@ impl Manifest {
 }
 
 impl Catalog {
+    /// Only an explicit local file choice can bind a program. Neither picker executes it.
+    pub(crate) fn pick(
+        &self,
+        shell: &dyn crate::shell::Shell,
+        owner: Option<crate::shell::WindowRef>,
+        install: bool,
+    ) -> Result<Option<Self>, Problem> {
+        let (title, filter, patterns, error) = if install {
+            (
+                t!("plugins.add"),
+                t!("plugins.manifest"),
+                "*.json",
+                Problem::Manifest,
+            )
+        } else {
+            (
+                t!("plugins.program"),
+                t!("openwith.filter"),
+                "*.exe",
+                Problem::Program,
+            )
+        };
+        let request = crate::shell::PickRequest {
+            title: title.into_owned(),
+            filter_name: filter.into_owned(),
+            patterns: patterns.into(),
+            folder: None,
+        };
+        let Some(path) = shell.pick_file(&request, owner).map_err(|_| error)? else {
+            return Ok(None);
+        };
+        let mut next = self.clone();
+        if install {
+            next.install(Manifest::read(&path)?)?;
+        } else if local_exe(&path) && shell.is_local_disk(&path) && path.is_file() {
+            next.bind(&self.selected, path)?;
+        } else {
+            return Err(Problem::Program);
+        }
+        Ok(Some(next))
+    }
+
     pub(crate) fn choices(&self) -> Vec<(String, String)> {
         let mut rows: Vec<_> = PROGRAMS
             .iter()
             .map(|(id, name, _)| ((*id).to_owned(), (*name).to_owned()))
             .collect();
+        #[cfg(windows)]
+        rows.push((TEXT.into(), "DirWeave Text".into()));
         rows.extend(
             self.installed
                 .iter()
@@ -203,6 +261,7 @@ impl Catalog {
         if self.installed.iter().any(|other| other.id == m.id) {
             return Err(Problem::Duplicate);
         }
+        self.disabled.remove(&m.id);
         self.bindings.remove(&m.id);
         self.selected.clone_from(&m.id);
         self.installed.push(m);
@@ -210,24 +269,67 @@ impl Catalog {
     }
     pub(crate) fn remove(&mut self) {
         if self.custom().is_some() {
+            self.disabled.remove(&self.selected);
             self.bindings.remove(&self.selected);
             self.installed.retain(|m| m.id != self.selected);
             self.selected = AUTO.into();
         }
     }
     pub(crate) fn bind(&mut self, id: &str, path: PathBuf) -> Result<(), Problem> {
-        if self.selected != id || !self.choices().iter().any(|(k, _)| k == id) || !local_exe(&path)
+        if id == TEXT
+            || self.selected != id
+            || !self.choices().iter().any(|(k, _)| k == id)
+            || !local_exe(&path)
         {
             return Err(Problem::Program);
         }
         self.bindings.insert(id.into(), path);
         Ok(())
     }
-    pub(crate) fn locate(&self) -> Option<PathBuf> {
-        let folders = self.custom().is_some_and(|m| m.targets == Targets::Folders);
-        self.resolve(folders).ok().map(|(path, _)| path)
+    pub(crate) fn set_enabled(&mut self, id: &str, enabled: bool) {
+        if enabled {
+            self.disabled.remove(id);
+        } else {
+            self.disabled.insert(id.to_owned());
+            if self.selected == id {
+                self.selected = AUTO.to_owned();
+            }
+        }
     }
-    fn resolve(&self, folders: bool) -> Result<(PathBuf, Protocol), Problem> {
+
+    pub(crate) fn bundled(&self, id: &str) -> bool {
+        #[cfg(windows)]
+        return id == WINMERGE && winmerge::INCLUDED && !self.bindings.contains_key(id);
+        #[cfg(not(windows))]
+        {
+            let _ = id;
+            false
+        }
+    }
+    pub(crate) fn locate(&self, shell: &dyn crate::shell::Shell) -> Option<(&str, String)> {
+        let folders = self.custom().is_some_and(|m| m.targets == Targets::Folders);
+        self.resolve(folders, |p| shell.is_local_disk(p))
+            .ok()
+            .map(|(id, program)| {
+                (
+                    id,
+                    match program {
+                        #[cfg(windows)]
+                        Program::Bundled => "WinMerge 2.16.60.2".to_owned(),
+                        Program::External(path, _) => path.display().to_string(),
+                    },
+                )
+            })
+    }
+    fn resolve(
+        &self,
+        folders: bool,
+        local: impl Fn(&Path) -> bool,
+    ) -> Result<(&str, Program), Problem> {
+        let available = |p: &Path| local_exe(p) && local(p) && p.is_file();
+        if self.selected != AUTO && self.disabled.contains(&self.selected) {
+            return Err(Problem::Disabled);
+        }
         if let Some(m) = self.custom() {
             if matches!(
                 (m.targets, folders),
@@ -238,26 +340,36 @@ impl Catalog {
             return self
                 .bindings
                 .get(&m.id)
-                .filter(|p| local_exe(p) && p.is_file())
-                .map(|p| (p.clone(), m.protocol))
+                .filter(|p| available(p))
+                .map(|p| (m.id.as_str(), Program::External(p.clone(), m.protocol)))
                 .ok_or(Problem::Program);
         }
-        for &(id, _, candidates) in PROGRAMS {
-            if self.selected != AUTO && self.selected != id {
-                continue;
+        let allowed = |id: &str| {
+            !self.disabled.contains(id) && (self.selected == AUTO || self.selected == id)
+        };
+        // User-bound executables always receive plain paths, even on the WinMerge row.
+        for &(id, _, _) in PROGRAMS {
+            if allowed(id)
+                && let Some(path) = self.bindings.get(id)
+                && available(path)
+            {
+                return Ok((id, Program::External(path.clone(), Protocol::Paths)));
             }
-            if let Some(path) = self.bindings.get(id) {
-                if local_exe(path) && path.is_file() {
-                    return Ok((path.clone(), Protocol::Paths));
-                }
+        }
+        #[cfg(windows)]
+        if allowed(WINMERGE) && self.bundled(WINMERGE) {
+            return Ok((WINMERGE, Program::Bundled));
+        }
+        for &(id, _, candidates) in PROGRAMS {
+            if !allowed(id) || self.bindings.contains_key(id) {
                 continue;
             }
             for name in candidates {
                 for dir in ["ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"] {
                     if let Some(base) = std::env::var_os(dir) {
                         let path = PathBuf::from(base).join(name);
-                        if local_exe(&path) && path.is_file() {
-                            return Ok((path, Protocol::Paths));
+                        if available(&path) {
+                            return Ok((id, Program::External(path, Protocol::Paths)));
                         }
                     }
                 }
@@ -316,10 +428,21 @@ pub(crate) fn compare(
     if arke_core::path::same(left, right) {
         return Err(Problem::Same);
     }
-    let (exe, protocol) = catalog.resolve(folders)?;
-    if !shell.is_local_disk(&exe) {
-        return Err(Problem::Program);
+    #[cfg(windows)]
+    if catalog.selected == TEXT {
+        if catalog.disabled.contains(TEXT) {
+            return Err(Problem::Disabled);
+        }
+        if folders {
+            return Err(Problem::Unsupported);
+        }
+        return crate::platform::style_editor::text_diff::show(left, right);
     }
+    let (exe, protocol) = match catalog.resolve(folders, |p| shell.is_local_disk(p))?.1 {
+        #[cfg(windows)]
+        Program::Bundled => return winmerge::compare(folders, [left, right], shell),
+        Program::External(path, protocol) => (path, protocol),
+    };
     // Do not search PATH or inherit a folder being compared as the tool's working directory.
     let mut command = Command::new(&exe);
     command
@@ -388,6 +511,28 @@ mod tests {
     const EXAMPLE: &str = include_str!("../../../docs/plugins/example.json");
 
     #[test]
+    fn disabled_tools_cannot_run_and_explicit_bindings_survive_a_toggle() {
+        let mut c: Catalog = serde_json::from_str(
+            r#"{"selected":"dirweave.winmerge","installed":[],"bindings":{}}"#,
+        )
+        .unwrap();
+        c.bind(WINMERGE, r"C:\Tools\my.exe".into()).unwrap();
+        c.set_enabled(WINMERGE, false);
+        assert_eq!(c.selected, AUTO);
+        c.selected = WINMERGE.into();
+        assert_eq!(c.resolve(false, |_| true), Err(Problem::Disabled));
+        c.set_enabled(WINMERGE, true);
+        assert!(c.bindings.contains_key(WINMERGE));
+        c.install(Manifest::parse(EXAMPLE.as_bytes()).unwrap())
+            .unwrap();
+        c.set_enabled("org.example.compare", false);
+        assert_eq!(c.selected, AUTO);
+        c.selected = "org.example.compare".into();
+        c.remove();
+        assert!(c.disabled.is_empty());
+    }
+
+    #[test]
     fn strict_manifest_accepts_bom_but_no_launch_settings() {
         let data = format!("\u{feff}{EXAMPLE}");
         let m = Manifest::parse(data.as_bytes()).unwrap();
@@ -423,8 +568,8 @@ mod tests {
         c.bindings.insert(m.id.clone(), "previous.exe".into());
         c.install(m.clone()).unwrap();
         assert!(c.bindings.is_empty());
-        assert_eq!(c.resolve(true), Err(Problem::Unsupported));
-        assert_eq!(c.resolve(false), Err(Problem::Program));
+        assert_eq!(c.resolve(true, |_| true), Err(Problem::Unsupported));
+        assert_eq!(c.resolve(false, |_| true), Err(Problem::Program));
         assert_eq!(c.install(m.clone()), Err(Problem::Duplicate));
         assert_eq!(
             c.bind(WINMERGE, r"C:\tool.exe".into()),
@@ -484,6 +629,38 @@ mod tests {
         std::sync::Arc::make_mut(&mut s.plugins).remove();
         assert!(s.plugins.bindings.is_empty());
     }
+    #[cfg(windows)]
+    #[test]
+    fn bundled_default_respects_bindings_and_disabled_tools() {
+        let mut c = Catalog::default();
+        if winmerge::INCLUDED {
+            for folders in [true, false] {
+                assert_eq!(
+                    c.resolve(folders, |_| false),
+                    Ok((WINMERGE, Program::Bundled))
+                );
+            }
+        } else {
+            assert_eq!(c.resolve(false, |_| false), Err(Problem::Program));
+        }
+        let exe = std::env::current_exe().unwrap();
+        for id in [BEYOND, WINMERGE] {
+            c.bindings.insert(id.into(), exe.clone());
+            assert_eq!(
+                c.resolve(false, |p| p == exe),
+                Ok((id, Program::External(exe.clone(), Protocol::Paths)))
+            );
+            c.bindings.clear();
+        }
+        c.selected = BEYOND.into();
+        assert_eq!(c.resolve(true, |_| false), Err(Problem::Program));
+        c.selected = AUTO.into();
+        c.set_enabled(WINMERGE, false);
+        assert_eq!(c.resolve(false, |_| false), Err(Problem::Program));
+        c.selected = WINMERGE.into();
+        assert_eq!(c.resolve(false, |_| false), Err(Problem::Disabled));
+    }
+
     #[test]
     fn paths_are_atomic_arguments() {
         let a = Path::new(r"C:\A & B\100%.txt");

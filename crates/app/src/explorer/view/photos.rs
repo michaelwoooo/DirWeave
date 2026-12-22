@@ -403,6 +403,7 @@ impl Explorer {
             (state.focused && self.cursor == Some(ix)).then(|| self.ime_anchor_probe());
         let place = self.photo_drop_place(ix, cx);
         Self::item_events(ix, place, cx)
+            .when(Self::can_blowup_icon(entry), |tile| Self::on_icon_press(tile, ix, cx))
             .debug_selector(move || format!("photo-{ix}"))
             .a11y_item(ix, state.selected, self.cursor == Some(ix), || {
                 self.item_a11y_label(entry)
@@ -581,6 +582,7 @@ impl Explorer {
             .pl(theme::list_inset() - theme::s_8())
             .pr(theme::list_inset())
             // Presses here aren't on the wall: no marquee, the selection stays.
+            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, _, _| this.press.row = true),

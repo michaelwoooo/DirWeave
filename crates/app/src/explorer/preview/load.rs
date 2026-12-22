@@ -27,6 +27,55 @@ use super::{
 };
 use crate::shell::Shell;
 
+/// Capture the Classic settings on the UI thread. The worker rechecks the category once it
+/// knows whether an extensionless file or a .ts/.mod recording is text, an image, media, etc.
+#[derive(Clone, Default)]
+pub(super) struct Formats(Option<Arc<crate::xy_style::Style>>);
+
+impl Formats {
+    fn current() -> Self {
+        Self(crate::theme::classic().then(crate::xy_style::current))
+    }
+
+    pub(super) fn allows(&self, kind: FileKind) -> bool {
+        let Some(style) = &self.0 else { return true };
+        match kind {
+            FileKind::Image => style.flag("preview_images", true),
+            FileKind::Text | FileKind::Code => style.flag("preview_text", true),
+            FileKind::Pdf => style.flag("preview_pdf", true),
+            FileKind::Video | FileKind::Audio => style.flag("preview_media", true),
+            _ => true,
+        }
+    }
+
+    fn changed_for(&self, path: &Path, entry: &Entry) -> bool {
+        let now = Self::current();
+        match (&self.0, &now.0) {
+            (None, None) => return false,
+            (Some(old), Some(new)) if Arc::ptr_eq(old, new) => return false,
+            _ => {}
+        }
+        let changed = |kind| self.allows(kind) != now.allows(kind);
+        // A new policy may land while a worker is still identifying an ambiguous file.
+        if arke_core::filetype::maybe_untyped(entry) {
+            return [
+                FileKind::Text,
+                FileKind::Image,
+                FileKind::Video,
+                FileKind::Pdf,
+            ]
+            .into_iter()
+            .any(changed);
+        }
+        if arke_core::filetype::maybe_transport_stream(entry)
+            || arke_core::filetype::maybe_mod(entry)
+        {
+            return changed(FileKind::Text) || changed(FileKind::Video);
+        }
+        changed(file_kind(entry)) || (is_markdown(path) && changed(FileKind::Image))
+    }
+}
+
 /// Recently rendered PDF pages (keyed by file identity, page and box), least recently used first.
 /// One cache for all tabs: kept per tab, 12 pages each, a few tabs on large pages could hold
 /// hundreds of MB. A tab's handle onto it (the pages are only touched on the UI thread).
@@ -283,7 +332,7 @@ pub(super) fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
 /// An SVG rendered to `IMAGE_SIDE` on its long side by GPUI's renderer (resvg). It is parsed once
 /// and rendered twice: a small render shows whether it is portrait or landscape, since the
 /// renderer fits a width. Fonts come from the system; the file is never run or fetched from.
-pub(super) fn load_svg(
+pub(in crate::explorer) fn load_svg(
     fs: &dyn Fs,
     renderer: &gpui::SvgRenderer,
     path: &Path,
@@ -642,8 +691,9 @@ fn load_archive(
 /// Largest file that is unpacked from an archive only to be looked at.
 const UNPACK_MAX: u64 = 512 << 20;
 
-/// Why a file in an archive isn't read for its preview.
+/// Why a file isn't read for its preview.
 enum Refused {
+    Disabled,
     /// Its password isn't given yet.
     Locked,
     TooLarge,
@@ -676,14 +726,20 @@ fn readable(
     path: &Path,
     entry: &Entry,
     unpacking: &crate::shell::OpProgress,
+    formats: &Formats,
 ) -> Result<PathBuf, Refused> {
-    if !in_archive(path) || entry.is_dir_like() {
-        return Ok(path.to_path_buf());
-    }
-    if shell.needs_password(path) {
+    let archived = in_archive(path) && !entry.is_dir_like();
+    if archived && shell.needs_password(path) {
         return Err(Refused::Locked);
     }
-    if !wants_file(sniffed_kind(fs, path, entry), entry) {
+    if !archived && formats.0.is_none() {
+        return Ok(path.to_path_buf());
+    }
+    let kind = sniffed_kind(fs, path, entry);
+    if !formats.allows(kind) {
+        return Err(Refused::Disabled);
+    }
+    if !archived || !wants_file(kind, entry) {
         return Ok(path.to_path_buf());
     }
     if entry.size > UNPACK_MAX {
@@ -868,11 +924,11 @@ impl PreviewPane {
                 preview.entry = entry.clone();
                 preview.entry.created = preview.entry.created.or(created);
             }
-            if change != Saved::Content {
+            if change != Saved::Content && !self.previewer.formats.changed_for(&path, &entry) {
                 self.sync_same_item(pdf_target, change == Saved::Details, cx);
                 return;
             }
-            same_item = true;
+            same_item = change == Saved::Content;
         }
         if !same_item {
             // New item: reset "actual size" to fit.
@@ -918,6 +974,28 @@ impl PreviewPane {
         cx: &mut Context<Self>,
     ) {
         let generation = self.previewer.next_generation();
+        let formats = Formats::current();
+        self.previewer.formats = formats.clone();
+        // Disabled formats show only the regular icon and details. Don't consult the PDF
+        // cache, extract a file or start a decoder. A .ts file may still be a video.
+        let kind = known_kind(&path, &entry);
+        if !formats.allows(kind)
+            && !(kind == FileKind::Code
+                && arke_core::filetype::maybe_transport_stream(&entry)
+                && formats.allows(FileKind::Video))
+        {
+            self.previewer.task = None;
+            self.set_preview(
+                Some(Preview {
+                    path,
+                    entry,
+                    body: PreviewBody::Nothing,
+                }),
+                cx,
+            );
+            cx.notify();
+            return;
+        }
         let show_hidden = self.props.show_hidden;
         let sort = self.props.sort;
         let target = entry.clone();
@@ -1006,10 +1084,11 @@ impl PreviewPane {
                         created,
                     });
                 }
-                let file = match readable(&*fs, &*shell, &path, &target, &unpacking) {
+                let file = match readable(&*fs, &*shell, &path, &target, &unpacking, &formats) {
                     Ok(file) => file,
                     Err(refused) => {
                         let data = match refused {
+                            Refused::Disabled => PreviewData::Nothing,
                             Refused::Locked => PreviewData::Locked,
                             Refused::TooLarge => {
                                 let reason = t!("preview.office_too_large");
@@ -1039,7 +1118,9 @@ impl PreviewPane {
                 // The pictures a Markdown file shows from its folder (#554) come after its text,
                 // which shows first.
                 let pictures = match &data {
-                    PreviewData::Markdown(doc) => doc.local_images(),
+                    PreviewData::Markdown(doc) if formats.allows(FileKind::Image) => {
+                        doc.local_images()
+                    }
                     _ => Vec::new(),
                 };
                 let unseen = matches!(data, PreviewData::Nothing);
@@ -1479,6 +1560,34 @@ impl PreviewPane {
             self.request_pdf_page(page, cx);
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod format_tests {
+    use super::*;
+
+    #[test]
+    fn disabling_one_format_does_not_disable_another() {
+        let kinds = [
+            ("preview_images", FileKind::Image),
+            ("preview_pdf", FileKind::Pdf),
+            ("preview_text", FileKind::Text),
+            ("preview_text", FileKind::Code),
+            ("preview_media", FileKind::Audio),
+            ("preview_media", FileKind::Video),
+        ];
+        for (key, kind) in kinds {
+            let mut style = crate::xy_style::Style::default();
+            assert!(Formats::default().allows(kind));
+            style.values.insert(key.into(), "0".into());
+            let formats = Formats(Some(Arc::new(style)));
+            for (other, candidate) in kinds {
+                assert_eq!(formats.allows(candidate), other != key);
+            }
+            assert!(formats.allows(FileKind::Folder));
+            assert!(formats.allows(FileKind::Archive));
+        }
     }
 }
 

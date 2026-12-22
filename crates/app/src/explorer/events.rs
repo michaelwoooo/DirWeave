@@ -276,7 +276,7 @@ impl Explorer {
                 if let Some(pending) = self.pending.take_if(|p| p.generation == generation) {
                     let folder_view = pending.folder_view;
                     let kind = pending.kind;
-                    let stepped = self.commit_navigation(pending, &path, sorted_by);
+                    let stepped = self.commit_navigation(pending, &path, sorted_by, &entries);
                     self.folder_view_on_commit(folder_view, cx);
                     cx.emit(ExplorerEvent::Navigated {
                         path: path.clone(),
@@ -331,7 +331,9 @@ impl Explorer {
             } if generation == current => {
                 self.list_failed(path, error, kind, cx);
             }
-            IoEvent::Delta { generation, delta } if generation == current => {
+            IoEvent::Delta { generation, delta }
+                if generation == current && self.display.auto_refresh =>
+            {
                 self.folder_contents_changed(cx);
                 self.apply_folder_delta(generation, delta, cx);
             }
@@ -344,7 +346,9 @@ impl Explorer {
             IoEvent::FolderShortcut { generation, path } if generation == current => {
                 self.arrived_at_folder_shortcut(path, cx);
             }
-            IoEvent::NeedsRescan { generation } if generation == current => {
+            IoEvent::NeedsRescan { generation }
+                if generation == current && self.display.auto_refresh =>
+            {
                 self.folder_contents_changed(cx);
                 self.announce_rescan(cx);
                 self.reload(cx);
@@ -867,7 +871,13 @@ impl Explorer {
     }
 
     /// Returns whether the history recorded a step (a new folder, not back, forward or refresh).
-    fn commit_navigation(&mut self, pending: PendingNav, path: &Path, sorted_by: SortSpec) -> bool {
+    fn commit_navigation(
+        &mut self,
+        pending: PendingNav,
+        path: &Path,
+        sorted_by: SortSpec,
+        entries: &[Entry],
+    ) -> bool {
         self.failed = None;
         let previous = self.model.as_ref().map(|m| m.path.clone());
         // A page over the pane (Home) is what is left, not the folder under it.
@@ -909,6 +919,11 @@ impl Explorer {
                 let first = Arc::clone(&keep[0]);
                 self.selection.select_names(keep);
                 self.selection.set_cursor_name(Some(first));
+            } else if !entries.is_empty()
+                && crate::xy_style::current().flag("auto_select_first", false)
+            {
+                // Only on the first sorted snapshot. Later batches must not replace a user's pick.
+                self.selection.select_only(entries, 0);
             }
             self.cursor = None;
             self.tree_clear();

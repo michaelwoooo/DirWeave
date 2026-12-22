@@ -1130,6 +1130,7 @@ impl Explorer {
                 // Don't start a marquee from a header.
                 this.press.row = true;
             }))
+            .on_mouse_down(gpui::MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             // The groups' own menu: collapse or expand them all (#489), and what they follow.
             .on_mouse_down(
                 gpui::MouseButton::Right,

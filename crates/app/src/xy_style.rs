@@ -94,6 +94,17 @@ impl Style {
             .flatten()
     }
     pub(crate) fn local_tools_from(&mut self, local: Option<&Self>) {
+        self.values
+            .retain(|key, _| !key.starts_with("tag:") && !key.starts_with("cfg_"));
+        if let Some(local) = local {
+            self.values.extend(
+                local
+                    .values
+                    .iter()
+                    .filter(|(k, _)| k.starts_with("tag:"))
+                    .map(|(k, v)| (k.clone(), v.clone())),
+            );
+        }
         for k in ["interpreter", "interpreter_enabled"] {
             self.values.remove(k);
             if let Some(v) = local.and_then(|s| s.values.get(k)) {
@@ -101,6 +112,26 @@ impl Style {
             }
         }
     }
+}
+
+pub(crate) fn tag_key(path: &std::path::Path) -> Option<String> {
+    let s = path.to_str()?;
+    (path.is_absolute() && !arke_core::site::off_disk(path))
+        .then(|| format!("tag:{}", s.to_lowercase()))
+}
+
+pub(crate) fn tag_for(folder: &std::path::Path, name: &str) -> Option<String> {
+    let active = ACTIVE.read();
+    if !active.show_tags {
+        return None;
+    }
+    let key = tag_key(&folder.join(name))?;
+    active
+        .style
+        .values
+        .get(&key)
+        .filter(|s| !s.is_empty())
+        .cloned()
 }
 
 fn age_slot(rule: &Rule) -> Option<usize> {
@@ -179,6 +210,7 @@ struct Active {
     style: Arc<Style>,
     filters: Vec<(Matcher, Option<u32>, Option<u32>)>,
     custom: bool,
+    show_tags: bool,
     mode: crate::settings::FileColors,
     palette: crate::settings::AgePalette,
 }
@@ -204,6 +236,8 @@ impl Active {
             })
             .collect();
         Self {
+            show_tags: style.flag("show_tags", true)
+                && style.values.keys().any(|key| key.starts_with("tag:")),
             style,
             filters,
             custom,

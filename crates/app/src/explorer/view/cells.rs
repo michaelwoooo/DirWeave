@@ -143,10 +143,56 @@ type NamePress = Box<dyn Fn(&gpui::MouseDownEvent, &mut Window, &mut App)>;
 
 /// Only the row's text (not the rest of Name, its badges or an inline editor) takes the
 /// click-to-rename listener and any file-type or modification-date colors.
-pub(super) struct RowName {
+pub(super) struct RowName<'a> {
     pub(super) style: crate::xy_style::list::NameStyle,
     pub(super) press: NamePress,
     pub(super) color: Option<(gpui::Hsla, Option<gpui::Hsla>)>,
+    pub(super) selection: Option<NameSelection<'a>>,
+}
+
+pub(super) struct NameSelection<'a> {
+    pub(super) style: &'a crate::xy_style::list::ListStyle,
+    pub(super) cursor: bool,
+    pub(super) focused: bool,
+    pub(super) height: Pixels,
+}
+
+impl NameSelection<'_> {
+    pub(super) fn paint(self, entry: &Entry, label: gpui::Div) -> gpui::Div {
+        let fill = match (theme::is_dark(), self.focused) {
+            (false, true) => 0xcce8ff,
+            (false, false) => 0xeaeaea,
+            (true, true) => 0x214c70,
+            (true, false) => 0x414750,
+        };
+        let ink = self.style.ink(true, self.focused).unwrap_or_else(|| {
+            if theme::is_dark() {
+                theme::list_ink().into()
+            } else {
+                gpui::rgb(0).into()
+            }
+        });
+        // A separate layer leaves the text's measured width and rename hitbox intact.
+        let selection = div()
+            .debug_selector({
+                let name = Arc::clone(&entry.name);
+                move || format!("name-selection:{name}")
+            })
+            .absolute()
+            .left(-theme::scaled_px(3.))
+            .right(-theme::scaled_px(4.))
+            .top_0()
+            .bottom_0()
+            .border_1()
+            .border_color(theme::clear())
+            .bg(gpui::rgb(fill));
+        div()
+            .relative()
+            .flex()
+            .min_w_0()
+            .child(self.style.wash(selection, true, self.cursor, self.focused))
+            .child(label.text_color(ink).line_height(self.height))
+    }
 }
 
 /// The most rows the rename box under an icon grows to; a longer name scrolls inside it (#982).
@@ -180,7 +226,7 @@ pub(super) fn name_cell(
     rename: Option<(Entity<TextInput>, Option<NameError>)>,
     shown: impl IntoElement,
     place: RenamePlace,
-    row: Option<RowName>,
+    row: Option<RowName<'_>>,
     box_h: Pixels,
 ) -> AnyElement {
     match rename {
@@ -252,7 +298,7 @@ pub(super) fn name_cell(
 fn name_label(
     entry: &Entry,
     shown: impl IntoElement,
-    row: Option<RowName>,
+    row: Option<RowName<'_>>,
     box_h: Pixels,
 ) -> AnyElement {
     let mut label = div()
@@ -267,7 +313,8 @@ fn name_label(
     if let Some(row) = row {
         label = label
             .on_mouse_down(MouseButton::Left, row.press)
-            .when(row.style.middle, |d| d.text_ellipsis_middle());
+            .when(row.style.middle, |d| d.text_ellipsis_middle())
+            .when_some(row.selection, |d, selection| selection.paint(entry, d));
         if let Some((ink, wash)) = row.color {
             #[cfg(test)]
             super::decor::drawn::mark(&entry.name, "classic color");

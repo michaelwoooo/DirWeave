@@ -1,12 +1,36 @@
 //! Editable appearance fields, grouped by page. Values are independent of the UI language.
 
-pub(crate) const PAGES: [&str; 6] = [
+pub(crate) const PAGES: [&str; 30] = [
     "colors",
     "highlights",
     "styles",
     "filters",
     "fonts",
     "templates",
+    "tree_list",
+    "sort_rename",
+    "refresh_history",
+    "menus_mouse",
+    "event_actions",
+    "safety_network",
+    "controls_more",
+    "startup_exit",
+    "tags_page",
+    "custom_columns",
+    "info_hover",
+    "report_data",
+    "file_ops",
+    "undo_log",
+    "find_files",
+    "filter_type",
+    "preview_page",
+    "preview_formats",
+    "thumbnails",
+    "mouse_zoom",
+    "tabs_page",
+    "dual_pane",
+    "shell_integration",
+    "features",
 ];
 
 /// Keys in one swatch: the value being changed, its default, and the foreground/background

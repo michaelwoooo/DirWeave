@@ -30,8 +30,9 @@ use super::super::{
 };
 use super::accept_drops_into;
 use super::cells::{
-    KnownHere, RenamePlace, RowName, copy_flash, date_cell, hit_location, kind_icon, lists_shares,
-    location_box, name_cell, names_in, rename_box_h, row_wash, size_cell, video_badge,
+    KnownHere, NameSelection, RenamePlace, RowName, copy_flash, date_cell, hit_location, kind_icon,
+    lists_shares, location_box, name_cell, names_in, rename_box_h, row_wash, size_cell,
+    video_badge,
 };
 use super::decor::{Decoration, Marks};
 use super::name_text::NameText;
@@ -39,7 +40,6 @@ use crate::a11y::A11yExt as _;
 use crate::assets::Icon;
 use crate::media::MediaKey;
 use crate::prefs::Col;
-use crate::press_guard::is_double_click;
 use crate::shell::KnownFolder;
 use crate::text_input::TextInput;
 use crate::theme;
@@ -334,10 +334,14 @@ impl Explorer {
             focused,
             drop_ok.as_ref().map(Rc::clone),
         );
-        let wash = self
-            .details
-            .style
-            .wash(wash, is_selected, is_cursor, focused);
+        let wash = if is_selected && theme::classic() {
+            // Keep the full-width drop target, but draw selection and focus on the label.
+            wash.bg(theme::clear()).border_color(theme::clear())
+        } else {
+            self.details
+                .style
+                .wash(wash, is_selected, is_cursor, focused)
+        };
         // The row's wash draws the highlight of a folder or program row; a file inside an expanded
         // folder passes drops to that folder and isn't highlighted itself.
         let place = match program {
@@ -463,8 +467,8 @@ impl Explorer {
             )
             .on_mouse_down(
                 MouseButton::Middle,
-                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
-                    this.on_row_middle_down(ix, event.modifiers.control, cx);
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.on_row_middle_down(ix, event.modifiers.control, window, cx);
                 }),
             )
             .on_mouse_down(
@@ -500,6 +504,20 @@ impl Explorer {
             )
     }
 
+    fn name_selection(
+        &self,
+        selected: bool,
+        cursor: bool,
+        focused: bool,
+    ) -> Option<NameSelection<'_>> {
+        (selected && theme::classic()).then(|| NameSelection {
+            style: &self.details.style,
+            cursor,
+            focused,
+            height: self.row_height(),
+        })
+    }
+
     /// The name and badges in a Details row's Name column. The compare badge and the cloud glyph
     /// (OneDrive online-only, syncing) are part of this column so they don't push the later
     /// columns out of line.
@@ -509,20 +527,9 @@ impl Explorer {
         entry: &Entry,
         rename_input: Option<(Entity<TextInput>, Option<NameError>)>,
         decor: &Decoration,
-        color: Option<(gpui::Hsla, Option<gpui::Hsla>)>,
-        cx: &mut Context<Self>,
+        row: RowName<'_>,
     ) -> impl IntoElement {
         let style = &self.details.style;
-        let row = RowName {
-            style: crate::xy_style::list::NameStyle {
-                middle: style.name.middle && decor.can_shorten_middle(),
-                ..style.name
-            },
-            color,
-            press: Box::new(cx.listener(move |this, _: &gpui::MouseDownEvent, _, _| {
-                this.on_name_pressed(ix);
-            })),
-        };
         div()
             .flex_1()
             .min_w_0()
@@ -611,11 +618,23 @@ impl Explorer {
                 let is_selected = self.selection.contains(&entry.name);
                 let color = colors
                     .as_ref()
-                    .filter(|_| !is_selected && !entry.dimmed() && rename_input.is_none())
-                    .and_then(|color| color(entry, cx));
+                    .filter(|_| !entry.dimmed() && rename_input.is_none())
+                    .and_then(|color| color(entry, cx))
+                    .filter(|(_, bg)| !is_selected || bg.is_some_and(|c| c.a >= 1.));
                 let style = &self.details.style;
                 let is_cursor = cursor == Some(ix) && (!(single && is_selected) || style.ring_on_single());
-                let ink = style.ink(is_selected, focused);
+                let name = RowName {
+                    style: crate::xy_style::list::NameStyle {
+                        middle: style.name.middle && decor.can_shorten_middle(),
+                        ..style.name
+                    },
+                    color,
+                    selection: self.name_selection(is_selected, is_cursor, focused),
+                    press: Box::new(cx.listener(move |this, _: &gpui::MouseDownEvent, _, _| {
+                        this.on_name_pressed(ix);
+                    })),
+                };
+                let ink = style.ink(false, focused);
                 // A rule with a painted name badge may use white ink on white paper elsewhere.
                 let cell_ink = color.filter(|(_, bg)| !style.name_only && bg.is_none()).map(|c| c.0).or(ink);
                 let marked = decor.cut() || clipboard.as_ref().is_some_and(|marks| marks[k]);
@@ -648,10 +667,10 @@ impl Explorer {
                             .child(self.tree_lead(
                                 ix,
                                 entry,
-                                visual,
+                                Self::blowup_icon(visual, ix, entry, cx),
                                 cx,
                             ))
-                            .child(self.name_column(ix, entry, rename_input, &decor, color, cx))
+                            .child(self.name_column(ix, entry, rename_input, &decor, name))
                             .map(|d| self.hover_zone(d, ix, entry, cx)),
                     )
                     .when(columns, |d| d.children(Self::column_row_tail(entry)))
@@ -1099,11 +1118,11 @@ impl Explorer {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .child(decor.visual(
+                                    .child(Self::blowup_icon(
+                                        decor.visual(entry, tile.image, tile.icon, self.measured.ui_scale),
+                                        ix,
                                         entry,
-                                        tile.image,
-                                        tile.icon,
-                                        self.measured.ui_scale,
+                                        cx,
                                     ))
                                     .children(play),
                             )
@@ -1629,7 +1648,7 @@ impl Explorer {
         let is_selected = self.hit_selected(ix, hit);
         // As in a folder's rows: no ring when the cursor is the only selected item.
         let style = &self.details.style;
-        let ink = style.ink(is_selected, focused);
+        let ink = style.ink(false, focused);
         let is_cursor = cursor == Some(ix)
             && (!(is_selected && self.search_selected_count() <= 1) || style.ring_on_single());
         let check = self
@@ -1647,11 +1666,11 @@ impl Explorer {
             .child(
                 self.name_block(ix)
                     .children(check)
-                    .child(decor.visual(
+                    .child(Self::blowup_icon(
+                        decor.visual(entry, theme::icon(), theme::icon(), self.measured.ui_scale),
+                        ix,
                         entry,
-                        theme::icon(),
-                        theme::icon(),
-                        self.measured.ui_scale,
+                        cx,
                     ))
                     .child(
                         div()
@@ -1672,7 +1691,10 @@ impl Explorer {
                                     .min_w_0()
                                     .truncate()
                                     .when(style.name.middle && decor.can_shorten_middle(), |d| d.text_ellipsis_middle())
-                                    .child(decor.list_name(entry, style)),
+                                    .child(decor.list_name(entry, style))
+                                    .when_some(self.name_selection(is_selected, is_cursor, focused), |d, selection| {
+                                        selection.paint(entry, d)
+                                    }),
                             )
                             .children(hit.snippet.clone().map(|line| {
                                 div()
@@ -1872,25 +1894,8 @@ impl Explorer {
             .flex_1()
             .min_h_0()
             .pb(theme::s_8())
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                    window.focus(&this.list_focus, cx);
-                    // Double click on empty space goes up (setting, off by default); presses on
-                    // items are handled by the row.
-                    let up = this.press.twice_on_empty(is_double_click(e.click_count))
-                        && crate::settings::SettingsStore::global(cx)
-                            .read(cx)
-                            .settings
-                            .double_click_up;
-                    if up {
-                        this.marquee = None;
-                        this.go_up(&GoUp, window, cx);
-                        return;
-                    }
-                    this.on_list_left_down(e, cx);
-                }),
-            )
+            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_list_left_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_list_middle_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_list_right_down))
             // Not among search results, as in File Explorer: they come from many folders, and a
             // drop on one went to the folder that was searched.

@@ -28,10 +28,19 @@ impl TypeAhead {
         entries: &[Entry],
         current: Option<usize>,
     ) -> Option<usize> {
-        if self
-            .last_input
-            .is_none_or(|t| now.duration_since(t) > TYPEAHEAD_TIMEOUT)
-        {
+        self.input_with_timeout(text, now, entries, current, TYPEAHEAD_TIMEOUT)
+    }
+
+    /// As [`Self::input`], with a user-chosen pause before a new prefix starts.
+    pub fn input_with_timeout(
+        &mut self,
+        text: &str,
+        now: Instant,
+        entries: &[Entry],
+        current: Option<usize>,
+        timeout: Duration,
+    ) -> Option<usize> {
+        if !self.is_typing_with_timeout(now, timeout) {
             self.buffer.clear();
             self.spelled.clear();
         }
@@ -98,10 +107,15 @@ impl TypeAhead {
     /// A type-ahead is in progress (last key still within the timeout), so space is part of
     /// the name rather than quick preview.
     pub fn is_typing(&self, now: Instant) -> bool {
+        self.is_typing_with_timeout(now, TYPEAHEAD_TIMEOUT)
+    }
+
+    /// Whether another key now would continue the prefix with this timeout.
+    pub fn is_typing_with_timeout(&self, now: Instant, timeout: Duration) -> bool {
         !self.buffer.is_empty()
             && self
                 .last_input
-                .is_some_and(|t| now.duration_since(t) <= TYPEAHEAD_TIMEOUT)
+                .is_some_and(|t| now.duration_since(t) <= timeout)
     }
 
     /// Forgets the typed prefix (e.g. after navigating).
@@ -150,6 +164,29 @@ mod tests {
         // Starts over after the timeout.
         let later = now + Duration::from_secs(2);
         assert_eq!(t.input("C", later, &e, Some(1)), Some(3));
+    }
+
+    #[test]
+    fn custom_timeout_agrees_with_space_and_prefix_matching() {
+        let e = list(&["alpha", "bravo", "raven"]);
+        let mut t = TypeAhead::default();
+        let now = Instant::now();
+        for timeout in [Duration::from_millis(200), Duration::from_secs(3)] {
+            let end = now + timeout;
+            t.reset();
+            assert_eq!(t.input_with_timeout("b", now, &e, None, timeout), Some(1));
+            assert!(t.is_typing_with_timeout(end, timeout));
+            assert_eq!(
+                t.input_with_timeout("r", end, &e, Some(1), timeout),
+                Some(1)
+            );
+            let after = end + timeout + Duration::from_millis(1);
+            assert!(!t.is_typing_with_timeout(after, timeout));
+            assert_eq!(
+                t.input_with_timeout("r", after, &e, Some(1), timeout),
+                Some(2)
+            );
+        }
     }
 
     fn type_all(

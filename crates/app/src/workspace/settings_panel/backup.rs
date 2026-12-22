@@ -116,7 +116,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_settings(&super::OpenSettings, window, cx);
+        self.settings_tab(window, cx);
         let panel = self.pages.settings.as_ref().map(|page| {
             page.panel.update(cx, |panel, cx| {
                 panel.category = super::GENERAL;

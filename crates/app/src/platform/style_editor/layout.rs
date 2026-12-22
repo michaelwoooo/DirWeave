@@ -7,7 +7,7 @@ const STATIC_NO_PREFIX: WINDOW_STYLE = WINDOW_STYLE(0x80);
 const SAMPLE: usize = 35;
 
 impl Editor {
-    fn item(
+    pub(super) fn item(
         &self,
         id: usize,
         class: PCWSTR,
@@ -20,7 +20,7 @@ impl Editor {
         place(h, r.map(|n| self.px(n)));
         h
     }
-    fn label(&self, key: &'static str, r: Rect, weight: usize) {
+    pub(super) fn label(&self, key: &'static str, r: Rect, weight: usize) {
         let label = self.tr(key).replace("\\n", "\r\n");
         self.item(
             0,
@@ -31,7 +31,7 @@ impl Editor {
             self.fonts[weight].0,
         );
     }
-    fn button(&self, id: usize, key: &'static str, r: Rect) {
+    pub(super) fn button(&self, id: usize, key: &'static str, r: Rect) {
         self.item(
             id,
             w!("BUTTON"),
@@ -41,7 +41,7 @@ impl Editor {
             self.fonts[0].0,
         );
     }
-    fn check(&mut self, key: &'static str, default: bool, x: i32, y: i32, width: i32) {
+    pub(super) fn check(&mut self, key: &'static str, default: bool, x: i32, y: i32, width: i32) {
         let h = self.item(
             FIELD + self.fields.len(),
             w!("BUTTON"),
@@ -64,7 +64,15 @@ impl Editor {
             h,
         });
     }
-    fn combo(&self, id: usize, items: &str, index: usize, x: i32, y: i32, width: i32) -> HWND {
+    pub(super) fn combo(
+        &self,
+        id: usize,
+        items: &str,
+        index: usize,
+        x: i32,
+        y: i32,
+        width: i32,
+    ) -> HWND {
         let h = self.item(
             id,
             w!("COMBOBOX"),
@@ -89,7 +97,7 @@ impl Editor {
             self.fonts[0].0,
         )
     }
-    fn field(&mut self, key: &'static str, default: &str, kind: Kind, r: Rect) -> HWND {
+    pub(super) fn field(&mut self, key: &'static str, default: &str, kind: Kind, r: Rect) -> HWND {
         let (align, limit) = match kind {
             Kind::Number(..) => (ES_RIGHT | ES_NUMBER, 10),
             Kind::Size => (ES_CENTER, 6),
@@ -221,7 +229,8 @@ impl Editor {
             2 => self.styles(),
             3 => self.filters(),
             4 => self.fonts(),
-            _ => self.templates(),
+            5 => self.templates(),
+            _ => self.form(),
         }
     }
     fn colors(&mut self) -> i32 {

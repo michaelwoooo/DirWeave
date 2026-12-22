@@ -252,6 +252,9 @@ fn confirm_key_up<T: 'static>(
 
 /// Operation to run on confirm.
 pub(crate) enum ConfirmAction {
+    /// History ids, not operations: cancel leaves history alone and expired ids do nothing.
+    Undo(u64),
+    Redo(u64),
     /// File operation (delete, rename); `follow` decides the selection afterwards
     Op(FileOp, OpFollowUp),
     /// Recycle `recycle` and permanently delete `purge`, which are where there is no Recycle
@@ -270,7 +273,10 @@ pub(crate) enum ConfirmAction {
     Elevate(Box<AdminDialog>),
     /// Let the location of the remote file `path` send it on to `server` from now on, without
     /// the sign-in, and open it again (#381, #1404).
-    Redirect { path: PathBuf, server: String },
+    Redirect {
+        path: PathBuf,
+        server: String,
+    },
     /// Delete items that don't fit the Recycle Bin permanently, and recycle the rest; the delete
     /// waits for the answer, with nothing moved (#1132).
     Bin(Box<bin_ask::Ask>),
@@ -300,7 +306,9 @@ impl ConfirmAction {
     fn cancel_label(&self) -> SharedString {
         match self {
             Self::DropProperties(_) => t!("conflict.skip"),
-            Self::Op(..)
+            Self::Undo(_)
+            | Self::Redo(_)
+            | Self::Op(..)
             | Self::NoBin { .. }
             | Self::Elevate(_)
             | Self::Redirect { .. }
@@ -770,6 +778,8 @@ impl Explorer {
         };
         window.focus(&self.list_focus, cx);
         match confirm.action {
+            ConfirmAction::Undo(id) => self.undo_by_id(Some(id), cx),
+            ConfirmAction::Redo(id) => self.redo_by_id(Some(id), cx),
             ConfirmAction::Op(op, follow) => self.run_op(op, follow, cx),
             ConfirmAction::NoBin {
                 recycle,
@@ -851,7 +861,9 @@ impl Explorer {
                     ask.answer(BinAnswer::Cancel);
                     None
                 }
-                ConfirmAction::Op(..)
+                ConfirmAction::Undo(_)
+                | ConfirmAction::Redo(_)
+                | ConfirmAction::Op(..)
                 | ConfirmAction::NoBin { .. }
                 | ConfirmAction::Elevate(_)
                 | ConfirmAction::Redirect { .. } => None,

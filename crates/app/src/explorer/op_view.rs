@@ -929,8 +929,8 @@ fn undo_button(ix: usize, row: u64, undo: u64, cx: &mut Context<Explorer>) -> An
         ("op-center-undo", usize::try_from(row).unwrap_or(0)),
         t!("toast.undo").into_owned(),
         true,
-        cx.listener(move |this, _: &ClickEvent, _, cx| {
-            this.undo_op(undo, cx);
+        cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.undo_op(Some(undo), window, cx);
         }),
     )
     .debug_selector(move || format!("op-center-action-{ix}"))
@@ -944,8 +944,8 @@ fn redo_button(ix: usize, row: u64, redo: u64, cx: &mut Context<Explorer>) -> An
         ("op-center-redo", usize::try_from(row).unwrap_or(0)),
         t!("toast.redo").into_owned(),
         true,
-        cx.listener(move |this, _: &ClickEvent, _, cx| {
-            this.redo_op(redo, cx);
+        cx.listener(move |this, _: &ClickEvent, window, cx| {
+            this.redo_op(Some(redo), window, cx);
         }),
     )
     .debug_selector(move || format!("op-center-action-{ix}"))

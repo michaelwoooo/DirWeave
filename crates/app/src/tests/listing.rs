@@ -383,6 +383,40 @@ fn watcher_changes_update_list_incrementally(cx: &mut TestAppContext) {
     );
 }
 
+#[gpui::test]
+fn auto_refresh_catches_up_when_resumed(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    let path = Path::new(r"C:\paused");
+    fs.insert_dir(path, vec![file("a.txt", 1)]);
+    let (view, cx) = setup(cx, Arc::clone(&fs), Arc::default(), r"C:\paused");
+    wait_until(cx, &view, "load", loaded(r"C:\paused"));
+    list_settings(cx, |s| {
+        Arc::make_mut(&mut s.xy_style)
+            .values
+            .insert("auto_refresh".into(), "0".into());
+    });
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while fs.watcher_count(path) == 0 {
+        assert!(Instant::now() < deadline, "watcher did not start");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = fs.read_dir_calls();
+    fs.add_file(path, "b.txt", 1);
+    fs.emit_changed(path, &["b.txt"]);
+    fs.emit(path, &arke_core::fs::WatchEvent::Rescan);
+    let until = Instant::now() + Duration::from_millis(350);
+    while Instant::now() < until {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    view.update(cx, |v, _| assert_eq!(names(v), ["a.txt"]));
+    assert_eq!(fs.read_dir_calls(), before);
+    list_settings(cx, |s| {
+        Arc::make_mut(&mut s.xy_style).values.remove("auto_refresh");
+    });
+    wait_until(cx, &view, "resume", |v| names(v) == ["a.txt", "b.txt"]);
+}
+
 /// A watcher that lost changes (its buffer overflowed while thousands of files arrived) makes the
 /// folder list again, and the new listing is watched too.
 #[gpui::test]
@@ -1396,6 +1430,12 @@ fn classic_numbers_follow_visible_items_and_keep_column_hits(cx: &mut TestAppCon
     cx.simulate_click(first.center(), Modifiers::none());
     cx.run_until_parked();
     assert_eq!(view.update(cx, |v, _| selected_names(v)), ["apple.txt"]);
+    let selected = cx.debug_bounds("name-selection:apple.txt").unwrap();
+    let name = cx.debug_bounds("name:apple.txt").unwrap();
+    assert!(selected.left() > first.right());
+    assert!(selected.left() < name.left() && selected.right() > name.right());
+    assert!(selected.right() < divider.left());
+    assert!(cx.debug_bounds("name-selection:avocado.txt").is_none());
     let check = cx.debug_bounds("item-check-1").unwrap();
     assert!(first.right() < check.left());
     cx.simulate_click(check.center(), Modifiers::none());
@@ -1472,10 +1512,20 @@ fn classic_modified_colors_only_recent_names_and_keeps_type_fallback(cx: &mut Te
     assert_eq!(background.size.height, name.size.height);
     assert!(background.right() < cx.debug_bounds("details-header-extension").unwrap().left());
     cx.simulate_click(name.center(), gpui::Modifiers::none());
-    assert!(!frame(cx)["tool.EXE"].contains("classic background"));
+    assert!(frame(cx)["tool.EXE"].contains("classic background"));
+    let selection = cx.debug_bounds("name-selection:tool.EXE").unwrap();
+    let age = cx.debug_bounds("name-background:tool.EXE").unwrap();
+    let selected_name = cx.debug_bounds("name:tool.EXE").unwrap();
+    assert_eq!(selected_name.left(), name.left());
+    assert_eq!(selected_name.right(), name.right());
+    assert_eq!(selection.left(), age.left());
+    assert_eq!(selection.size.height, age.size.height);
+    assert!((selection.right() - name.right() - crate::theme::scaled_px(4.)).abs() < gpui::px(1.));
+    assert!(selection.right() < age.right());
     cx.simulate_keystrokes("f2");
     cx.run_until_parked();
     assert!(cx.debug_bounds("rename-box").is_some());
+    assert!(cx.debug_bounds("name-selection:tool.EXE").is_none());
     cx.simulate_keystrokes("escape");
     cx.dispatch_action(FocusFilter);
     cx.simulate_input("docs");

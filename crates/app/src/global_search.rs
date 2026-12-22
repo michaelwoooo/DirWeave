@@ -404,6 +404,15 @@ impl GlobalSearch {
         self.start_local(self.index_plugin, cx);
     }
 
+    #[cfg(windows)]
+    pub(crate) fn retry_index_plugin(&self) {
+        if self.index_plugin.is_some()
+            && let Some(service) = &self.service
+        {
+            let _ = service.changes.send(LocalChange::Rediscover);
+        }
+    }
+
     pub(crate) fn provider_name(&self) -> Option<&'static str> {
         self.service.as_ref()?.fast.as_ref().map(|s| s.name())
     }

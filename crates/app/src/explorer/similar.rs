@@ -308,6 +308,16 @@ impl Explorer {
         stops
     }
 
+    /// The last stop for Down/Page Down may be the extra row, not the last hit.
+    pub(super) fn at_list_end(&self, window: &Window) -> bool {
+        if let Some((at, SimilarRow::Closed | SimilarRow::Open)) = self.similar_row()
+            && (at == self.list_len() || self.similar_is_apart())
+        {
+            return self.similar_focused();
+        }
+        self.current_cursor() == Some(self.target(Step::Last, window))
+    }
+
     /// A cursor key in a list that has "Similar results" to stop on: moves by list rows, the row
     /// included. Returns `false` (nothing done) without such a row, or where the folder's own
     /// list has no stop on the way, so the key moves by items as before.
@@ -565,6 +575,7 @@ impl Explorer {
             .flex()
             .items_center()
             .gap(theme::s_8())
+            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _: &MouseDownEvent, _, _| {

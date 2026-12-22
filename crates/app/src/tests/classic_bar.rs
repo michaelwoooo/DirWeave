@@ -324,6 +324,57 @@ fn keyboard_menu_runs_a_list_command_and_rows_follow_layout_settings(cx: &mut Te
 }
 
 #[gpui::test]
+fn classic_plugins_follow_tools_and_search_requires_a_live_provider(cx: &mut TestAppContext) {
+    let (_ws, cx) = open(cx);
+    screen::connect(cx);
+    change(cx, |s| {
+        s.search_everything = true;
+        s.global_search = false;
+    });
+    let rows = |cx: &mut VisualTestContext| {
+        screen::Screen::read(cx)
+            .with_role("Menu")
+            .flat_map(|menu| menu.descendants())
+            .filter(|node| node.role() == "MenuItem")
+            .map(|node| node.label().to_owned())
+            .collect::<Vec<_>>()
+    };
+    cx.simulate_keystrokes("alt-f right right right right right");
+    let tools = rows(cx);
+    assert!(tools.contains(&t!("cmd.open_settings").into_owned()));
+    assert!(!tools.contains(&t!("plugins.manager").into_owned()));
+    cx.simulate_keystrokes("right");
+    assert_eq!(
+        rows(cx),
+        [
+            t!("plugins.manager"),
+            t!("plugins.compare_selected"),
+            t!("plugins.compare_folders"),
+            t!("plugins.choose_compare"),
+            t!("plugins.everything_search"),
+            t!("plugins.refresh"),
+            t!("plugins.add"),
+        ]
+        .map(std::borrow::Cow::into_owned)
+    );
+    // In a test window there is no native manager. Neither a disabled global index nor
+    // an enabled index without an Everything provider should enter computer search.
+    for enabled in [false, true] {
+        if enabled {
+            click_drawn(cx, "classic-tool-go_back");
+            change(cx, |s| s.global_search = true);
+            click_drawn(cx, "classic-tool-Drop(Plugins)");
+        }
+        cx.simulate_keystrokes("end up up enter");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("plugins-master").is_some());
+        assert_eq!(settings(cx).global_search, enabled);
+        assert!(settings(cx).search_everything);
+    }
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[gpui::test]
 fn classic_plugin_compare_uses_physical_order_and_respects_disabling(cx: &mut TestAppContext) {
     use crate::plugins::Problem;
     let (ws, cx) = open(cx);

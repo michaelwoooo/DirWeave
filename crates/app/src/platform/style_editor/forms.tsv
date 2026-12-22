@@ -1,0 +1,251 @@
+tree_list	树和列表	Tree and List	page
+tree_options	目录树	Tree	heading
+cfg_sidebar_follow	浏览时展开到当前文件夹	Expand tree nodes on browse	check
+cfg_sidebar_peek	收起侧栏后，鼠标移到边缘时显示	Peek at the collapsed sidebar on hover	check
+cfg_recycle_pinned	在侧栏固定回收站	Pin the Recycle Bin to the sidebar	check
+list_options	列表	List	heading
+auto_select_first	自动选择第一项	Auto-select first item	off
+wrap_list	循环浏览列表	Wrap around the list	off
+cfg_folder_sizes	显示文件夹大小	Show folder sizes	check
+cfg_details_tree	在详细信息列表中展开子文件夹	Expand subfolders in Details view	check
+cfg_show_checkboxes	显示选择复选框	Show selection checkboxes	check
+cfg_default_view	默认视图	Default view	choice	详细信息|列表|图标|分栏|照片	Details|List|Icons|Columns|Photos
+visible_items	树和列表中的项目	Items in Tree and List	heading
+cfg_show_hidden	显示隐藏的文件和文件夹	Show hidden files and folders	check
+cfg_hide_dotfiles	隐藏以点开头的文件	Hide dotfiles	check
+cfg_show_protected	显示受保护的操作系统文件	Show protected operating system files	check
+cfg_show_extensions	名称中显示文件扩展名	Show filename extensions	check
+cfg_classic_numbers	显示行号	Show row numbers	check
+cfg_classic_dividers	显示列分隔线	Show column dividers	check
+cfg_full_dates	显示完整日期和时间	Show full dates and times	check
+more_sidebar	侧栏、主页和常用位置…	Sidebar, Home and places…	SidebarHome
+sort_rename	排序和重命名	Sort and Rename	page
+sort_title	排序	Sort	heading
+cfg_sort_by	默认排序列	Default sort column	choice	名称|修改日期|大小|类型|创建日期|扩展名|属性|尺寸|时长	Name|Modified|Size|Type|Created|Extension|Attributes|Dimensions|Length
+cfg_sort_descending	默认降序排列	Sort descending by default	check
+cfg_folders	文件夹排序	Folder order	choice	文件夹和文件分开排列|文件夹始终在前|文件夹和文件混合排列	Sort folders apart|Keep folders on top|Mix folders and files
+sort_keep_current	排序后保持当前项目可见	Keep current item in view after sorting	on
+sort_scroll_top	重新排序后滚动到顶部	Scroll to top after resorting	off
+cfg_remember_folder_views	记住各文件夹的排序、列和视图	Remember sort order, columns and view per folder	check
+group_options	分组	Grouping	heading
+cfg_group_rows	默认分组显示项目	Group items by default	check
+cfg_group_by	分组依据	Group by	choice	跟随排序列|名称|修改日期|大小|类型|创建日期|扩展名|属性|尺寸|时长	Sort column|Name|Modified|Size|Type|Created|Extension|Attributes|Dimensions|Length
+cfg_group_folders_own	文件夹单独成组	Group folders separately	check
+rename_title	重命名	Rename	heading
+rename_stem	初始选择不包含扩展名	Exclude file extension from initial selection	on
+rename_hide_ext	在重命名编辑框中隐藏扩展名	Hide extensions in the rename box	off
+cfg_warn_extension_change	更改扩展名前警告	Warn before changing extensions	check
+rename_tip	按 F2 开始重命名；按 Tab 或 Shift+Tab 连续重命名。	Press F2 to rename; use Tab or Shift+Tab for serial renaming.	note
+more_browse	管理已保存的文件夹视图…	Manage saved folder views…	Browsing
+refresh_history	刷新、图标、历史记录	Refresh, Icons, History	page
+refresh_title	刷新	Refresh	heading
+auto_refresh	文件夹变化时自动刷新列表	Auto-refresh the list on folder changes	on
+refresh_tip	关闭后，按 F5 手动刷新当前列表。再次开启时会自动补齐变化。	With auto-refresh off, press F5 to refresh. Re-enabling it reloads the current folder.	note
+icon_options	图标	Icons	heading
+cfg_show_thumbnails	使用缩略图显示支持的文件	Show thumbnails for supported files	check
+cfg_network_thumbnails	加载网络位置的缩略图	Load thumbnails in network locations	check
+history_title	历史记录	History	heading
+cfg_nav_scope	后退和前进	Back and forward	choice	按访问顺序跨标签页|仅限当前标签页	Across tabs in visit order|Within the current tab
+cfg_remember_folders	记住最近访问的文件夹	Remember recent folders	check
+cfg_remember_commands	记住最近使用的命令	Remember recent commands	check
+cfg_home_recent_files	主页显示最近文件	Show recent files on Home	check
+cfg_search_history	记住搜索历史记录	Remember search history	check
+menus_mouse	菜单、鼠标、易用性	Menus, Mouse, Usability	page
+menu_options	菜单	Menus	heading
+cfg_classic_menu	显示菜单栏	Show menu bar	check
+cfg_classic_toolbar	显示命令栏	Show toolbar	check
+cfg_expand_more_options	默认展开更多右键菜单选项	Expand more context menu options by default	check
+more_menu	自定义右键菜单顺序…	Customize context menu order…	ContextMenu
+mouse_options	鼠标	Mouse	heading
+cfg_single_click	单击打开项目	Single-click to open an item	check
+cfg_point_to_select	单击打开时，指向即选择	Point to select when single-click is enabled	check
+cfg_double_click_up	双击列表空白处返回上一级	Double-click empty list space to go up	check
+cfg_swipe_nav	使用滑动手势后退和前进	Swipe to go back and forward	check
+more_keys	自定义键盘快捷键…	Customize keyboard shortcuts…	Shortcuts
+event_actions	自定义事件操作	Custom Event Actions	page
+events_list	文件列表	File list	heading
+cea_double_blank	双击空白区域	Double-click whitespace	choice	默认（遵循鼠标设置）|无操作|向上一级|后退|前进|刷新|滚动到顶部|全选	Default (mouse settings)|No action|Up|Back|Forward|Refresh|Scroll to top|Select all
+cea_middle_blank	中键单击空白区域	Middle-click whitespace	choice	默认|无操作|向上一级|后退|前进|刷新|滚动到顶部|全选	Default|No action|Up|Back|Forward|Refresh|Scroll to top|Select all
+cea_middle_item	中键单击项目	Middle-click item	choice	默认（后台标签页）|无操作|在前台标签页打开文件夹|仅选中此项|切换选中状态|复制项目路径	Default (background tab)|No action|Open folder in foreground tab|Select only this item|Toggle selection|Copy item path
+events_tip	选择“默认”保留原来的行为。自定义事件只调用内置操作，不执行脚本。	Default preserves the original behavior. Event actions are built-in commands, not scripts.	note
+safety_network	安全措施、网络	Safety Belts, Network	page
+safety_group	安全措施	Safety Belts	heading
+cfg_confirm_recycle	移至回收站前确认	Confirm moving items to the Recycle Bin	check
+cfg_warn_extension_change	更改扩展名前警告	Warn before changing extensions	check
+cfg_verify_copies	复制后校验文件	Verify files after copying	check
+network_group	网络	Network	heading
+cfg_search_network_auto	全局搜索自动包含映射的网络驱动器	Automatically include mapped drives in whole-PC search	check
+cfg_network_thumbnails	加载网络位置的缩略图	Load thumbnails in network locations	check
+more_net	管理索引范围和网络位置…	Manage indexed drives and network locations…	Search
+controls_more	控件和更多	Controls & More	page
+controls_title	界面	Interface	heading
+cfg_layout	布局方案	Layout profile	choice	经典|现代|自定义	Classic|Modern|Custom
+cfg_theme	主题	Theme	choice	跟随系统|浅色|深色	Follow system|Light|Dark
+cfg_dark_shade	深色样式	Dark shade	choice	黑色|深灰色	Black|Gray
+cfg_material	窗口材质（Windows 11）	Window material (Windows 11)	choice	云母|云母变体|亚克力|纯色	Mica|Mica Alt|Acrylic|Solid
+cfg_ui_scale	界面缩放	Interface scale	choice	80%|90%|100%|110%|125%|150%	80%|90%|100%|110%|125%|150%
+cfg_density	列表密度	List density	choice	紧凑|标准|宽松	Compact|Standard|Comfortable
+cfg_status_chip	显示状态信息	Show status information	check
+address_select_all	鼠标首次单击地址栏时全选路径	Select the entire path on the first mouse click	on
+cfg_copy_path_style	复制路径格式	Copy path as	choice	带引号的路径|普通路径|正斜杠路径	Quoted path|Plain path|Forward slashes
+frame_settings	颜色和背景	Color and background	heading
+cfg_accent	强调色	Accent	paint	默认|Windows 系统色	Default|Windows accent
+cfg_tint	窗口底色	Window tint	paint	无|跟随强调色|跟随文件列表|纯白	None|Accent|File list|White
+cfg_background_image	背景图片	Background image	image
+cfg_background_opacity	背景图片不透明度 (%)	Background opacity (%)	20:0:100
+more_layout	编辑布局…	Edit layout…	Layout
+startup_exit	启动和退出	Startup & Exit	page
+startup_group	启动	Startup	heading
+cfg_language	界面语言	Language	language	跟随系统	System default
+cfg_start_location	启动位置	Startup location	choice	用户文件夹|上次访问的文件夹|恢复上次会话|主页	User folder|Last folder|Restore last session|Home
+cfg_single_window	使用单窗口模式	Use a single window	check
+cfg_autostart	登录 Windows 后在后台启动（仅安装版）	Start in the background at sign-in (installed only)	check
+cfg_tray_icon	在通知区域显示图标	Show the notification area icon	check
+cfg_keep_running	关闭最后一个窗口后留在后台	Keep running after the last window closes	check
+update_section	更新和保存	Updates and settings	heading
+cfg_update_auto	自动检查、下载并在退出时应用正式版更新	Check and download stable updates and apply on exit	check
+cfg_whats_new_auto	更新后显示新版变化	Show what's new after updating	check
+more_backup	备份、导入和重置设置…	Backup, import and reset…	General
+more_update	检查更新、版本和许可信息…	Check for updates, version and license…	About
+tags_page	标签	Tags	page
+tags_title	文件标签	File tags	heading
+show_tags	在文件列表名称旁显示标签	Show tags next to filenames	on
+tag_note	先在文件列表选择项目，再打开配置。标签保存在本机，按路径关联，不修改文件。清空标签可移除所选项目的标签。	Select items before opening Configuration. Tags are local, path-based and never change files. Clear the field to remove their tags.	note
+cfg_tag	所选项目的标签	Tag for selected items	text
+custom_columns	自定义列	Custom Columns	page
+columns_title	详细信息视图中的列	Columns in Details view	heading
+cfg_show_size	大小	Size	check
+cfg_show_type	类型	Type	check
+cfg_show_modified	修改日期	Modified	check
+cfg_show_created	创建日期	Created	check
+cfg_show_extension	扩展名	Extension	check
+cfg_show_attributes	属性	Attributes	check
+cfg_show_link_target	链接目标	Link target	check
+cfg_show_dimensions	尺寸	Dimensions	check
+cfg_show_length	时长	Duration	check
+columns_tip	在文件列表中拖动列标题调整顺序，拖动分隔线调整列宽。名称列中的扩展名可单独控制。	Drag column headers to reorder and dividers to resize. Filename extensions are independent of the Extension column.	note
+cfg_show_extensions	名称中显示文件扩展名	Show filename extensions	check
+width_group	列宽（像素，0 = 自动）	Column widths (pixels, 0 = auto)	heading
+cfg_width_Name	名称	Name	0:0:4096
+cfg_width_Size	大小	Size	0:0:4096
+cfg_width_Type	类型	Type	0:0:4096
+cfg_width_Modified	修改日期	Modified	0:0:4096
+cfg_width_Created	创建日期	Created	0:0:4096
+cfg_width_Extension	扩展名	Extension	0:0:4096
+cfg_width_Attributes	属性	Attributes	0:0:4096
+cfg_width_LinkTarget	链接目标	Link target	0:0:4096
+cfg_width_Dimensions	尺寸	Dimensions	0:0:4096
+cfg_width_Length	时长	Duration	0:0:4096
+info_hover	文件信息提示和悬浮预览	File Info Tips & Hover Box	page
+hover_options	悬浮预览	Hover Box	heading
+cfg_classic_hover	鼠标悬停时预览文件	Preview files on hover	check
+hover_delay_ms	悬停延迟（毫秒）	Delay (milliseconds)	500:0:5000
+hover_images	图片	Images	on
+hover_text	文本	Text	on
+hover_pdf	PDF	PDF	on
+hover_blacklist	悬浮预览黑名单	Hover blacklist	text
+hover_hint	可用 * 和 ?，多个名称或路径用分号分隔。例如：*.log;*.tmp。按 Esc 关闭悬浮预览。	Use * and ? and separate filenames or paths with semicolons, e.g. *.log;*.tmp. Esc dismisses the preview.	note
+report_data	报告和数据	Report & Data	page
+report_title	当前文件列表报告	Current file list report	heading
+report_separator	字段分隔符	Field separator	choice	逗号|制表符|分号	Comma|Tab|Semicolon
+report_header	包含列标题	Include column headings	on
+report_paths	使用完整路径	Use full paths	off
+report_copy	将当前列表复制为表格…	Copy current listing as a table…	Report
+size_section	大小和日期	Size and date	heading
+cfg_decimal_sizes	使用十进制大小单位	Use decimal size units	check
+cfg_kb_sizes	以 KB 显示大小	Show sizes in KB	check
+cfg_full_dates	显示完整日期和时间	Show full dates and times	check
+file_ops	文件操作	File Operations	page
+copy_group	复制和移动	Copy and move	heading
+cfg_drag_default	默认拖放操作	Default drag action	choice	同盘移动、跨盘复制|始终复制	Move on same drive, copy across drives|Always copy
+cfg_fast_copy	快速复制	Fast copy	check
+cfg_queue_same_drive	同一驱动器上的操作排队	Queue operations on the same drive	check
+cfg_verify_copies	复制后校验文件	Verify files after copying	check
+recycle_group	删除	Delete	heading
+cfg_fast_recycle	快速移至回收站	Fast recycle	check
+cfg_confirm_recycle	移至回收站前确认	Confirm moving items to the Recycle Bin	check
+more_fileops	文件操作详细选项…	More file operation options…	FileOps
+more_external	外部复制和预览程序…	External copy and preview programs…	Integration
+undo_log	撤销和操作日志	Undo & Action Log	page
+undo_title	操作历史记录	Action history	heading
+undo_enabled	启用文件操作的撤销和重做	Enable undo and redo for file operations	on
+undo_limit	最多记录的操作数	Maximum number of actions	30:1:256
+undo_item_limit	每次操作的项目上限（0 = 不限）	Item limit per action (0 = unlimited)	0:0:1000000
+undo_prompt	撤销前确认	Confirm undo	choice	从不|始终|操作已超过 10 分钟	Never|Always|If older than ten minutes
+undo_prompt_delete	撤销涉及删除时确认	Confirm undo involving removal	off
+undo_tip	历史记录只保留在内存中。停用会清空撤销和重做记录，缩小上限会丢弃最旧的操作。	History is in memory only. Turning it off clears both stacks. Lower limits discard older actions.	note
+find_files	查找文件和分支视图	Find Files & Branch View	page
+find_title	查找文件	Find Files	heading
+cfg_search_default	默认搜索范围	Default search scope	choice	当前文件夹|包括子文件夹|整台电脑	Current folder|Include subfolders|Whole PC
+cfg_global_search	启用全局搜索	Enable whole-PC search	check
+cfg_search_everything	优先使用本机 Everything 索引	Prefer the local Everything index	check
+cfg_search_skip_build_dirs	跳过构建和包缓存目录	Skip build and package cache folders	check
+cfg_search_history	记住搜索历史记录	Remember search history	check
+more_index	索引状态、重建和排除项…	Index status, rebuild and exclusions…	Search
+branch_group	分支视图	Branch view	heading
+cfg_details_tree	在详细信息列表中展开子文件夹	Expand subfolders in Details view	check
+filter_type	过滤器和键入查找	Filters & Type Ahead Find	page
+type_title	键入查找	Type Ahead Find	heading
+type_ahead	在文件列表中键入时查找匹配项	Find matching items as you type in the file list	on
+type_ahead_ms	连续键入超时（毫秒）	Typing timeout (milliseconds)	1000:100:5000
+filter_tip	按 Ctrl+J 快速筛选当前列表，Ctrl+F 展开查找栏。颜色过滤规则位于“颜色和风格”中。	Ctrl+J filters the list. Ctrl+F opens Find. Color rules are under Colors and Styles.	note
+preview_page	预览	Preview	page
+preview_settings	预览窗格	Preview pane	heading
+cfg_preview_pane	显示预览窗格	Show the preview pane	check
+cfg_classic_hover	鼠标悬停时预览文件	Preview files on hover	check
+cfg_preview_info_hidden	隐藏预览下方的文件信息	Hide file details below the preview	check
+playback_title	音频和视频	Audio and video	heading
+cfg_video_muted	静音启动播放	Start playback muted	check
+cfg_video_volume	初始音量 (%)	Initial volume (%)	100:0:100
+preview_hint	空格键打开快速预览。鼠标悬停使用内置预览，外部预览程序只响应手动操作。	Space opens Quick Look. Hover uses the built-in viewer; external preview is manual.	note
+more_preview	设置外部预览程序…	Configure an external viewer…	Integration
+preview_formats	预览格式	Previewed Formats	page
+format_title	内置预览格式	Built-in preview formats	heading
+preview_images	图片	Images	on
+preview_text	文本和源代码	Text and source code	on
+preview_pdf	PDF	PDF	on
+preview_media	音频和视频	Audio and video	on
+thumbnails	缩略图	Thumbnails	page
+thumbnail_group	文件缩略图	File thumbnails	heading
+cfg_show_thumbnails	使用缩略图显示支持的文件	Show thumbnails for supported files	check
+cfg_network_thumbnails	加载网络位置的缩略图	Load thumbnails in network locations	check
+cfg_icon_size	默认图标和缩略图尺寸（48–256，步长 4）	Icon and thumbnail size (48–256, step 4)	88:48:256
+thumb_more	缩略图缓存和清理…	Thumbnail cache and cleanup…	Browsing
+mouse_zoom	按住鼠标放大	Mouse Down Blow Up	page
+zoom_group	图片	Images	heading
+mouse_blowup	按住鼠标左键临时放大图片，松开恢复	Hold the left mouse button to enlarge an image until release	off
+blowup_fit	大图缩小到适合窗口的尺寸	Shrink large images to fit the window	on
+tabs_page	标签页	Tabs	page
+tab_title	标签页	Tabs	heading
+cfg_tab_layout	标签位置	Tab position	choice	顶部|侧栏	Top|Sidebar
+cfg_tab_strip_place	顶部标签栏	Top tab strip	choice	独立一行|标题栏中	Own row|In title bar
+cfg_new_tab	新标签页	New tab	choice	转到文件夹|主页|当前文件夹	Go to folder|Home|Current folder
+cfg_last_tab	关闭最后一个标签页	Closing the last tab	choice	关闭窗口|显示主页	Close window|Show Home
+cfg_one_tab_per_folder	每个文件夹只打开一个标签页	One tab per folder	check
+cfg_double_click_closes_tab	双击关闭标签页	Double-click closes a tab	check
+more_tabs	标签页和窗口选项…	Tabs and windows…	TabsWindows
+dual_pane	双窗格	Dual Pane	page
+pane_options	左右窗格	Left and right panes	heading
+cfg_classic_tab_switch	在文件列表按 Tab 切换窗格	Tab switches panes in the file list	check
+cfg_classic_tone	活动窗格颜色	Active pane color	choice	左蓝右棕|铜色|蓝色|绿色|灰色	Blue left, brown right|Copper|Blue|Green|Gray
+cfg_compare_enabled	启用对比工具插件	Enable comparison tools	check
+pane_tip	F10 切换双窗格，Ctrl+Alt+D 用插件对比两侧。两个窗格的文字和背景可在“颜色”中分别设置。	F10 toggles dual pane. Ctrl+Alt+D compares both panes. Set each pane's text and background under Colors.	note
+more_compare	选择对比程序和管理插件…	Choose comparison tool and manage plugins…	Plugins
+shell_integration	外壳集成	Shell Integration	page
+shell_title	Windows 集成	Windows integration	heading
+cfg_open_folders_in_arke	使用 DirWeave 打开文件夹	Open folders in DirWeave	check
+cfg_win_e_opens_arke	使用 Win+E 打开 DirWeave	Use Win+E for DirWeave	check
+cfg_autostart	登录 Windows 后在后台启动（仅安装版）	Start in the background at sign-in (installed only)	check
+shell_note	以上功能仅限安装版，接管文件夹需要在后台运行。取消接管也会关闭 Win+E。	Installed edition only. Folder handling requires background mode. Turning it off also disables Win+E.	note
+more_shell	集成详情和外部程序…	Integration and external tools…	Integration
+features	功能	Features	page
+features_title	插件	Plugins	heading
+cfg_plugins_enabled	启用插件	Enable plugins	check
+cfg_search_everything	优先使用本机 Everything 索引	Prefer the local Everything index	check
+cfg_compare_enabled	启用对比工具插件	Enable comparison tools	check
+manager_open	插件管理器…	Plugin manager…	Plugins
+other_settings	其他设置	More settings	heading
+cfg_language	界面语言	Language	language	跟随系统	System default
+more_language	常规、语言和备份…	General, language and backups…	General
+more_shortcuts	键盘快捷键…	Keyboard shortcuts…	Shortcuts
+more_about	关于与更新…	About and updates…	About

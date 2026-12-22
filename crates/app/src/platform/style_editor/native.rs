@@ -21,6 +21,18 @@ pub(super) const SCROLL: u32 = WM_APP + 4;
 pub(super) const DPI: u32 = WM_APP + 5;
 pub(super) const CLASS: PCWSTR = w!("DirWeaveStyleEditor");
 
+pub(super) fn wake(owner: isize) {
+    // SAFETY: a pointer-free wakeup. The editor receives all results via its own channels.
+    unsafe {
+        let _ = PostMessageW(
+            Some(HWND(owner as *mut _)),
+            WM_NULL,
+            Default::default(),
+            Default::default(),
+        );
+    }
+}
+
 pub(super) fn scale(dpi: u32, n: i32) -> i32 {
     (n * dpi as i32 + 48) / 96
 }
@@ -38,12 +50,15 @@ fn instance() -> HINSTANCE {
     unsafe { GetModuleHandleW(None) }.unwrap_or_default().into()
 }
 
-pub(super) fn single_instance() -> Option<windows::core::Owned<windows::Win32::Foundation::HANDLE>>
-{
+pub(super) fn single_instance(
+    class: PCWSTR,
+    kind: &str,
+    activate: impl FnOnce(HWND),
+) -> Option<windows::core::Owned<windows::Win32::Foundation::HANDLE>> {
     use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
     use windows::Win32::System::Threading::CreateMutexW;
     let pid = std::process::id();
-    let name = wide(format!("Local\\DirWeave.StyleEditor.{pid}"));
+    let name = wide(format!("Local\\DirWeave.{kind}.{pid}"));
     // SAFETY: the named object lives exactly as long as the editor thread. No lock is
     // acquired or waited for; the kernel serializes create-vs-open for concurrent launches.
     unsafe {
@@ -54,7 +69,7 @@ pub(super) fn single_instance() -> Option<windows::core::Owned<windows::Win32::F
             return Some(instance);
         }
         let mut previous = None;
-        while let Ok(window) = FindWindowExW(None, previous, CLASS, PCWSTR::null()) {
+        while let Ok(window) = FindWindowExW(None, previous, class, PCWSTR::null()) {
             let mut owner = 0;
             GetWindowThreadProcessId(window, Some(&raw mut owner));
             if owner == pid {
@@ -62,6 +77,7 @@ pub(super) fn single_instance() -> Option<windows::core::Owned<windows::Win32::F
                     let _ = ShowWindowAsync(window, SW_RESTORE);
                 }
                 let _ = SetForegroundWindow(GetLastActivePopup(window));
+                activate(window);
                 break;
             }
             previous = Some(window);
@@ -70,21 +86,33 @@ pub(super) fn single_instance() -> Option<windows::core::Owned<windows::Win32::F
     }
 }
 
-pub(super) fn root(owner: HWND, title: &str) -> Option<HWND> {
+pub(super) fn root(owner: HWND, title: &str, class: PCWSTR, size: [i32; 2]) -> Option<HWND> {
     let inst = instance();
     let dpi = dpi_of(owner);
     // SAFETY: all class resources are system-owned or static. The work-area output and
     // UTF-16 title buffer remain live through their respective synchronous calls.
     unsafe {
-        let wc = WNDCLASSW {
+        let wc = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
             lpfnWndProc: Some(proc),
             hInstance: inst,
-            lpszClassName: CLASS,
+            hIcon: LoadIconW(Some(inst), PCWSTR(1 as *const u16)).unwrap_or_default(),
+            hIconSm: LoadImageW(
+                Some(inst),
+                PCWSTR(1 as *const u16),
+                IMAGE_ICON,
+                scale(dpi, 16),
+                scale(dpi, 16),
+                LR_SHARED,
+            )
+            .map(|image| HICON(image.0))
+            .unwrap_or_default(),
+            lpszClassName: class,
             hCursor: LoadCursorW(None, IDC_ARROW).ok()?,
             hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
             ..Default::default()
         };
-        RegisterClassW(&raw const wc);
+        RegisterClassExW(&raw const wc);
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
             ..Default::default()
@@ -98,11 +126,11 @@ pub(super) fn root(owner: HWND, title: &str) -> Option<HWND> {
             return None;
         }
         let m = info.rcWork;
-        let width = scale(dpi, 866).min(m.right - m.left);
-        let height = scale(dpi, 821).min(m.bottom - m.top);
+        let width = scale(dpi, size[0]).min(m.right - m.left);
+        let height = scale(dpi, size[1]).min(m.bottom - m.top);
         CreateWindowExW(
             WS_EX_CONTROLPARENT,
-            CLASS,
+            class,
             PCWSTR(wide(title).as_ptr()),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             m.left + (m.right - m.left - width) / 2,
@@ -377,9 +405,15 @@ fn draw(item: &DRAWITEMSTRUCT) {
         let mut label = label;
         label.pop();
         let dpi = dpi_of(h);
-        let old = SelectObject(dc, HGDIOBJ(send(h, WM_GETFONT, 0, 0) as *mut _));
         let nav = list && item.CtlID as usize == super::NAV;
-        let selected = item.itemState.0 & ODS_SELECTED.0 != 0;
+        let heading = nav && item.itemData != 0;
+        let font = if heading {
+            item.itemData as *mut _
+        } else {
+            send(h, WM_GETFONT, 0, 0) as *mut _
+        };
+        let old = SelectObject(dc, HGDIOBJ(font));
+        let selected = !heading && item.itemState.0 & ODS_SELECTED.0 != 0;
         let bits = if nav {
             if selected { 0xcce8ff } else { 0xffffff }
         } else {
@@ -418,7 +452,16 @@ fn draw(item: &DRAWITEMSTRUCT) {
             };
             FrameRect(dc, &raw const item.rcItem, GetSysColorBrush(border));
         }
-        rc.left += scale(dpi, if nav { 22 } else { 3 });
+        rc.left += scale(
+            dpi,
+            if heading {
+                8
+            } else if nav {
+                25
+            } else {
+                3
+            },
+        );
         rc.right -= scale(dpi, 3);
         let align = if list { DT_LEFT } else { DT_CENTER };
         let old_mode = SetBkMode(dc, TRANSPARENT);
@@ -432,7 +475,7 @@ fn draw(item: &DRAWITEMSTRUCT) {
         SetTextColor(dc, old_fg);
         SetBkMode(dc, BACKGROUND_MODE(old_mode as u32));
         SelectObject(dc, old);
-        if item.itemState.0 & ODS_FOCUS.0 != 0 {
+        if !nav && item.itemState.0 & ODS_FOCUS.0 != 0 {
             let _ = DrawFocusRect(dc, &raw const item.rcItem);
         }
     }
@@ -451,11 +494,27 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESU
                 draw(&*(l.0 as *const DRAWITEMSTRUCT));
                 return LRESULT(1);
             }
-            WM_CTLCOLORSTATIC if h == root && GetDlgCtrlID(HWND(l.0 as *mut _)) == 105 => {
-                let dc = HDC(w.0 as *mut _);
-                SetBkColor(dc, COLORREF(GetSysColor(COLOR_WINDOW)));
-                SetTextColor(dc, COLORREF(GetSysColor(COLOR_WINDOWTEXT)));
-                return LRESULT(GetSysColorBrush(COLOR_WINDOW).0 as isize);
+            WM_NOTIFY if w.0 == super::text_diff::LIST && l.0 != 0 => {
+                use windows::Win32::UI::Controls as ctl;
+                if (*(l.0 as *const ctl::NMHDR)).code == ctl::NM_CUSTOMDRAW {
+                    let draw = &mut *(l.0 as *mut ctl::NMLVCUSTOMDRAW);
+                    if draw.nmcd.dwDrawStage == ctl::CDDS_PREPAINT {
+                        return LRESULT(ctl::CDRF_NOTIFYITEMDRAW as isize);
+                    }
+                    if draw.nmcd.dwDrawStage == ctl::CDDS_ITEMPREPAINT
+                        && draw.nmcd.lItemlParam.0 != 0
+                        && GetSysColor(COLOR_WINDOW) == 0xffffff
+                        && GetSysColor(COLOR_WINDOWTEXT) == 0
+                    {
+                        draw.clrTextBk = bgr(draw.nmcd.lItemlParam.0 as u32);
+                    }
+                }
+            }
+            WM_NOTIFY if w.0 == super::manager::LIST && l.0 != 0 => {
+                let header = &*(l.0 as *const windows::Win32::UI::Controls::NMHDR);
+                if header.code == windows::Win32::UI::Controls::LVN_ITEMCHANGED {
+                    post(EVENT, w, LPARAM(0));
+                }
             }
             WM_COMMAND => post(EVENT, w, l),
             WM_CONTEXTMENU => post(RESET_COLOR, w, LPARAM(0)),

@@ -360,6 +360,7 @@ impl Bar {
         .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
             if let Some(bar) = &mut this.classic_bar
                 && std::mem::take(&mut bar.select_address_on_click)
+                && crate::xy_style::current().flag("address_select_all", true)
                 && bar.address.read(cx).focus_handle(cx).is_focused(window)
                 && bar.address.read(cx).selection().is_empty()
             {

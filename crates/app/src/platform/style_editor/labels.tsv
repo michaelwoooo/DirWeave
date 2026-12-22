@@ -1,4 +1,4 @@
-window	配置 - DirWeave · 颜色和风格	DirWeave · Colors and Styles
+window	配置 - DirWeave	Configuration - DirWeave
 category	颜色和风格	Colors and Styles
 colors	颜色	Colors
 highlights	高亮和暗色模式	Highlights & Dark Mode
@@ -7,7 +7,7 @@ filters	颜色过滤器	Color Filters
 fonts	字体	Fonts
 templates	模板	Templates
 help	帮助(&H)	&Help
-help_text	选择左侧页面，修改右侧选项。左键打开颜色选择器，右键恢复该色默认值。也可以粘贴 6 位 RGB 色号。\n\n「应用」保存更改并保留此窗口；「确定」保存并关闭；「取消」放弃尚未应用的更改。\n\n颜色过滤器按列表顺序匹配。最近 30 分钟优先于今天。按空格切换选中的规则，双击编辑。\n\n按 Ctrl+F 查找设置，F3 查找下一项，Esc 取消。	Select a page on the left. Click a color label to choose a color, right-click to reset it, or paste a six-digit RGB code.\n\nApply saves without closing. OK saves and closes. Cancel discards unapplied edits.\n\nColor filters are matched in order. The last 30 minutes take precedence over today. Space toggles a selected rule; double-click to edit.\n\nCtrl+F finds a setting. F3 finds the next match. Esc cancels.
+help_text	选择左侧页面，修改右侧选项。Ctrl+S 应用设置。左键打开颜色选择器，右键恢复该色默认值。也可以粘贴 6 位 RGB 色号。\n\n「应用」保存更改并保留此窗口；「确定」保存并关闭；「取消」放弃尚未应用的更改。\n\n颜色过滤器按列表顺序匹配。最近 30 分钟优先于今天。按空格切换选中的规则，双击编辑。\n\n按 Ctrl+F 查找设置，F3 查找下一项，Esc 取消。	Select a page on the left. Ctrl+S applies changes. Click a color label to choose a color, right-click to reset it, or paste a six-digit RGB code.\n\nApply saves without closing. OK saves and closes. Cancel discards unapplied edits.\n\nColor filters are matched in order. The last 30 minutes take precedence over today. Space toggles a selected rule; double-click to edit.\n\nCtrl+F finds a setting. F3 finds the next match. Esc cancels.
 find	查找设置…	Find setting…
 jump	跳转(&J)	&Find
 not_found	没有找到符合的设置。	No matching setting found.
@@ -164,3 +164,75 @@ drop_max	生成的文件名的最大长度（0 = 无限制）	Maximum filename l
 status	状态栏模板	Status bar template
 apply_to	应用到…	Apply to…
 apply_to_prompt	将当前浏览列表的颜色同时应用到搜索结果和回收站？	Apply the current Browse list colors to Search results and the Recycle Bin as well?
+general	常规	General
+information	信息	Information
+operations	文件操作	File Operations
+finding	查找和过滤器	Find and Filter
+preview_group	预览	Preview
+panes	标签页和面板	Tabs and Panes
+more_prompt	跳转会关闭配置窗口。是否应用尚未保存的更改后继续？	This opens another page and closes Configuration. Apply pending changes and continue?
+report_no_list	请先打开一个文件夹。	Open a folder first.
+report_ready	已将列表复制到剪贴板。	Copied the list to the clipboard.
+report_titles	名称|大小（字节）|扩展名	Name|Size (bytes)|Extension
+tag_count	选中的项目：	Selected items:
+adapter_browse	选择程序…	Browse…
+adapter_clear	清除绑定	Clear binding
+adapter_confirm	移除这个插件及程序绑定？不会删除磁盘上的文件。	Remove this plugin and its binding? No files will be deleted.
+image_browse	浏览…	Browse…
+image_error	无法打开图片选择窗口。	Cannot open the image picker.
+pm_title	插件管理器	Plugin Manager
+pm_compare	启用对比工具	Comparison tools
+pm_refresh	重新检测	Refresh status
+pm_install	安装插件…	Install plugin…
+pm_name	插件名称	Plugin
+pm_kind	类型	Type
+pm_source	来源	Source
+pm_state	状态	Status
+pm_enabled	启用	Enabled
+pm_enable_this	启用此插件	Enable plugin
+pm_default_mark	（默认）	(default)
+pm_default	设为默认	Set default
+pm_auto	恢复自动选择	Use automatic
+pm_web	打开官网	Website
+pm_remove	移除插件	Remove plugin
+pm_off	已停用	Disabled
+pm_search_off	全局搜索未开启	PC search off
+pm_scanning	正在检测…	Checking…
+pm_connected	已连接	Connected
+pm_pending	应用后连接	Connect on Apply
+pm_fallback	使用原生索引	Native fallback
+pm_ready	已就绪	Ready
+pm_missing	指定程序不存在	Program missing
+pm_notfound	未检测到程序	Not detected
+pm_unbound	待选择程序	Not configured
+pm_none	无可用工具	No tool available
+pm_current	默认对比工具：	Default comparison:
+pm_automatic	自动选择 · 	Automatic ·
+pm_search	搜索	Search
+pm_diff	对比	Compare
+pm_other	第三方	Third party
+pm_manual	手动指定	Manual
+pm_external	外部集成	External
+pm_builtin	内置	Built-in
+pm_yes	是	Yes
+pm_no	否	No
+pm_index	全局文件搜索	Whole-PC search
+pm_targets	文件和文件夹	Files and folders
+pm_disabled_hint	此插件已停用。勾选右侧的“启用此插件”并应用即可恢复。	Select Enable plugin and click Apply to use this plugin again.
+pm_master_off	插件总开关已关闭。选项会保留，重新开启后生效。	Plugins are off. Individual preferences will be retained.
+pm_global_hint	使用 Everything 需要开启全局搜索。应用后将连接本机索引；无法连接时使用原生索引。	Enable whole-PC search to use Everything. On Apply, the native index is used if Everything is unavailable.
+pm_search_hint	启动 Everything 后点击“重新检测”即可重连。未连接时使用原生索引。	Start Everything, then refresh to reconnect. The native index is used when disconnected.
+pm_diff_off	请先启用对比工具。停用不会移除已保存的程序路径。	Enable comparison tools first. Disabling does not remove your saved paths.
+pm_custom_hint	第三方插件只提供对比协议，请单独选择可信的本地程序。安装及检测均不会启动程序。	Select a trusted local executable separately. Import and detection never launch it.
+pm_winmerge_hint	已内置 WinMerge 2.16.60.2，无需安装或下载。按 Ctrl+Alt+D 对比两侧选中的文件；不选文件时对比两个文件夹。	WinMerge 2.16.60.2 is included. Press Ctrl+Alt+D to compare selected files or leave both panes unselected to compare folders.
+pm_ready_hint	双窗格中按 Ctrl+Alt+D 对比所选项目。不选文件时对比当前两个文件夹。	Press Ctrl+Alt+D in dual panes to compare selections, or leave both panes unselected to compare folders.
+pm_missing_hint	未找到可用程序。请选择本机的 EXE，或安装后点击“重新检测”。	Select a local EXE or install the application and refresh its status.
+pm_compare_hint	自动查找标准安装位置，也可手动选择本地程序。设为默认后，在双窗格中使用对比命令。	Checks standard install locations. You may also select a local executable. Set it as default to compare across panes.
+pm_conflict	其他窗口已修改了插件。已重新载入最新设置，请重新选择。	Another window changed the plugins. Settings were reloaded. Please reapply your changes.
+pm_native_hint	在左右窗格各选一个 UTF-8 文本文件，按 Ctrl+Alt+D 查看差异。不会改写文件。　每个文件最多 1 MiB、4,000 行，每行最多 220 个 UTF-16 码元。	Read-only UTF-8 comparison. Up to 1 MiB, 4,000 lines and 220 UTF-16 units per line. Use WinMerge for larger files.
+pm_native_target	UTF-8 文本，只读	UTF-8 text, read-only
+diff_title	文本对比（只读）	Text comparison (read-only)
+diff_prev	上一处差异	Previous
+diff_next	下一处差异	Next
+diff_count	差异行：	Changed rows:
+diff_hint	＋ 新增    − 删除    ≠ 修改	+ Added    − Removed    ≠ Changed

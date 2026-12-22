@@ -288,9 +288,9 @@ impl Explorer {
             let id = *id;
             actions.push((
                 t!("toast.undo"),
-                Box::new(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                Box::new(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.notice.text = None;
-                    this.undo_op(id, cx);
+                    this.undo_op(Some(id), window, cx);
                 })),
             ));
         }

@@ -1304,6 +1304,7 @@ pub(crate) struct DisplayPrefs {
     /// Read images and exe icons on network locations too (settings, off by default).
     pub(crate) network_thumbnails: bool,
     classic_hover: bool,
+    auto_refresh: bool,
     /// Names given to mapped drives and network places (settings), shown for their roots.
     pub(crate) place_names: crate::place_names::Names,
     /// Language currently used for input placeholders.
@@ -1332,6 +1333,7 @@ impl DisplayPrefs {
             show_thumbnails: settings.show_thumbnails,
             network_thumbnails: settings.network_thumbnails,
             classic_hover: settings.classic_hover,
+            auto_refresh: settings.xy_style.flag("auto_refresh", true),
             place_names: settings.place_names.clone(),
             language: crate::settings::Language::System,
             show_hidden: settings.show_hidden,
@@ -1791,7 +1793,10 @@ impl Explorer {
         arke_core::entry::set_hidden_rules(settings.hide_dotfiles, settings.show_protected);
         let rules = arke_core::entry::hidden_rules_version();
         // Showing hidden items applies to all tabs (global, like Explorer).
-        if show_hidden != self.display.show_hidden || rules != self.display.hidden_rules {
+        let auto_refresh = settings.xy_style.flag("auto_refresh", true);
+        let resume = auto_refresh && !self.display.auto_refresh;
+        self.display.auto_refresh = auto_refresh;
+        if show_hidden != self.display.show_hidden || rules != self.display.hidden_rules || resume {
             self.display.hidden_rules = rules;
             self.display.show_hidden = show_hidden;
             self.reload(cx);

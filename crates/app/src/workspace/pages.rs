@@ -496,10 +496,20 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(windows)]
+        if matches!(kind, PageKind::Settings)
+            && crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .classic()
+            && self.configuration("tree_list", window, cx)
+        {
+            return;
+        }
         if activate {
             match kind {
                 PageKind::Home => self.open_home_fresh(true, true, window, cx),
-                PageKind::Settings => self.open_settings(&super::OpenSettings, window, cx),
+                PageKind::Settings => self.settings_tab(window, cx),
                 PageKind::Recycle => self.open_recycle(true, window, cx),
                 PageKind::WhatsNew | PageKind::Welcome => {}
             }
@@ -519,7 +529,7 @@ impl Workspace {
         };
         match kind {
             PageKind::Home => self.open_home_fresh(true, true, window, cx),
-            PageKind::Settings => self.open_settings(&super::OpenSettings, window, cx),
+            PageKind::Settings => self.settings_tab(window, cx),
             PageKind::Recycle => self.open_recycle(true, window, cx),
             PageKind::WhatsNew | PageKind::Welcome => return,
         }

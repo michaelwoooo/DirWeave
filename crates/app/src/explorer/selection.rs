@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use arke_core::{Entry, NavKind, SearchHit, Selection};
 use gpui::{App, Context, KeyDownEvent, MouseDownEvent, Pixels, ScrollStrategy, Window};
@@ -58,6 +58,13 @@ pub(super) fn press_selection(
         selection.select_only(list, ix);
     }
     None
+}
+
+fn type_ahead_timeout(style: &crate::xy_style::Style) -> Option<Duration> {
+    style.flag("type_ahead", true).then(|| {
+        let ms = style.number("type_ahead_ms", 1000).clamp(100, 5000);
+        Duration::from_millis(ms as u64)
+    })
 }
 
 impl Explorer {
@@ -201,6 +208,15 @@ impl Explorer {
             self.scroll_to_top();
         }
         cx.notify();
+    }
+
+    /// The list in front: search results have their own scroll handle.
+    pub(super) fn scroll_active_to_top(&self) {
+        if self.search.mode {
+            self.search.scroll.scroll_to_item(0, ScrollStrategy::Top);
+        } else {
+            self.scroll_to_top();
+        }
     }
 
     /// Scrolls the folder's list back to its start (in the List view, sideways).
@@ -371,16 +387,26 @@ impl Explorer {
     }
 
     pub(super) fn select_prev(&mut self, _: &SelectPrev, w: &mut Window, cx: &mut Context<Self>) {
-        if self.search_move(Step::Prev, w, cx) {
-            return;
-        }
-        self.select_index(self.target(self.vertical_step(Step::Prev), w), cx);
+        self.select_vertical(Step::Prev, w, cx);
     }
     pub(super) fn select_next(&mut self, _: &SelectNext, w: &mut Window, cx: &mut Context<Self>) {
-        if self.search_move(Step::Next, w, cx) {
-            return;
+        self.select_vertical(Step::Next, w, cx);
+    }
+
+    /// Wrap only an unmodified arrow or page key already at the list's visible edge; a page
+    /// reaching past it still stops there. Home/End already account for collapsed groups.
+    fn select_vertical(&mut self, mut step: Step, w: &Window, cx: &mut Context<Self>) {
+        if !self.quick_look.open && crate::xy_style::current().flag("wrap_list", false) {
+            let at = self.current_cursor();
+            step = match step {
+                Step::Prev | Step::PageUp if at == Some(self.target(Step::First, w)) => Step::Last,
+                Step::Next | Step::PageDown if self.at_list_end(w) => Step::First,
+                _ => step,
+            };
         }
-        self.select_index(self.target(self.vertical_step(Step::Next), w), cx);
+        if !self.search_move(step, w, cx) {
+            self.select_index(self.target(self.vertical_step(step), w), cx);
+        }
     }
 
     /// Up or Down (`step`): in Quick Look over the photo wall, the previous or next item in the
@@ -399,11 +425,9 @@ impl Explorer {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.turn_pdf_page(preview::PageTurn::Prev, cx) || self.search_move(Step::PageUp, w, cx)
-        {
-            return;
+        if !self.turn_pdf_page(preview::PageTurn::Prev, cx) {
+            self.select_vertical(Step::PageUp, w, cx);
         }
-        self.select_index(self.target(Step::PageUp, w), cx);
     }
     pub(super) fn select_page_down(
         &mut self,
@@ -411,12 +435,9 @@ impl Explorer {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.turn_pdf_page(preview::PageTurn::Next, cx)
-            || self.search_move(Step::PageDown, w, cx)
-        {
-            return;
+        if !self.turn_pdf_page(preview::PageTurn::Next, cx) {
+            self.select_vertical(Step::PageDown, w, cx);
         }
-        self.select_index(self.target(Step::PageDown, w), cx);
     }
     pub(super) fn select_first(&mut self, _: &SelectFirst, w: &mut Window, cx: &mut Context<Self>) {
         if self.turn_pdf_page(preview::PageTurn::First, cx) || self.search_move(Step::First, w, cx)
@@ -607,7 +628,7 @@ impl Explorer {
         let elsewhere = !self.list_focus.is_focused(window)
             || self.confirm_dialog.is_open()
             || self.similar_focused()
-            || self.typeahead.is_typing(Instant::now());
+            || self.typing_name();
         if elsewhere {
             cx.propagate();
             return;
@@ -1265,9 +1286,36 @@ impl Explorer {
         true
     }
 
-    /// Middle click on a folder: a new tab in the background, in front with Ctrl (#591).
-    pub(super) fn on_row_middle_down(&mut self, ix: usize, activate: bool, cx: &mut Context<Self>) {
-        self.open_row_in_tab(ix, activate, cx);
+    /// Middle presses on items must never also run the list's empty-space action.
+    pub(super) fn on_row_middle_down(
+        &mut self,
+        ix: usize,
+        activate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.stop_propagation();
+        match crate::xy_style::current().number("cea_middle_item", 0) {
+            // Default: a tab in the background, in front with Ctrl (#591).
+            0 => self.open_row_in_tab(ix, activate, cx),
+            2 => self.open_row_in_tab(ix, true, cx),
+            action @ (3 | 4) if self.renaming.is_none() && ix < self.list_len() => {
+                window.focus(&self.list_focus, cx);
+                self.press.rename_wait = None;
+                self.press.hover_pick = None;
+                if action == 3 {
+                    self.select_index(ix, cx);
+                } else {
+                    self.toggle_checked(ix, cx);
+                }
+            }
+            5 => {
+                if let Some(target) = self.path_at(ix) {
+                    self.copy_paths(&[target], cx);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Opens item `ix` in a new tab when it is a folder, or an archive Arke goes into.
@@ -1327,14 +1375,27 @@ impl Explorer {
         }
     }
 
+    /// Space must follow the same prefix timeout whether it arrives as a key or via IME.
+    pub(super) fn typing_name(&self) -> bool {
+        type_ahead_timeout(&crate::xy_style::current()).is_some_and(|timeout| {
+            self.typeahead
+                .is_typing_with_timeout(Instant::now(), timeout)
+        })
+    }
+
     /// Type-to-select with `text`, typed or committed by an input method (`list_ime.rs`). When no
     /// name matches, the system's default sound says so, as in File Explorer (#1693); not for the
     /// repeats of a key `held` down. False when the list takes no type-ahead now: Space outside a
     /// name being typed, searching or filtering (the keys go to the search box), nothing listed.
     pub(super) fn type_ahead(&mut self, text: &str, held: bool, cx: &mut Context<Self>) -> bool {
+        let Some(timeout) = type_ahead_timeout(&crate::xy_style::current()) else {
+            self.typeahead.reset();
+            return false;
+        };
+        let now = Instant::now();
         // Space starts no type-ahead: it is the Quick Look command's key (`space_preview_action`),
         // and with that key cleared it does nothing. Inside a name being typed it is a letter.
-        if text == " " && !self.typeahead.is_typing(Instant::now()) {
+        if text == " " && !self.typeahead.is_typing_with_timeout(now, timeout) {
             return false;
         }
         if self.search.mode || self.is_filtering() {
@@ -1346,12 +1407,29 @@ impl Explorer {
         };
         let found = self
             .typeahead
-            .input(text, Instant::now(), &list, self.cursor);
+            .input_with_timeout(text, now, &list, self.cursor, timeout);
         if let Some(ix) = found {
             self.select_index(ix, cx);
         } else if !held {
             self.services.shell.beep();
         }
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, type_ahead_timeout};
+
+    #[test]
+    fn type_ahead_respects_the_switch_and_clamps_imported_timeouts() {
+        let mut style = crate::xy_style::Style::default();
+        assert_eq!(type_ahead_timeout(&style), Some(Duration::from_secs(1)));
+        for (value, ms) in [("-2", 100), ("425", 425), ("99999", 5000)] {
+            style.values.insert("type_ahead_ms".into(), value.into());
+            assert_eq!(type_ahead_timeout(&style), Some(Duration::from_millis(ms)));
+        }
+        style.values.insert("type_ahead".into(), "0".into());
+        assert_eq!(type_ahead_timeout(&style), None);
     }
 }

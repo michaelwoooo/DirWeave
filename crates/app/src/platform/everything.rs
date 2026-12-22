@@ -68,6 +68,10 @@ impl Drop for Receiver {
     }
 }
 
+pub(crate) fn ready() -> bool {
+    server().and_then(|hwnd| info(hwnd, 401, 0)) == Some(1)
+}
+
 fn server() -> Option<HWND> {
     // SAFETY: literal window class and a writable process id.
     let window = unsafe { FindWindowW(w!("EVERYTHING_TASKBAR_NOTIFICATION"), None) }.ok()?;

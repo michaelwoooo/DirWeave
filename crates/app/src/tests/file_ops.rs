@@ -736,6 +736,62 @@ fn ctrl_z_undoes_the_last_file_op_but_not_in_text_boxes(cx: &mut TestAppContext)
     });
 }
 
+#[gpui::test]
+fn undo_prompts_keep_the_same_action_until_confirmed(cx: &mut TestAppContext) {
+    use crate::explorer::{RedoStack, UndoHistory};
+    use crate::shell::Undo;
+
+    let fs = FakeFs::new();
+    let dir = r"C:\history";
+    fs.insert_dir(dir, vec![file("copy.txt", 1)]);
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), dir);
+    wait_until(cx, &view, "load", loaded(dir));
+    let mut style = crate::xy_style::Style::default();
+    style.values.insert("undo_prompt_delete".into(), "1".into());
+    let undo = Undo::Remove(vec![Path::new(dir).join("copy.txt")]);
+    let redo = FileOp::NewFile {
+        parent: PathBuf::from(dir),
+        name: "copy.txt".into(),
+    };
+    let id = cx.update(|_, cx| {
+        UndoHistory::apply_style(&style, cx);
+        UndoHistory::push(cx, redo.verb(), undo.clone(), Some(redo), true).unwrap()
+    });
+    cx.simulate_keystrokes("ctrl-z");
+    assert!(view.update(cx, |v, _| v.confirm_body().unwrap().contains("copy.txt")));
+    cx.simulate_keystrokes("escape");
+    assert!(shell.undone.lock().is_empty());
+    assert!(cx.update(|_, cx| UndoHistory::has(cx, id)));
+
+    cx.simulate_keystrokes("ctrl-z");
+    // A job completes in another tab while the dialog is open.
+    let newer = cx.update(|_, cx| {
+        let other = Undo::Remove(vec![PathBuf::from("other")]);
+        UndoHistory::push(cx, "op.copy", other, None, true).unwrap()
+    });
+    cx.simulate_keystrokes("enter");
+    wait_until(cx, &view, "confirmed undo", |v| {
+        v.running.count() == 0 && !shell.undone.lock().is_empty()
+    });
+    assert_eq!(*shell.undone.lock(), [undo]);
+    assert!(cx.update(|_, cx| UndoHistory::has(cx, newer)));
+
+    style.values.insert("undo_prompt".into(), "1".into());
+    cx.update(|_, cx| UndoHistory::apply_style(&style, cx));
+    cx.simulate_keystrokes("ctrl-y");
+    assert!(view.update(cx, |v, _| v.confirm_body().unwrap().contains("copy.txt")));
+    cx.simulate_keystrokes("escape");
+    assert!(cx.update(|_, cx| RedoStack::last(cx).is_some()));
+    cx.simulate_keystrokes("ctrl-y");
+    style.values.insert("undo_enabled".into(), "0".into());
+    cx.update(|_, cx| UndoHistory::apply_style(&style, cx));
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    assert!(shell.ops().is_empty(), "expired confirmation cannot replay");
+    assert!(cx.update(|_, cx| RedoStack::last(cx).is_none() && UndoHistory::last(cx).is_none()));
+}
+
 /// Recycling says where the items went, with an Undo that undoes exactly that operation even
 /// after something newer happened. The progress center says the same and offers Undo too.
 #[gpui::test]
@@ -782,7 +838,7 @@ fn recycling_offers_undo_on_the_notice_and_in_the_progress_center(cx: &mut TestA
     cx.simulate_keystrokes("enter");
     wait_shell("rename", || shell.ops().len() == 2);
     wait_until(cx, &view, "rename recorded", |v| v.running.count() == 0);
-    view.update(cx, |v, cx| v.undo_op(undo_id, cx));
+    view.update_in(cx, |v, window, cx| v.undo_op(Some(undo_id), window, cx));
     wait_until(cx, &view, "undo", |v| {
         v.running.count() == 0 && v.notice.text.as_deref() != Some(&*tn!("notice.recycled", 1))
     });

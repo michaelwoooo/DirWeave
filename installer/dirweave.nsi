@@ -403,11 +403,14 @@ Section "Uninstall"
   ${IfNot} ${FileExists} "$INSTDIR\DirWeave.exe"
     !insertmacro StopWith 1605 "主程序缺失。请先运行安装程序修复，再卸载以恢复系统集成。"
   ${EndIf}
-  ExecWait '"$INSTDIR\DirWeave.exe" --remove-integration' $0
-  ${If} ${Errors}
-  ${OrIf} $0 != 0
-    !insertmacro StopWith 1603 "无法恢复文件夹接管或登录启动设置。已保留程序，请完全退出 DirWeave 后重试。"
-  ${EndIf}
+  !ifndef QA_ROOT
+    ; The QA namespace does not own any real Windows shell or startup settings.
+    ExecWait '"$INSTDIR\DirWeave.exe" --remove-integration' $0
+    ${If} ${Errors}
+    ${OrIf} $0 != 0
+      !insertmacro StopWith 1603 "无法恢复文件夹接管或登录启动设置。已保留程序，请完全退出 DirWeave 后重试。"
+    ${EndIf}
+  !endif
   ${If} ${FileExists} "$INSTDIR\DirWeave.exe"
     Delete "$INSTDIR\DirWeave.exe"
     ${If} ${Errors}

@@ -78,7 +78,7 @@ mod zoom;
 use crate::splitter::{DragEnd, Splitter};
 use crate::theme;
 // The Length column reads lengths the way the preview's details do (`explorer/length.rs`).
-pub(super) use load::media_details_of;
+pub(super) use load::{load_svg, media_details_of};
 pub(super) use pane::preview_frame;
 pub(crate) use pane::{PreviewEvent, PreviewIcon, PreviewPane, PreviewProps};
 pub(crate) use pdf_pane::RenderedPage;
@@ -90,6 +90,7 @@ pub(crate) use text::{TextDoc, TextUpdate};
 pub(crate) use video::SEEK_STEP;
 #[cfg(test)]
 pub(crate) use video::VideoShown;
+pub(super) use zoom::ZOOM_SIDE;
 
 /// Delay after the cursor stops before reading, so holding an arrow key doesn't read every row. The
 /// test clock doesn't advance on its own, so tests skip the delay.
@@ -431,6 +432,63 @@ pub(crate) struct PaneEdge {
     drag_start: Option<(Pixels, Pixels)>,
 }
 
+/// A centered original-size picture, optionally reduced to the window. Keep 1:1 in
+/// device pixels at high DPI; the veil clips the overflow when fit is off.
+pub(super) fn blowup_rect(
+    viewport: gpui::Size<Pixels>,
+    (width, height): (u32, u32),
+    scale: f32,
+    fit: bool,
+) -> gpui::Bounds<Pixels> {
+    if fit {
+        return zoom::shown_rect(
+            gpui::Bounds::new(gpui::Point::default(), viewport),
+            width,
+            height,
+            scale,
+        );
+    }
+    let size = zoom::actual_size(width, height, scale);
+    gpui::Bounds::new(
+        gpui::point(
+            (viewport.width - size.width) / 2.,
+            (viewport.height - size.height) / 2.,
+        ),
+        size,
+    )
+}
+
+impl PreviewPane {
+    fn image_press(&self, event: &MouseDownEvent, cx: &mut Context<Self>) {
+        use arke_core::filetype::{FileKind, known_kind};
+        if super::hover_preview::blowup_enabled()
+            && super::hover_preview::plain_press(event)
+            && self
+                .preview
+                .as_ref()
+                .is_some_and(|p| known_kind(&p.path, &p.entry) == FileKind::Image)
+        {
+            cx.emit(PreviewEvent::BlowUp(event.position));
+        }
+    }
+
+    pub(super) fn blowup_picture(&mut self) -> Option<(Arc<RenderImage>, (u32, u32))> {
+        let PreviewBody::Image {
+            image,
+            width,
+            height,
+            ..
+        } = &self.preview.as_ref()?.body
+        else {
+            return None;
+        };
+        // The hold won over the short click. Don't leave Quick Look zoomed on release.
+        self.previewer.zoom.press = None;
+        let source = self.previewer.zoom.full.as_ref().unwrap_or(image);
+        Some((Arc::clone(source), (*width, *height)))
+    }
+}
+
 impl Explorer {
     /// The item to preview: the cursor item when it's selected, otherwise the only selected item.
     /// With nothing selected (Esc, a click on empty space, back from another folder) there's
@@ -615,6 +673,7 @@ impl Explorer {
             PreviewEvent::Step { forward } => self.look_step(*forward, cx),
             PreviewEvent::CloseLook => self.close_quick_look(cx),
             PreviewEvent::Pressed => self.pressed_preview(window, cx),
+            PreviewEvent::BlowUp(at) => self.blowup_preview(*at, window, cx),
             PreviewEvent::SplitMoved => Self::save_preview_split(cx),
             PreviewEvent::TextMenu { position } => {
                 self.open_preview_text_menu(*position, window, cx);
@@ -1237,6 +1296,21 @@ mod code_tests {
 
     use super::pane::wrappable_path;
     use super::*;
+
+    #[test]
+    fn blowup_shrinks_to_fit_or_centers_actual_device_pixels() {
+        let viewport = gpui::size(px(800.), px(600.));
+        let fitted = blowup_rect(viewport, (3200, 1600), 2., true);
+        assert_eq!(fitted.size, gpui::size(px(800.), px(400.)));
+        assert_eq!(fitted.origin, gpui::point(px(0.), px(100.)));
+        let original = blowup_rect(viewport, (3200, 1600), 2., false);
+        assert_eq!(original.size, gpui::size(px(1600.), px(800.)));
+        assert_eq!(original.origin, gpui::point(px(-400.), px(-100.)));
+        assert_eq!(
+            blowup_rect(viewport, (80, 60), 2., true).size,
+            gpui::size(px(40.), px(30.))
+        );
+    }
 
     #[test]
     fn marks_are_split_per_line() {

@@ -223,7 +223,7 @@ pub(crate) static COMMANDS: &[Command] = &[
     command!(
         "open_settings",
         WORKSPACE,
-        ["ctrl-,"],
+        ["ctrl-,", "f9"],
         crate::workspace::OpenSettings
     ),
     command!(

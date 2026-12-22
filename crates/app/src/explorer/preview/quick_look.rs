@@ -1135,6 +1135,9 @@ impl PreviewPane {
                 MouseButton::Left,
                 cx.listener(|this, e: &MouseDownEvent, _, cx| {
                     this.previewer.zoom.press = Some((e.position, e.position));
+                    if !this.previewer.zoom.on {
+                        this.image_press(e, cx);
+                    }
                     cx.stop_propagation();
                 }),
             )

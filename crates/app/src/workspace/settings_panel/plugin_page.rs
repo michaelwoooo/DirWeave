@@ -2,13 +2,12 @@
 use super::rows::{card, set, switch, text_button};
 use super::{Page, SettingsPanel};
 use crate::assets::Icon;
-use crate::plugins::{AUTO, Manifest, Problem};
+use crate::plugins::{AUTO, Problem};
 use crate::settings::SettingsStore;
 use crate::theme;
 use gpui::{AnyElement, ClickEvent, Context, Window, div, prelude::*};
 use rust_i18n::t;
 use std::borrow::Cow;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 pub(super) fn master(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
@@ -86,7 +85,9 @@ pub(super) fn provider(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElem
                 let id = &entries[i].0;
                 set(cx, |s| {
                     if id == AUTO || s.plugins.choices().iter().any(|(key, _)| key == id) {
-                        Arc::make_mut(&mut s.plugins).selected.clone_from(id);
+                        let catalog = Arc::make_mut(&mut s.plugins);
+                        catalog.set_enabled(id, true);
+                        catalog.selected.clone_from(id);
                     }
                 });
                 // Enter applies the option while the settings panel is already borrowed.
@@ -106,10 +107,21 @@ pub(super) fn provider(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElem
 
 pub(super) fn program(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyElement {
     let c = &p.s.plugins;
+    if c.selected == crate::plugins::TEXT {
+        return card(
+            Icon::Compare,
+            t!("plugins.program"),
+            Some(Cow::Borrowed("DirWeave Text · UTF-8")),
+            div().into_any_element(),
+        )
+        .into_any_element();
+    }
     let path = c.bindings.get(&c.selected);
     let desc = path.map_or_else(
         || {
-            if c.custom().is_some() {
+            if c.bundled(&c.selected) {
+                Cow::Borrowed("WinMerge 2.16.60.2")
+            } else if c.custom().is_some() {
                 t!("plugins.unbound")
             } else {
                 t!("plugins.find_desc")
@@ -201,18 +213,14 @@ pub(super) fn install(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> AnyEleme
         .into_any_element()
 }
 
-enum Pick {
-    Manifest(Manifest),
-    Exe(PathBuf),
-}
-
 impl SettingsPanel {
     fn check_program(&mut self, cx: &mut Context<Self>) {
         let catalog = Arc::clone(&SettingsStore::global(cx).read(cx).settings.plugins);
         let snapshot = Arc::clone(&catalog);
+        let shell = Arc::clone(&self.shell);
         let job = cx
             .background_executor()
-            .spawn(async move { catalog.locate() });
+            .spawn(async move { catalog.locate(&*shell).map(|(_, path)| path) });
         cx.spawn(async move |this, cx| {
             let path = job.await;
             let _ = this.update(cx, |p, cx| {
@@ -222,7 +230,7 @@ impl SettingsPanel {
                 ) {
                     p.plugin_note = Some(path.map_or_else(
                         || t!("plugins.no_program").into_owned(),
-                        |p| t!("plugins.found", path = p.display()).into_owned(),
+                        |p| t!("plugins.found", path = p).into_owned(),
                     ));
                     cx.notify();
                 }
@@ -234,53 +242,28 @@ impl SettingsPanel {
         let shell = Arc::clone(&self.shell);
         let owner = crate::explorer::Explorer::owner_from(window);
         let catalog = Arc::clone(&SettingsStore::global(cx).read(cx).settings.plugins);
-        let (title, filter, patterns) = if install {
-            (t!("plugins.add"), t!("plugins.manifest"), "*.json")
-        } else {
-            (t!("plugins.program"), t!("openwith.filter"), "*.exe")
-        };
-        let request = crate::shell::PickRequest {
-            title: title.into_owned(),
-            filter_name: filter.into_owned(),
-            patterns: patterns.into(),
-            folder: None,
-        };
         let (tx, rx) = flume::bounded(1);
+        let snapshot = Arc::clone(&catalog);
         crate::explorer::spawn_thread("plugin-picker", move || {
-            let pick = match shell.pick_file(&request, owner) {
-                Ok(None) => return,
-                Ok(Some(path)) if install => Manifest::read(&path).map(Pick::Manifest),
-                Ok(Some(path))
-                    if crate::plugins::local_exe(&path)
-                        && shell.is_local_disk(&path)
-                        && path.is_file() =>
-                {
-                    Ok(Pick::Exe(path))
-                }
-                _ => Err(if install {
-                    Problem::Manifest
-                } else {
-                    Problem::Program
-                }),
-            };
-            let _ = tx.send(pick);
+            let _ = tx.send(snapshot.pick(&*shell, owner, install));
         });
         cx.spawn(async move |this, cx| {
             let Ok(pick) = rx.recv_async().await else {
                 return;
             };
+            if matches!(pick, Ok(None)) {
+                return;
+            }
             let _ = this.update(cx, |p, cx| {
                 let mut result = Err(Problem::Program);
                 set(cx, |s| {
-                    if !Arc::ptr_eq(&catalog, &s.plugins) {
-                        return;
+                    if Arc::ptr_eq(&catalog, &s.plugins) {
+                        result = pick.map(|next| {
+                            if let Some(next) = next {
+                                s.plugins = Arc::new(next);
+                            }
+                        });
                     }
-                    result = pick.and_then(|pick| match pick {
-                        Pick::Manifest(m) => Arc::make_mut(&mut s.plugins).install(m),
-                        Pick::Exe(path) => {
-                            Arc::make_mut(&mut s.plugins).bind(&catalog.selected, path)
-                        }
-                    });
                 });
                 p.plugin_note = Some(
                     match result {

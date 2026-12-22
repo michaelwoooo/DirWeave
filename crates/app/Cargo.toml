@@ -2,7 +2,7 @@
 name = "arke-app"
 authors = ["Mr.聽風"]
 description = "DirWeave: a Windows file manager based on Arke"
-version = "1.1.0"
+version = "1.2.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -50,6 +50,8 @@ flate2.workspace = true
 foldhash = "0.2"
 # The program out of a Linux release tarball (`update.rs`); arke-core has it already
 tar.workspace = true
+zip.workspace = true
+tempfile.workspace = true
 
 # GPUI's Linux platform: without a window system it runs headless and opens no window.
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -112,6 +114,8 @@ standalone = ["arke-platform/standalone"]
 demo-devices = ["arke-remote/test-support"]
 
 [build-dependencies]
+zip.workspace = true
+sha2.workspace = true
 embed-resource = "3"
 # Packs the texts for `texts.rs`; the translations are read as `rust_i18n::i18n!` reads them
 flate2.workspace = true
@@ -119,12 +123,10 @@ rust-i18n-support = { version = "4", features = ["codegen"] }
 
 [dev-dependencies]
 rust-i18n-support = { version = "4", features = ["codegen"] }
-tempfile.workspace = true
 # Node ids for accessibility actions in tests; the version gpui uses.
 accesskit = "0.24"
 # Signs test downloads with a throwaway key
 minisign.workspace = true
-zip.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 arke-core = { workspace = true, features = ["test-support"] }
 arke-platform = { workspace = true, features = ["test-support"] }

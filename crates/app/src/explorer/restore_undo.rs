@@ -85,13 +85,7 @@ impl RestoreUndo {
     pub(crate) fn record(self, cx: &mut App) -> Option<u64> {
         match self {
             Self::Nothing => None,
-            Self::Recycle(places) => Some(UndoHistory::push(
-                cx,
-                VERB,
-                Undo::Remove(places),
-                None,
-                true,
-            )),
+            Self::Recycle(places) => UndoHistory::push(cx, VERB, Undo::Remove(places), None, true),
             Self::Unknown => {
                 UndoHistory::push_blocked(cx, VERB);
                 None

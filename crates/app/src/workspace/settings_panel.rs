@@ -44,6 +44,8 @@ mod about;
 mod appearance;
 mod arrangement;
 mod backup;
+#[cfg(windows)]
+mod classic_config;
 mod context_menu;
 mod exclude_box;
 mod files;
@@ -99,6 +101,7 @@ fn page_max_w() -> gpui::Pixels {
 pub(super) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-,", OpenSettings, Some("Workspace")),
+        KeyBinding::new("f9", OpenSettings, Some("Workspace")),
         KeyBinding::new("escape", CloseSettings, Some("SettingsPage")),
         KeyBinding::new("up", DropdownUp, Some("SettingsPage")),
         KeyBinding::new("down", DropdownDown, Some("SettingsPage")),
@@ -557,6 +560,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(windows)]
+        if SettingsStore::global(cx).read(cx).settings.classic()
+            && self.configuration("tree_list", window, cx)
+        {
+            return;
+        }
+        self.settings_tab(window, cx);
+    }
+
+    pub(super) fn settings_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Already open: switch to that tab.
         let existing = self.pages.settings.as_ref().map(|p| p.owner.clone());
         if self.go_to_page(existing.as_ref(), window, cx) {
@@ -573,7 +586,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.open_settings(&OpenSettings, window, cx);
+        #[cfg(windows)]
+        if SettingsStore::global(cx).read(cx).settings.classic()
+            && self.plugin_manager("manage", window, cx)
+        {
+            return;
+        }
+        self.settings_tab(window, cx);
         if let Some(page) = &self.pages.settings {
             page.panel.update(cx, |panel, cx| {
                 panel.show_category(registry::PageId::Plugins.ix(), cx)
@@ -584,7 +603,7 @@ impl Workspace {
     /// Opens Settings on the page that says what Home shows (the button of a Home with every part
     /// hidden, #1551).
     pub(super) fn open_settings_for_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_settings(&OpenSettings, window, cx);
+        self.settings_tab(window, cx);
         if let Some(page) = &self.pages.settings {
             page.panel.update(cx, |panel, cx| {
                 panel.show_category(registry::PageId::SidebarHome.ix(), cx);

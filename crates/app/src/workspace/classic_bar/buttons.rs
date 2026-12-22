@@ -22,6 +22,7 @@ pub(super) enum Menu {
     Go,
     Tabs,
     Tools,
+    Plugins,
     Sort,
 }
 
@@ -35,12 +36,17 @@ pub(super) enum Action {
     Properties,
     Preview,
     Split,
+    ChooseCompare,
+    Everything,
+    RefreshPlugins,
+    InstallPlugin,
     By(SortColumn),
     Direction(bool),
 }
 
 use Action::{
-    Address, By, Command as Cmd, Direction, Drop, Filter, Open, Preview, Properties, Split,
+    Address, By, ChooseCompare, Command as Cmd, Direction, Drop, Everything, Filter, InstallPlugin,
+    Open, Preview, Properties, RefreshPlugins, Split,
 };
 
 /// A button or menu row, with a line before the first one of each new group.
@@ -64,13 +70,14 @@ fn group(items: &mut Vec<Button>, actions: impl IntoIterator<Item = Action>) {
     }
 }
 
-pub(super) const HEADINGS: [Menu; 6] = [
+pub(super) const HEADINGS: [Menu; 7] = [
     Menu::File,
     Menu::Edit,
     Menu::View,
     Menu::Go,
     Menu::Tabs,
     Menu::Tools,
+    Menu::Plugins,
 ];
 
 impl Menu {
@@ -168,19 +175,24 @@ impl Menu {
                 group(
                     &mut rows,
                     [
-                        Cmd("plugin_compare"),
-                        Cmd("plugin_compare_folders"),
-                        Cmd("open_plugins"),
-                    ],
-                );
-                group(
-                    &mut rows,
-                    [
                         Cmd("edit_layout"),
                         Cmd("open_settings"),
                         Cmd("open_setup_guide"),
                     ],
                 );
+            }
+            Self::Plugins => {
+                group(&mut rows, [Cmd("open_plugins")]);
+                group(
+                    &mut rows,
+                    [
+                        Cmd("plugin_compare"),
+                        Cmd("plugin_compare_folders"),
+                        ChooseCompare,
+                    ],
+                );
+                group(&mut rows, [Everything]);
+                group(&mut rows, [RefreshPlugins, InstallPlugin]);
             }
             Self::Sort => {
                 group(&mut rows, view.sort_columns().into_iter().map(By));
@@ -272,6 +284,17 @@ pub(super) fn toolbar(
 }
 
 impl Action {
+    /// Inside Plugins the heading supplies the context kept in toolbar tips and the palette.
+    pub(super) fn menu_label(self, split: bool) -> String {
+        match self {
+            Cmd("open_plugins") => t!("plugins.manager"),
+            Cmd("plugin_compare") => t!("plugins.compare_selected"),
+            Cmd("plugin_compare_folders") => t!("plugins.compare_folders"),
+            _ => return self.label(split),
+        }
+        .into_owned()
+    }
+
     pub(super) fn label(self, split: bool) -> String {
         match self {
             Cmd(id) => {
@@ -284,7 +307,12 @@ impl Action {
             Drop(Menu::Go) => t!("classic_bar.go"),
             Drop(Menu::Tabs) => t!("sidebar.tabs"),
             Drop(Menu::Tools) => t!("classic_bar.tools"),
+            Drop(Menu::Plugins) => t!("plugins.title"),
             Drop(Menu::Sort) => t!("view.sort"),
+            ChooseCompare => t!("plugins.choose_compare"),
+            Everything => t!("plugins.everything_search"),
+            RefreshPlugins => t!("plugins.refresh"),
+            InstallPlugin => t!("plugins.add"),
             Address => t!("cmd.focus_path_bar"),
             Filter => t!("classic_bar.filter"),
             Open => t!("sel.open"),
@@ -363,7 +391,10 @@ impl Action {
         if workspace.page_shown() {
             return matches!(
                 self,
-                Drop(Menu::File | Menu::View | Menu::Go | Menu::Tabs | Menu::Tools)
+                Drop(Menu::File | Menu::View | Menu::Go | Menu::Tabs | Menu::Tools | Menu::Plugins)
+                    | ChooseCompare
+                    | RefreshPlugins
+                    | InstallPlugin
                     | Cmd("new_tab"
                         | "new_window"
                         | "close_tab"
@@ -443,7 +474,35 @@ impl Action {
     }
 }
 
+fn dispatch_command(id: &str, window: &mut Window, cx: &mut App) {
+    if let Some(command) = crate::commands::find(id) {
+        window.dispatch_action(command.action(), cx);
+    }
+}
+
 impl Workspace {
+    fn classic_plugin(&mut self, mode: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        if mode == "search" {
+            // Focusing PC search can enable indexing. A preference alone isn't a connection.
+            let s = &SettingsStore::global(cx).read(cx).settings;
+            if s.global_search
+                && s.plugins_enabled
+                && s.search_everything
+                && crate::global_search::GlobalSearch::global(cx)
+                    .and_then(|g| g.read(cx).provider_name())
+                    == Some("Everything")
+            {
+                self.focus_computer_search(window, cx);
+                return;
+            }
+        }
+        #[cfg(windows)]
+        if self.plugin_manager(mode, window, cx) {
+            return;
+        }
+        dispatch_command("open_plugins", window, cx);
+    }
+
     /// Dispatch on the active list, not the input or popup that happened to have the keyboard.
     /// Window::dispatch_action snapshots the focus before deferring the dispatch.
     pub(super) fn classic_run(
@@ -482,11 +541,11 @@ impl Workspace {
         }
         self.focus_active(window, cx);
         match action {
-            Cmd(id) => {
-                if let Some(command) = crate::commands::find(id) {
-                    window.dispatch_action(command.action(), cx);
-                }
-            }
+            Cmd(id) => dispatch_command(id, window, cx),
+            ChooseCompare => self.classic_plugin("choose", window, cx),
+            Everything => self.classic_plugin("search", window, cx),
+            RefreshPlugins => self.classic_plugin("refresh", window, cx),
+            InstallPlugin => self.classic_plugin("install", window, cx),
             Address => self.focus_classic_path(window, cx),
             Filter => self.focus_classic_filter(window, cx),
             Open => window.dispatch_action(Box::new(OpenSelected), cx),

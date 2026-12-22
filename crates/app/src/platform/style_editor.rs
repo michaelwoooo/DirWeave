@@ -1,7 +1,19 @@
-//! Windows appearance editor. Each invocation owns its message loop, common dialogs,
+//! Windows configuration editor. Each invocation owns its message loop, common dialogs,
 //! fonts and draft. Only Apply and OK publish data back to the GPUI thread.
 
+mod adapters;
+mod config;
+mod forms;
 mod layout;
+pub(crate) mod manager;
+pub(crate) mod text_diff;
+pub(crate) use config::Draft;
+
+pub(crate) enum Change {
+    Apply(Draft),
+    Open(&'static str),
+    Report(Style, Box<dyn FnOnce(bool) + Send>),
+}
 mod native;
 
 use arke_core::wide;
@@ -42,6 +54,10 @@ const FONT_PICK: usize = 25;
 const ALL_FONTS: usize = 29;
 const CELLS: usize = 30;
 const APPLY_TO: usize = 31;
+const ACCENT: usize = 50;
+const TINT: usize = 51;
+const IMAGE: usize = 52;
+const CLEAR_IMAGE: usize = 53;
 const FIELD: usize = 1000;
 const SWATCH: usize = 3000;
 const FORM_WIDTH: i32 = 568;
@@ -50,6 +66,7 @@ const FORM_WIDTH: i32 = 568;
 enum Kind {
     Check,
     Choice,
+    Paint,
     Text,
     Color(HWND, Swatch),
     Number(i32, i32),
@@ -69,7 +86,9 @@ struct Editor {
     view: HWND,
     page: HWND,
     nav: HWND,
-    category: HWND,
+    navigation: Vec<Option<usize>>,
+    chinese: bool,
+    actions: Vec<&'static str>,
     search: HWND,
     footer: Vec<(HWND, i32, i32)>,
     dpi: u32,
@@ -86,7 +105,12 @@ struct Editor {
     cells: bool,
     custom: [COLORREF; 16],
     draft: Style,
-    apply: Box<dyn Fn(Style)>,
+    saved: Draft,
+    picker: Option<adapters::Picker>,
+    report: Option<flume::Receiver<bool>>,
+    shell: std::sync::Arc<dyn crate::shell::Shell>,
+    defaults: Style,
+    apply: Box<dyn Fn(Change)>,
     last_match: Option<(String, usize)>,
 }
 
@@ -99,7 +123,14 @@ fn labels(chinese: bool) -> BTreeMap<&'static str, &'static str> {
             let zh = cols.next()?;
             Some((key, if chinese { zh } else { cols.next()? }))
         })
+        .chain(forms::titles(chinese))
         .collect()
+}
+
+pub(crate) fn report_titles() -> [&'static str; 3] {
+    let labels = labels(rust_i18n::locale().starts_with("zh"));
+    let mut it = labels["report_titles"].split('|');
+    std::array::from_fn(|_| it.next().unwrap_or_default())
 }
 
 fn fonts(dpi: u32) -> [Font; 3] {
@@ -110,13 +141,25 @@ fn fonts(dpi: u32) -> [Font; 3] {
     ]
 }
 
-pub(crate) fn run(owner: isize, initial: Style, apply: impl Fn(Style) + 'static) {
-    let Some(_instance) = single_instance() else {
+pub(crate) fn run(
+    owner: isize,
+    initial: Draft,
+    start: &str,
+    shell: std::sync::Arc<dyn crate::shell::Shell>,
+    apply: impl Fn(Change) + 'static,
+) {
+    let Some(_instance) = single_instance(CLASS, "StyleEditor", |_| {}) else {
         return;
     };
     let language = rust_i18n::locale();
-    let labels = labels(language.starts_with("zh"));
-    let Some(root) = root(HWND(owner as *mut _), labels["window"]) else {
+    let chinese = language.starts_with("zh");
+    let labels = labels(chinese);
+    let title = format!(
+        "{} - {} (64-bit)",
+        labels["window"],
+        crate::build_info::DISPLAY_VERSION
+    );
+    let Some(root) = root(HWND(owner as *mut _), &title, CLASS, [866, 821]) else {
         log::error!("Unable to create the appearance editor");
         return;
     };
@@ -136,27 +179,37 @@ pub(crate) fn run(owner: isize, initial: Style, apply: impl Fn(Style) + 'static)
         root,
         NAV,
         w!("LISTBOX"),
-        labels["category"],
+        labels["window"],
         WS_TABSTOP
+            | WS_VSCROLL
             | WINDOW_STYLE(
                 (LBS_NOTIFY | LBS_NOINTEGRALHEIGHT | LBS_OWNERDRAWFIXED | LBS_HASSTRINGS) as u32,
             ),
         Default::default(),
         ui,
     );
-    let category = child(
-        root,
-        105,
-        w!("STATIC"),
-        &format!("  {}", labels["category"]),
-        Default::default(),
-        Default::default(),
-        fonts[1].0,
-    );
-    for name in PAGES {
-        send(nav, LB_ADDSTRING, 0, wide(labels[name]).as_ptr() as isize);
+    let tab = PAGES.iter().position(|p| *p == start).unwrap_or(6);
+    let mut navigation = Vec::new();
+    for (heading, range) in config::GROUPS {
+        send(
+            nav,
+            LB_ADDSTRING,
+            0,
+            wide(labels[heading]).as_ptr() as isize,
+        );
+        navigation.push(None);
+        for page in range.clone() {
+            send(
+                nav,
+                LB_ADDSTRING,
+                0,
+                wide(labels[PAGES[page]]).as_ptr() as isize,
+            );
+            navigation.push(Some(page));
+        }
     }
-    send(nav, LB_SETCURSEL, 0, 0);
+    let index = navigation.iter().position(|i| *i == Some(tab)).unwrap();
+    send(nav, LB_SETCURSEL, index, 0);
     let search = child(
         root,
         FIND,
@@ -202,14 +255,16 @@ pub(crate) fn run(owner: isize, initial: Style, apply: impl Fn(Style) + 'static)
         view,
         page: HWND::default(),
         nav,
-        category,
+        navigation,
+        chinese,
+        actions: Vec::new(),
         search,
         footer,
         dpi,
         fonts,
         samples: Vec::new(),
         labels,
-        tab: 0,
+        tab,
         list_view: 0,
         fields: Vec::new(),
         height: 0,
@@ -218,11 +273,17 @@ pub(crate) fn run(owner: isize, initial: Style, apply: impl Fn(Style) + 'static)
         selected: 0,
         cells: false,
         custom: [COLORREF(0xffffff); 16],
-        draft: initial,
+        draft: initial.style.clone(),
+        shell,
+        saved: initial,
+        picker: None,
+        report: None,
+        defaults: config::snapshot(&crate::settings::Settings::fresh_profile()),
         apply: Box::new(apply),
         last_match: None,
     };
     editor.build();
+    editor.dirty(false);
     // SAFETY: all controls and the message loop belong to this thread. The application
     // receives plain style data, never HWNDs or pointers into this stack frame.
     unsafe {
@@ -261,7 +322,33 @@ impl Editor {
         // SAFETY: only the current page's integer child identifiers are looked up.
         unsafe { GetDlgItem(Some(self.page), id as i32) }.unwrap_or_default()
     }
+    fn dirty(&self, changed: bool) {
+        // SAFETY: Apply is a child of our private root window.
+        unsafe {
+            if let Ok(h) = GetDlgItem(Some(self.root), APPLY as i32) {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(h, changed);
+            }
+        }
+    }
+    fn select_tab(&self) {
+        if let Some(at) = self.navigation.iter().position(|i| *i == Some(self.tab)) {
+            send(self.nav, LB_SETCURSEL, at, 0);
+        }
+    }
+    fn modified(&self) -> bool {
+        self.saved.style != self.draft
+    }
+    fn save(&mut self) -> bool {
+        let switching = ["cfg_layout", "cfg_language"]
+            .into_iter()
+            .any(|key| self.saved.style.values.get(key) != self.draft.values.get(key));
+        self.saved.style = self.draft.clone();
+        (self.apply)(Change::Apply(self.saved.clone()));
+        self.dirty(false);
+        switching
+    }
     fn build(&mut self) {
+        self.actions.clear();
         destroy(self.page);
         self.samples.clear();
         self.fields.clear();
@@ -287,27 +374,28 @@ impl Editor {
             return;
         }
         let footer = h - self.px(35);
-        let left = (w - self.px(FORM_WIDTH + 40)).clamp(self.px(157), self.px(242));
-        place(
-            self.category,
-            [
-                self.px(14),
-                self.px(14),
-                left - self.px(24),
-                self.px(35) - self.px(14),
-            ],
-        );
+        let left = (w - self.px(FORM_WIDTH + 40)).clamp(self.px(157), self.px(249));
         place(
             self.nav,
             [
                 self.px(14),
-                self.px(35),
-                left - self.px(24),
-                footer - self.px(46),
+                self.px(12),
+                left - self.px(9),
+                footer - self.px(22),
             ],
         );
-        send(self.nav, LB_SETITEMHEIGHT, 0, self.px(22) as isize);
-        let x = left + self.px(5);
+        send(
+            self.nav,
+            LB_SETITEMHEIGHT,
+            0,
+            ((self.px(705) / 38).max(self.px(18))) as isize,
+        );
+        for (i, page) in self.navigation.iter().enumerate() {
+            if page.is_none() {
+                send(self.nav, LB_SETITEMDATA, i, self.fonts[1].0.0 as isize);
+            }
+        }
+        let x = left + self.px(17);
         place(
             self.view,
             [x, self.px(4), w - x - self.px(8), footer - self.px(10)],
@@ -360,6 +448,31 @@ impl Editor {
         }
     }
     fn message(&mut self, msg: &MSG) -> bool {
+        if let Some(report) = &self.report
+            && let Ok(ready) = report.try_recv()
+        {
+            self.report = None;
+            alert(
+                self.root,
+                self.tr(if ready {
+                    "report_ready"
+                } else {
+                    "report_no_list"
+                }),
+                MB_ICONINFORMATION,
+            );
+        }
+        if self.picker.is_some() {
+            self.finish_picker();
+            if self.picker.is_some()
+                && matches!(
+                    msg.message,
+                    EVENT | WM_KEYDOWN | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK
+                )
+            {
+                return true;
+            }
+        }
         let w = msg.wParam.0;
         let from = HWND(msg.lParam.0 as *mut _);
         if msg.hwnd == self.root && msg.message != WM_KEYDOWN {
@@ -372,7 +485,7 @@ impl Editor {
                     for (h, _, _) in &self.footer {
                         set_font(*h, self.fonts[0].0);
                     }
-                    set_font(self.category, self.fonts[1].0);
+
                     for h in [self.nav, self.view, self.search] {
                         set_font(h, self.fonts[0].0);
                     }
@@ -406,6 +519,7 @@ impl Editor {
                         .iter()
                         .position(|f| matches!(f.kind,Kind::Color(h,_) if h==sender))
                     {
+                        self.dirty(true);
                         self.pick(i, true);
                     }
                 }
@@ -434,6 +548,11 @@ impl Editor {
             select(self.search);
             return true;
         }
+        // SAFETY: read the editor thread's own modifier state.
+        if key == b'S' as u16 && unsafe { GetKeyState(VK_CONTROL.0.into()) } < 0 {
+            self.command(APPLY, BN_CLICKED);
+            return true;
+        }
         if key == VK_F1.0 {
             self.command(HELP, 0);
             return true;
@@ -453,10 +572,9 @@ impl Editor {
                     && send(combo, CB_GETDROPPEDSTATE, 0, 0) != 0
             };
             if (self.tab == 0 && open(self.control(LIST_VIEW)))
-                || self
-                    .fields
-                    .iter()
-                    .any(|f| matches!(f.kind, Kind::Choice | Kind::Number(..)) && open(f.h))
+                || self.fields.iter().any(|f| {
+                    matches!(f.kind, Kind::Choice | Kind::Paint | Kind::Number(..)) && open(f.h)
+                })
             {
                 return false;
             }
@@ -483,11 +601,101 @@ impl Editor {
     }
 
     fn command(&mut self, id: usize, notification: u32) {
+        // Edit controls post EN_CHANGE during creation, before the new page is painted.
+        if notification == EN_CHANGE
+            && id >= FIELD
+            && let Some(field) = self.fields.get(id - FIELD)
+            && text(field.h) == self.draft.text(field.key, &field.default)
+        {
+            if matches!(field.kind, Kind::Color(..)) || self.tab == 1 {
+                self.update_swatches();
+            }
+            return;
+        }
+        if (id >= FIELD
+            && matches!(
+                notification,
+                EN_CHANGE | CBN_SELCHANGE | CBN_EDITCHANGE | BN_CLICKED
+            ))
+            || (matches!(id, RESET|NEW..=CLEAR_BG|FONT_PICK..=ALL_FONTS|APPLY_TO)
+                && notification == BN_CLICKED)
+        {
+            self.dirty(true);
+        }
+        if (forms::ACTION..FIELD).contains(&id) && notification == BN_CLICKED {
+            let Some(&action) = self.actions.get(id - forms::ACTION) else {
+                return;
+            };
+            if !self.collect(true) {
+                return;
+            }
+            if action == "Report" {
+                if self.report.is_none() {
+                    let owner = self.root.0 as isize;
+                    let (tx, rx) = flume::bounded(1);
+                    self.report = Some(rx);
+                    (self.apply)(Change::Report(
+                        self.draft.clone(),
+                        Box::new(move |ready| {
+                            if tx.send(ready).is_ok() {
+                                wake(owner);
+                            }
+                        }),
+                    ));
+                }
+                return;
+            }
+            if self.modified() {
+                if !alert(
+                    self.root,
+                    self.tr("more_prompt"),
+                    MB_YESNO | MB_ICONQUESTION,
+                ) {
+                    return;
+                }
+                let _ = self.save();
+            }
+            (self.apply)(Change::Open(action));
+            destroy(self.root);
+            return;
+        }
+        if (ACCENT..=CLEAR_IMAGE).contains(&id)
+            && notification == BN_CLICKED
+            && PAGES[self.tab] == "controls_more"
+        {
+            if !self.collect(true) {
+                return;
+            }
+            match id {
+                IMAGE => self.pick_background(),
+                CLEAR_IMAGE => self.set_background(String::new()),
+                _ => {
+                    let key = if id == ACCENT {
+                        "cfg_accent"
+                    } else {
+                        "cfg_tint"
+                    };
+                    let initial = self.draft.rgb(key, 0x5c97de);
+                    if let Some(value) = choose_color(self.root, initial, &mut self.custom) {
+                        self.draft
+                            .values
+                            .insert(key.into(), format!("#{value:06x}"));
+                        self.build();
+                        self.dirty(self.modified());
+                        focus(self.control(id));
+                    }
+                }
+            }
+            return;
+        }
         if id >= SWATCH && notification == BN_CLICKED {
             self.pick(id - SWATCH, false);
             return;
         }
         if id >= FIELD {
+            if notification == BN_CLICKED {
+                self.dependency(id);
+            }
             if matches!(
                 notification,
                 EN_CHANGE | CBN_SELCHANGE | CBN_EDITCHANGE | BN_CLICKED
@@ -499,13 +707,34 @@ impl Editor {
         match (id, notification) {
             (NAV, LBN_SELCHANGE) => {
                 let i = send(self.nav, LB_GETCURSEL, 0, 0) as usize;
-                if i < PAGES.len() && self.tab != i && self.collect(true) {
-                    self.tab = i;
+                let current = self
+                    .navigation
+                    .iter()
+                    .position(|p| *p == Some(self.tab))
+                    .unwrap();
+                let next = if i < current && i > 0 {
+                    i - 1
+                } else {
+                    i.saturating_add(1)
+                };
+                let page = self
+                    .navigation
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .or_else(|| self.navigation.get(next).copied().flatten());
+                if let Some(page) = page
+                    && self.tab != page
+                    && self.collect(true)
+                {
+                    self.tab = page;
+                    self.last_match = None;
                     self.x = 0;
                     self.y = 0;
                     self.build();
                 }
-                send(self.nav, LB_SETCURSEL, self.tab, 0);
+                self.select_tab();
+                self.dirty(self.modified());
             }
             (LIST_VIEW, CBN_SELCHANGE) => {
                 let view = self.control(LIST_VIEW);
@@ -520,8 +749,7 @@ impl Editor {
             }
             (OK | APPLY, BN_CLICKED) => {
                 if self.collect(true) {
-                    (self.apply)(self.draft.clone());
-                    if id == OK {
+                    if self.save() || id == OK {
                         destroy(self.root);
                     }
                 }
@@ -542,7 +770,16 @@ impl Editor {
                     MB_YESNO | MB_ICONQUESTION,
                 ) {
                     for f in &self.fields {
-                        self.draft.values.remove(f.key);
+                        if let Some(v) = self
+                            .defaults
+                            .values
+                            .get(f.key)
+                            .filter(|_| f.key.starts_with("cfg_") && f.key != "cfg_layout")
+                        {
+                            self.draft.values.insert(f.key.into(), v.clone());
+                        } else if !matches!(f.key, "cfg_tag" | "cfg_layout") {
+                            self.draft.values.remove(f.key);
+                        }
                     }
                     if self.tab == 0 {
                         for group in LIST {
@@ -603,6 +840,7 @@ impl Editor {
             }
             (EXPRESSION, EN_CHANGE | EN_KILLFOCUS) if self.tab == 3 => {
                 if self.save_pattern() {
+                    self.dirty(true);
                     let i = send(self.control(RULES), LB_GETCURSEL, 0, 0) as usize;
                     if i < self.draft.rules.len() {
                         self.selected = i;
@@ -638,6 +876,12 @@ impl Editor {
             match f.kind {
                 Kind::Check => value = send(f.h, BM_GETCHECK, 0, 0).to_string(),
                 Kind::Choice => value = send(f.h, CB_GETCURSEL, 0, 0).to_string(),
+                Kind::Paint => {
+                    let index = send(f.h, CB_GETCURSEL, 0, 0) as usize;
+                    if let Some(name) = forms::paint_values(f.key).get(index) {
+                        value = (*name).to_owned();
+                    }
+                }
                 Kind::Color(..) => match parse_hex(&value) {
                     Some(c) => value = format!("{c:06X}"),
                     None => error = Some(self.tr("invalid_hex").to_owned()),
@@ -685,7 +929,10 @@ impl Editor {
                     select(h);
                     return false;
                 }
-            } else if value == f.default && !explicit_template {
+            } else if value == f.default
+                && !explicit_template
+                && (!f.key.starts_with("cfg_") || f.key == "cfg_tag")
+            {
                 self.draft.values.remove(f.key);
             } else {
                 self.draft.values.insert(f.key.into(), value);
@@ -708,11 +955,29 @@ impl Editor {
             .as_ref()
             .filter(|(old, _)| *old == needle)
             .map_or(0, |(_, at)| at + 1);
-        let original = self.tab;
-        for step in 0..=PAGES.len() {
+        let order: Vec<_> = self.navigation.iter().filter_map(|&p| p).collect();
+        let original = order.iter().position(|&p| p == self.tab).unwrap();
+        for step in 0..=order.len() {
+            let page = order[(original + step) % order.len()];
+            let heading = self.tr(PAGES[page]).to_lowercase().contains(&needle)
+                || PAGES[page].contains(&needle);
             if step != 0 {
-                self.tab = (original + step) % PAGES.len();
+                if step != order.len()
+                    && !heading
+                    && page >= 6
+                    && !forms::has_match(PAGES[page], self.chinese, &needle)
+                {
+                    continue;
+                }
+                self.tab = page;
                 self.build();
+            }
+            if step > 0 && heading {
+                self.last_match = None;
+                self.scroll(0, 0);
+                self.select_tab();
+                focus(self.nav);
+                return;
             }
             let from = if step == 0 { start } else { 0 };
             if let Some((ix, f)) = self.fields.iter().enumerate().skip(from).find(|(_, f)| {
@@ -720,7 +985,20 @@ impl Editor {
             }) {
                 let target = f.h;
                 self.last_match = Some((needle, ix));
-                send(self.nav, LB_SETCURSEL, self.tab, 0);
+                self.select_tab();
+                self.reveal(target);
+                focus(target);
+                return;
+            }
+            if let Some(ix) = (0..self.actions.len()).find(|i| {
+                self.fields.len() + *i >= from
+                    && text(self.control(forms::ACTION + *i))
+                        .to_lowercase()
+                        .contains(&needle)
+            }) {
+                self.last_match = Some((needle, self.fields.len() + ix));
+                self.select_tab();
+                let target = self.control(forms::ACTION + ix);
                 self.reveal(target);
                 focus(target);
                 return;
@@ -854,6 +1132,7 @@ impl Editor {
         }
     }
     fn toggle_rule(&mut self, i: usize) {
+        self.dirty(true);
         self.save_pattern();
         if let Some(rule) = self.draft.rules.get_mut(i) {
             rule.enabled = !rule.enabled;
@@ -929,6 +1208,10 @@ mod tests {
         assert_eq!(
             zh.len(),
             include_str!("style_editor/labels.tsv").lines().count()
+                + forms::titles(true)
+                    .map(|(k, _)| k)
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
         );
         assert!(zh.keys().eq(en.keys()));
         for language in [&zh, &en] {

@@ -21,7 +21,7 @@ use gpui::{
     px,
 };
 
-use super::{Explorer, ViewMode, layout};
+use super::{Explorer, GoBack, GoForward, GoUp, Refresh, SelectAll, ViewMode, layout};
 use crate::prefs::Col;
 use crate::press_guard::is_double_click;
 use crate::theme;
@@ -41,6 +41,33 @@ pub(crate) struct Marquee {
     /// The item whose row's blank space it was started from (#917): that row doesn't drag its
     /// item meanwhile. `None`: started from empty list space.
     row: Option<usize>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum BlankAction {
+    Up,
+    Back,
+    Forward,
+    Refresh,
+    Top,
+    SelectAll,
+}
+
+impl BlankAction {
+    /// The two event menus use the same indexes. Only Default on a double-click
+    /// inherits the existing setting; None (1) always disables the action.
+    fn choice(index: i32, default_up: bool) -> Option<Self> {
+        match index {
+            0 if default_up => Some(Self::Up),
+            2 => Some(Self::Up),
+            3 => Some(Self::Back),
+            4 => Some(Self::Forward),
+            5 => Some(Self::Refresh),
+            6 => Some(Self::Top),
+            7 => Some(Self::SelectAll),
+            _ => None,
+        }
+    }
 }
 
 /// Visible list bounds (for marquee and auto-scroll)
@@ -93,19 +120,87 @@ impl Explorer {
         button: gpui::Stateful<gpui::Div>,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        button.on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, _: &MouseDownEvent, _, _| this.press.row = true),
-        )
+        button
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseDownEvent, _, _| this.press.row = true),
+            )
+            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+    }
+
+    fn run_blank_action(
+        &mut self,
+        action: BlankAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.marquee = None;
+        self.press.rename_wait = None;
+        self.press.hover_pick = None;
+        match action {
+            BlankAction::Up => self.go_up(&GoUp, window, cx),
+            BlankAction::Back => self.go_back(&GoBack, window, cx),
+            BlankAction::Forward => self.go_forward(&GoForward, window, cx),
+            BlankAction::Refresh => self.refresh(&Refresh, window, cx),
+            BlankAction::Top => {
+                self.scroll_active_to_top();
+                cx.notify();
+            }
+            BlankAction::SelectAll => self.select_all(&SelectAll, window, cx),
+        }
+    }
+
+    pub(super) fn on_list_middle_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.renaming.is_some()
+            || (self.columns_active() && event.position.x < self.marquee_origin().x)
+        {
+            return;
+        }
+        let choice = crate::xy_style::current().number("cea_middle_blank", 0);
+        if let Some(action) = BlankAction::choice(choice, false) {
+            cx.stop_propagation();
+            window.focus(&self.list_focus, cx);
+            self.run_blank_action(action, window, cx);
+        }
     }
 
     /// Left press on the list. Items handle their own presses; empty space starts a marquee.
-    pub(super) fn on_list_left_down(&mut self, event: &MouseDownEvent, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.press.row) || !self.marquee_allowed() {
+    pub(super) fn on_list_left_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.list_focus, cx);
+        // Both presses must have been on empty space, not a row or a button.
+        let twice = self
+            .press
+            .twice_on_empty(is_double_click(event.click_count));
+        if std::mem::take(&mut self.press.row) {
             return;
         }
         // Presses in the levels above are not the current column's: no marquee, nothing cleared.
         if self.columns_active() && event.position.x < self.marquee_origin().x {
+            self.press.empty_at = None;
+            return;
+        }
+        if twice {
+            let choice = crate::xy_style::current().number("cea_double_blank", 0);
+            let up = crate::settings::SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .double_click_up;
+            if let Some(action) = BlankAction::choice(choice, up) {
+                self.run_blank_action(action, window, cx);
+                return;
+            }
+        }
+        if !self.marquee_allowed() {
             return;
         }
         let additive = event.modifiers.control;
@@ -623,4 +718,20 @@ pub(crate) fn marquee_box(
             .border_color(line)
             .into_any_element()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BlankAction;
+
+    #[test]
+    fn only_default_inherits_double_click_up() {
+        assert_eq!(BlankAction::choice(0, false), None);
+        assert_eq!(BlankAction::choice(0, true), Some(BlankAction::Up));
+        assert_eq!(BlankAction::choice(1, true), None);
+        assert_eq!(BlankAction::choice(2, false), Some(BlankAction::Up));
+        assert_eq!(BlankAction::choice(3, true), Some(BlankAction::Back));
+        assert_eq!(BlankAction::choice(7, false), Some(BlankAction::SelectAll));
+        assert_eq!(BlankAction::choice(99, true), None);
+    }
 }

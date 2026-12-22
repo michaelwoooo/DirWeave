@@ -284,7 +284,12 @@ impl Explorer {
                 .map_or(ItemIcon::Type, ItemIcon::Target),
         };
         let cut_off = marks.cut_off.get(k).copied().unwrap_or(false);
-        let name = self.shown_name_of(entry);
+        let mut name = self.shown_name_of(entry);
+        if let Some(dir) = self.current_path()
+            && let Some(tag) = crate::xy_style::tag_for(dir, &entry.name)
+        {
+            name = format!("{name}  [{tag}]").into();
+        }
         let found = marks
             .words
             .as_ref()

@@ -105,7 +105,7 @@ impl Explorer {
             .into_any_element()
     }
 
-    fn toggle_checked(&mut self, ix: usize, cx: &mut Context<Self>) {
+    pub(super) fn toggle_checked(&mut self, ix: usize, cx: &mut Context<Self>) {
         if self.search.mode {
             self.search_check(ix);
             cx.notify();

@@ -1,5 +1,5 @@
-//! A passive preview for Classic. Its target is the pointed row, never the selection or the
-//! Quick Look cursor. Each hover owns its timer, reply receiver and temporary key listener.
+//! Classic's passive hover card and temporary left-button image enlargement. They share a
+//! cancellable timer, reply receiver, key interceptor and window-wide dismissal listeners.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -8,21 +8,37 @@ use std::time::Duration;
 use arke_core::Entry;
 use arke_core::filetype::{FileKind, file_kind};
 use arke_core::format::format_size;
+use arke_core::wildcard::Wildcard;
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, Div, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
-    ObjectFit, Pixels, Point, RenderImage, ScrollEvent, ScrollHandle, SharedString, Stateful,
-    Subscription, Task, Window, anchored, canvas, deferred, div, img, point, prelude::*, px,
+    AnyElement, App, Context, DispatchPhase, Div, MouseButton, MouseDownEvent, MouseExitEvent,
+    MouseMoveEvent, MouseUpEvent, ObjectFit, Pixels, Point, RenderImage, ScrollEvent, ScrollHandle,
+    SharedString, Stateful, Subscription, Task, Window, anchored, canvas, deferred, div, img,
+    point, prelude::*, px,
 };
 
-use super::{Explorer, Services, spawn_thread};
-use crate::theme;
+use super::{Explorer, Services, preview, spawn_thread};
+use crate::{theme, xy_style};
 
-const DELAY: Duration = Duration::from_millis(500);
+// XY's drag-friendly interval: ordinary clicks and the start of a drag do no image I/O.
+const HOLD_DELAY: Duration = Duration::from_millis(150);
 const TEXT_HEAD: u64 = 64 * 1024;
 const MAX_PICTURE: u64 = 32 << 20;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Target {
+    Hover(usize),
+    Icon(usize),
+    Preview { look: bool },
+}
+
+impl Target {
+    fn is_hold(self) -> bool {
+        !matches!(self, Self::Hover(_))
+    }
+}
+
 pub(super) struct Hover {
-    ix: usize,
+    target: Target,
     path: PathBuf,
     entry: Entry,
     anchor: Point<Pixels>,
@@ -41,7 +57,46 @@ struct Content {
 
 enum Body {
     Text(SharedString),
-    Picture(Arc<RenderImage>),
+    Picture(Arc<RenderImage>, (u32, u32)),
+}
+
+pub(super) fn blowup_enabled() -> bool {
+    theme::classic() && xy_style::current().flag("mouse_blowup", false)
+}
+
+pub(super) fn plain_press(event: &MouseDownEvent) -> bool {
+    event.click_count == 1
+        && !event.modifiers.modified()
+        && !crate::platform::sys::pointer_is_touch_or_pen()
+}
+
+fn hover_delay(style: &xy_style::Style) -> Duration {
+    Duration::from_millis(style.number("hover_delay_ms", 500).clamp(0, 5000) as u64)
+}
+
+/// Patterns with a separator or drive match the whole path. A final separator alone
+/// addresses just that directory's immediate children; a trailing `\*` includes descendants.
+fn excluded(path: &Path, patterns: &str) -> bool {
+    if patterns.is_empty() {
+        return false;
+    }
+    let full = path.to_string_lossy().replace('/', "\\");
+    let (parent, name) = full.split_at(full.rfind('\\').map_or(0, |i| i + 1));
+    patterns
+        .split(';')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .any(|s| {
+            let pattern = s.replace('/', "\\");
+            let candidate = if pattern.ends_with('\\') {
+                parent
+            } else if pattern.contains(['\\', ':']) {
+                &full
+            } else {
+                name
+            };
+            Wildcard::new(&pattern).is_match(candidate)
+        })
 }
 
 fn eligible(entry: &Entry) -> bool {
@@ -61,7 +116,13 @@ fn eligible(entry: &Entry) -> bool {
     }
 }
 
-fn read(services: &Services, path: &Path, entry: &Entry) -> Option<Content> {
+fn read(
+    services: &Services,
+    path: &Path,
+    entry: &Entry,
+    svg: &gpui::SvgRenderer,
+    blowup: bool,
+) -> Option<Content> {
     let shell = &services.shell;
     let mut details = vec![format_size(entry.size)];
     if let Some(stamp) = entry.modified {
@@ -87,16 +148,33 @@ fn read(services: &Services, path: &Path, entry: &Entry) -> Option<Content> {
             }
             Body::Text(text.replace('\r', "\n").replace('\t', "    ").into())
         }
+        FileKind::Image if entry.extension() == "svg" => {
+            let preview::PreviewData::Image {
+                image,
+                width,
+                height,
+                ..
+            } = preview::load_svg(&*services.fs, svg, path, entry.size)
+            else {
+                return None;
+            };
+            Body::Picture(image, (width, height))
+        }
         FileKind::Image => {
             let bytes = services.fs.read(path, MAX_PICTURE).ok()?;
-            let photo = arke_core::thumbs::decode_photo(&bytes, 1024).ok()?;
+            let side = if blowup { preview::ZOOM_SIDE } else { 1024 };
+            let photo = arke_core::thumbs::decode_photo(&bytes, side).ok()?;
             details.push(format!("{} × {}", photo.width, photo.height));
-            Body::Picture(crate::media::to_render_image(photo.image)?)
+            Body::Picture(
+                crate::media::to_render_image(photo.image)?,
+                (photo.width, photo.height),
+            )
         }
         FileKind::Pdf => {
             let page = shell.render_pdf(path, 0, (900, 900)).ok()?;
             details.push(format!("1 / {}", page.pages));
-            Body::Picture(crate::media::to_render_image(page.image)?)
+            let size = (page.image.width, page.image.height);
+            Body::Picture(crate::media::to_render_image(page.image)?, size)
         }
         _ => return None,
     };
@@ -108,10 +186,72 @@ fn read(services: &Services, path: &Path, entry: &Entry) -> Option<Content> {
 
 impl Explorer {
     pub(super) fn can_hover(&self, entry: &Entry) -> bool {
+        if !theme::classic()
+            || !self.display.classic_hover
+            || crate::prefs::point_to_select()
+            || !eligible(entry)
+        {
+            return false;
+        }
+        let style = xy_style::current();
+        match file_kind(entry) {
+            FileKind::Code | FileKind::Text => style.flag("hover_text", true),
+            FileKind::Image => style.flag("hover_images", true),
+            FileKind::Pdf => style.flag("hover_pdf", true),
+            _ => false,
+        }
+    }
+
+    /// Only the visual, not the caption, gets the hold gesture. Leave the row's normal
+    /// mouse-down and drag handlers in place, including when passive hover is off.
+    pub(super) fn blowup_icon(
+        visual: AnyElement,
+        ix: usize,
+        entry: &Entry,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        if !Self::can_blowup_icon(entry) {
+            return visual;
+        }
+        let icon = div()
+            .flex_none()
+            .child(visual)
+            .debug_selector(move || format!("blowup-icon-{ix}"));
+        Self::on_icon_press(icon, ix, cx).into_any_element()
+    }
+
+    pub(super) fn can_blowup_icon(entry: &Entry) -> bool {
         theme::classic()
-            && self.display.classic_hover
-            && !crate::prefs::point_to_select()
+            && file_kind(entry) == FileKind::Image
+            && blowup_enabled()
             && eligible(entry)
+    }
+
+    pub(super) fn on_icon_press<E: gpui::InteractiveElement>(
+        icon: E,
+        ix: usize,
+        cx: &Context<Self>,
+    ) -> E {
+        icon.on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                if plain_press(e) && this.hover_allowed(false, window, cx) {
+                    this.start_hover(Target::Icon(ix), e.position, window, cx);
+                }
+            }),
+        )
+    }
+
+    pub(super) fn blowup_preview(
+        &mut self,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let look = self.quick_look.open;
+        if blowup_enabled() && self.hover_allowed(look, window, cx) {
+            self.start_hover(Target::Preview { look }, at, window, cx);
+        }
     }
 
     pub(super) fn hover_zone(
@@ -137,17 +277,24 @@ impl Explorer {
     pub(super) fn hover_events(d: Stateful<Div>, ix: usize, cx: &Context<Self>) -> Stateful<Div> {
         d.on_mouse_move(
             cx.listener(move |this, event: &MouseMoveEvent, window, cx| {
+                if this
+                    .hover_preview
+                    .as_ref()
+                    .is_some_and(|h| h.target.is_hold())
+                {
+                    return; // The window-wide hold listeners handle movement, even outside this row.
+                }
                 if event.pressed_button.is_some()
                     || event.modifiers.modified()
                     || crate::platform::sys::pointer_is_touch_or_pen()
                     || window.last_input_was_keyboard()
-                    || !this.hover_allowed(window, cx)
+                    || !this.hover_allowed(false, window, cx)
                 {
                     this.dismiss_hover(cx);
                     return;
                 }
                 if let Some(current) = &this.hover_preview
-                    && current.ix == ix
+                    && current.target == Target::Hover(ix)
                 {
                     let moved = event.position - current.anchor;
                     if current.content.is_some() || moved.x.abs().max(moved.y.abs()) < theme::s_4()
@@ -155,17 +302,17 @@ impl Explorer {
                         return;
                     }
                 }
-                this.start_hover(ix, event.position, window, cx);
+                this.start_hover(Target::Hover(ix), event.position, window, cx);
             }),
         )
     }
 
-    fn hover_allowed(&self, window: &Window, cx: &App) -> bool {
+    fn hover_allowed(&self, look: bool, window: &Window, cx: &App) -> bool {
         // GPUI redraws in keyboard modality before dispatching the Escape interceptor.
         // Keep the visible preview and its subscription alive until that dispatch.
         window.is_window_active()
             && !cx.has_active_drag()
-            && !self.quick_look.open
+            && self.quick_look.open == look
             && self.context_menu.open.is_none()
             && !self.confirm_dialog.is_open()
             && self.renaming.is_none()
@@ -190,38 +337,79 @@ impl Explorer {
         list.0.borrow().base_handle.offset()
     }
 
+    fn hover_target(&self, target: Target, cx: &App) -> Option<(PathBuf, Entry)> {
+        if target.is_hold() && !blowup_enabled() {
+            return None;
+        }
+        let ix = match target {
+            Target::Hover(ix) | Target::Icon(ix) => ix,
+            Target::Preview { look } => {
+                if !look && !(self.preview_shown() || self.hosts_shared_preview()) {
+                    return None;
+                }
+                let p = self.preview.read(cx).preview.as_ref()?;
+                return matches!(p.body, preview::PreviewBody::Image { .. })
+                    .then(|| (p.path.clone(), p.entry.clone()));
+            }
+        };
+        let entry = self.hover_item(ix)?;
+        let (path, false) = self.path_at(ix)? else {
+            return None;
+        };
+        if matches!(target, Target::Hover(_)) {
+            if !self.can_hover(&entry)
+                || excluded(&path, xy_style::current().text("hover_blacklist", ""))
+            {
+                return None;
+            }
+        } else if !eligible(&entry) || file_kind(&entry) != FileKind::Image {
+            return None;
+        }
+        Some((path, entry))
+    }
+
     fn hover_current(&self, window: &Window, cx: &App) -> bool {
         let Some(h) = &self.hover_preview else {
             return false;
         };
-        self.hover_allowed(window, cx)
-            && self.hover_offset() == h.list_offset
-            && self.path_at(h.ix).is_some_and(|(path, _)| path == h.path)
-            && self.hover_item(h.ix).is_some_and(|entry| {
-                self.can_hover(&entry)
-                    && entry.modified == h.entry.modified
-                    && entry.size == h.entry.size
-            })
+        self.hover_allowed(
+            matches!(h.target, Target::Preview { look: true }),
+            window,
+            cx,
+        ) && (matches!(h.target, Target::Preview { .. }) || self.hover_offset() == h.list_offset)
+            && self
+                .hover_target(h.target, cx)
+                .is_some_and(|(path, entry)| {
+                    path == h.path
+                        && entry.modified == h.entry.modified
+                        && entry.size == h.entry.size
+                })
     }
 
     fn start_hover(
         &mut self,
-        ix: usize,
+        target: Target,
         anchor: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.dismiss_hover(cx);
-        let Some(entry) = self.hover_item(ix).filter(|entry| self.can_hover(entry)) else {
+        let Some((path, entry)) = self.hover_target(target, cx) else {
             return;
         };
-        let Some((path, false)) = self.path_at(ix) else {
-            return;
-        };
-        let Some(dir) = path.parent() else { return };
-        if !self.media_is_local(dir, cx) {
+        if !matches!(target, Target::Preview { .. })
+            && !path
+                .parent()
+                .is_some_and(|dir| self.media_is_local(dir, cx))
+        {
             return;
         }
+        let hold = target.is_hold();
+        let delay = if hold {
+            HOLD_DELAY
+        } else {
+            hover_delay(&xy_style::current())
+        };
         let handle = window.window_handle();
         let weak = cx.weak_entity();
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
@@ -233,20 +421,37 @@ impl Explorer {
             }
         });
         let load = cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(DELAY).await;
-            let Ok(Some((services, path, entry))) = this.update_in(cx, |this, window, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let Ok(Some((services, path, entry, svg))) = this.update_in(cx, |this, window, cx| {
                 if !this.hover_current(window, cx) {
                     return None;
                 }
+                // Reuse the picture already on screen, even for an archive or remote file.
+                if matches!(target, Target::Preview { .. }) {
+                    let (image, size) = this.preview.update(cx, |p, _| p.blowup_picture())?;
+                    this.hover_preview.as_mut()?.content = Some(Content {
+                        body: Body::Picture(image, size),
+                        details: SharedString::default(),
+                    });
+                    cx.notify();
+                    return None;
+                }
                 let h = this.hover_preview.as_ref()?;
-                Some((this.services.clone(), h.path.clone(), h.entry.clone()))
+                Some((
+                    this.services.clone(),
+                    h.path.clone(),
+                    h.entry.clone(),
+                    cx.svg_renderer(),
+                ))
             }) else {
                 return;
             };
             let (tx, rx) = flume::bounded(1);
             spawn_thread("hover-preview", move || {
                 if !tx.is_disconnected() {
-                    let _ = tx.send(read(&services, &path, &entry));
+                    let _ = tx.send(read(&services, &path, &entry, &svg, hold));
                 }
             });
             let Ok(Some(content)) = rx.recv_async().await else {
@@ -262,7 +467,7 @@ impl Explorer {
             });
         });
         self.hover_preview = Some(Hover {
-            ix,
+            target,
             path,
             entry,
             anchor,
@@ -277,7 +482,11 @@ impl Explorer {
     }
 
     pub(super) fn leave_hover(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if self.hover_preview.as_ref().is_some_and(|h| h.ix == ix) {
+        if self
+            .hover_preview
+            .as_ref()
+            .is_some_and(|h| h.target == Target::Hover(ix))
+        {
             self.dismiss_hover(cx);
         }
     }
@@ -292,23 +501,67 @@ impl Explorer {
         visible
     }
 
+    fn hold_moved(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let Some(h) = &self.hover_preview else { return };
+        if matches!(h.target, Target::Hover(_)) {
+            return;
+        }
+        let moved = event.position - h.anchor;
+        let threshold = cx.drag_threshold();
+        if event.pressed_button != Some(MouseButton::Left)
+            || moved.x.abs() > threshold.width
+            || moved.y.abs() > threshold.height
+            || cx.has_active_drag()
+            || event.modifiers.modified()
+        {
+            // Don't consume the move: the row may start a drag on this very event.
+            self.dismiss_hover(cx);
+        }
+    }
+
     pub(super) fn render_hover(
         &mut self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        self.hover_preview.as_ref()?;
-        if !self.hover_current(window, cx) {
-            if let Some(h) = self.hover_preview.take() {
-                h.release(cx);
-            }
+        if self.hover_preview.is_some()
+            && !self.hover_current(window, cx)
+            && let Some(h) = self.hover_preview.take()
+        {
+            h.release(cx);
+        }
+        // Register before the press, not on its first repaint: even a down/up pair within
+        // the same frame must cancel the pending read. Capture sees releases outside the item.
+        let holds = blowup_enabled();
+        if self.hover_preview.is_none() && !holds {
             return None;
         }
-        let h = self.hover_preview.as_ref()?;
         let this = cx.weak_entity();
         let listeners = canvas(
             |_, _, _| (),
             move |_, _, window, _| {
+                if holds {
+                    let up = this.clone();
+                    window.on_mouse_event(move |e: &MouseUpEvent, phase, _, cx| {
+                        if phase.capture() && e.button == MouseButton::Left {
+                            let _ = up.update(cx, |this, cx| {
+                                if this
+                                    .hover_preview
+                                    .as_ref()
+                                    .is_some_and(|h| h.target.is_hold())
+                                {
+                                    this.dismiss_hover(cx);
+                                }
+                            });
+                        }
+                    });
+                    let moved = this.clone();
+                    window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
+                        if phase.capture() {
+                            let _ = moved.update(cx, |this, cx| this.hold_moved(e, cx));
+                        }
+                    });
+                }
                 let press = this.clone();
                 window.on_mouse_event(move |_: &MouseDownEvent, phase, _, cx| {
                     if phase.capture() {
@@ -346,10 +599,10 @@ impl Explorer {
         .absolute()
         .top_0()
         .left_0();
-        let card = h
-            .content
+        let card = self
+            .hover_preview
             .as_ref()
-            .and_then(|content| h.card(content, window));
+            .and_then(|h| h.card(h.content.as_ref()?, window));
         Some(
             div()
                 .absolute()
@@ -364,16 +617,55 @@ impl Explorer {
 
 impl Hover {
     pub(super) fn release(self, cx: &mut App) {
-        if let Some(Content {
-            body: Body::Picture(image),
-            ..
-        }) = self.content
+        // A pane image is borrowed: its preview/zoom cache owns its GPU lifetime.
+        if !matches!(self.target, Target::Preview { .. })
+            && let Some(Content {
+                body: Body::Picture(image, _),
+                ..
+            }) = self.content
         {
             crate::media::drop_image_later(image, cx);
         }
     }
 
+    fn blowup(content: &Content, window: &Window) -> Option<AnyElement> {
+        let viewport = window.viewport_size();
+        let Body::Picture(image, size) = &content.body else {
+            return None;
+        };
+        let rect = preview::blowup_rect(
+            viewport,
+            *size,
+            window.scale_factor(),
+            xy_style::current().flag("blowup_fit", true),
+        );
+        let picture = img(Arc::clone(image))
+            .absolute()
+            .left(rect.origin.x)
+            .top(rect.origin.y)
+            .w(rect.size.width)
+            .h(rect.size.height);
+        let veil = div()
+            .id("classic-blowup")
+            .debug_selector(|| "classic-blowup".into())
+            .occlude()
+            .relative()
+            .overflow_hidden()
+            .w(viewport.width)
+            .h(viewport.height)
+            .bg(theme::scrim_strong())
+            .child(picture);
+        Some(
+            deferred(anchored().position(Point::default()).child(veil))
+                .with_priority(3)
+                .into_any_element(),
+        )
+    }
+
     fn card(&self, content: &Content, window: &Window) -> Option<AnyElement> {
+        if self.target.is_hold() {
+            return Self::blowup(content, window);
+        }
         let viewport = window.viewport_size();
         let gap = theme::s_16();
         let right = viewport.width - self.anchor.x;
@@ -382,7 +674,7 @@ impl Hover {
         let available = viewport.height - gap * 2.;
         let height = match &content.body {
             Body::Text(_) => theme::scaled_px(342.).min(available),
-            Body::Picture(image) => {
+            Body::Picture(image, _) => {
                 let size = image.size(0);
                 let ratio = size.width.0 as f32 / size.height.0 as f32;
                 let height = (width / ratio + footer_height)
@@ -402,7 +694,7 @@ impl Hover {
         };
         let top = (self.anchor.y - height * 0.35).clamp(gap, viewport.height - gap - height);
         let body = match &content.body {
-            Body::Picture(image) => img(Arc::clone(image))
+            Body::Picture(image, _) => img(Arc::clone(image))
                 .size_full()
                 .aspect_ratio((width - px(2.)) / (height - footer_height - px(2.)))
                 .object_fit(ObjectFit::Contain)
@@ -478,5 +770,31 @@ impl Hover {
                 .with_priority(1)
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blacklist_distinguishes_names_paths_and_direct_children() {
+        let file = Path::new(r"C:\Work\backup\One.TxT");
+        assert!(excluded(file, " ; *.bak ; one.??t "));
+        assert!(excluded(file, "*/BACKUP/*"));
+        assert!(excluded(file, r"C:\Work\*"));
+        assert!(excluded(file, r"c:\work\back?p\"));
+        assert!(!excluded(file, r"c:\work\;*.log; ;"));
+        assert!(!excluded(file, r"d:\*.txt;One"));
+    }
+
+    #[test]
+    fn hover_delay_is_bounded_even_for_imported_styles() {
+        let mut style = xy_style::Style::default();
+        assert_eq!(hover_delay(&style), Duration::from_millis(500));
+        for (raw, ms) in [("-5", 0), ("0", 0), ("51", 51), ("5100", 5000), ("?", 500)] {
+            style.values.insert("hover_delay_ms".into(), raw.into());
+            assert_eq!(hover_delay(&style), Duration::from_millis(ms));
+        }
     }
 }

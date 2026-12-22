@@ -662,6 +662,7 @@ pub(crate) fn order_keys(order: &[Col]) -> Vec<String> {
 pub(crate) fn apply(settings: &Settings, cx: &mut App) {
     let mut changed = classic::apply(settings);
     changed |= crate::xy_style::apply(settings);
+    crate::explorer::UndoHistory::apply_settings(cx);
     for (slot, value) in [
         (&FULL_DATES, settings.full_dates),
         (&SHOW_MODIFIED, settings.show_modified),

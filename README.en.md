@@ -18,10 +18,10 @@ Keep your source folder on the left and the destination on the right. Each pane 
 
 DirWeave supports **Windows 10 version 1809 or later and Windows 11 (x64)**. Choose one executable under **Assets** on the [DirWeave releases page](https://github.com/michaelwoooo/DirWeave/releases).
 
-| Edition | File for 1.1.0 | How to use it |
+| Edition | File for 1.2.0 | How to use it |
 | --- | --- | --- |
-| **Installer (recommended)** | `DirWeave-1.1.0-x64-Setup.exe` | Choose an empty local folder for your account. Repairs and upgrades reuse the installed path. |
-| **Portable** | `DirWeave-1.1.0-x64-Portable.exe` | Run it in its own writable folder. Take the adjacent `DirWeave.data` folder with you when moving it. |
+| **Installer (recommended)** | `DirWeave-1.2.0-x64-Setup.exe` | Choose an empty local folder for your account. Repairs and upgrades reuse the installed path. |
+| **Portable** | `DirWeave-1.2.0-x64-Portable.exe` | Run it in its own writable folder. Take the adjacent `DirWeave.data` folder with you when moving it. |
 
 The two editions store settings separately. Windows File Explorer remains the default unless you opt in.
 
@@ -29,24 +29,26 @@ The two editions store settings separately. Windows File Explorer remains the de
 
 - **Panes:** Press `F10` to switch between one and two panes. In dual-pane mode, `Alt`-click a folder in the tree to open it on the opposite side.
 - **Visual cues:** The active pane has a white background and a blue (left) or brown (right) path bar. Dark green marks changes in the last 30 minutes and light green marks earlier changes today.
-- **Settings → Appearance → Colors and styles:** Customize tree, tabs, panes, lists, highlights, dark mode, ordered color filters, fonts and templates. Choose one of four palettes, enter RGB values or turn highlighting off.
+- **F9 → Colors and Styles:** Customize tree, tabs, panes, lists, highlights, dark mode, ordered color filters, fonts and templates. Change or disable time-based rules in Color Filters.
 - **Whole-PC search:** When enabled, DirWeave can reuse a running Everything 1.4-compatible index. Other local drives use the built-in scanner. DirWeave never installs or starts Everything. You can disable the integration.
 - **Filenames:** The Name column shows full filenames such as `manual.pdf` by default. Show or hide the separate Extension column independently.
 - **Navigation:** Press `Ctrl+L` to enter a path, `Ctrl+J` to filter the current list, or `Ctrl+F` to search by scope, type, date or size.
 - **Previews:** Hover for half a second to preview supported local text files, images or the first page of a PDF. Press Space for Quick Look and `Esc` to close it.
-- **Layout:** Drag toolbar buttons in the layout editor. Press `Ctrl+,` to open Settings, choose a different layout profile or turn hover previews off.
+- **Layout:** Drag toolbar buttons in the layout editor. In Classic, press `F9` or `Ctrl+,` to search 30 configuration pages in eight groups, switch layouts or turn hover previews off.
 
 ## Plugins and dual-pane comparison
 
-Choose an installed copy of **Beyond Compare** or **WinMerge** in Settings → Plugins. Press `Ctrl+Alt+D` to launch a comparison in its own window. Select one item per side to compare different names, one item to match by name, or nothing to compare the current folders. The Tools menu also offers a folders-only command that ignores selections.
+Both Windows releases include **WinMerge 2.16.60.2**. No additional installation or download is required. To change tools, open Plugins → Plugin Manager, select a tool, click **Set default**, then Apply. The built-in **DirWeave Text** compares two UTF-8 files in read-only mode and highlights added, removed and changed lines. For folder comparison, choose a ready **WinMerge** or **Beyond Compare** integration.
 
-This page also controls the built-in Everything search plugin. Third-party [API v1 manifests](docs/plugins/example.json) support comparison tools only. Bind a trusted local EXE separately: it runs with your permissions. External software is not bundled. [Plugin guide (中文)](docs/plugins/README.md)
+Press `Ctrl+Alt+D` to launch a comparison in its own window. Select one item per side to compare different names, one item to match by name, or nothing to compare the current folders. The Plugins menu also offers a folders-only command that ignores selections.
+
+This page also controls the built-in Everything search plugin. Third-party [API v1 manifests](docs/plugins/example.json) support comparison tools only. Bind a trusted local EXE separately: it runs with your permissions. Everything and Beyond Compare are separate downloads. [Plugin guide (中文)](docs/plugins/README.md)
 
 ## Windows integration
 
-Both editions support the Windows tray. Control the icon and background operation separately in Settings → General. Click the icon to restore a window. Right-click to open, create a new window, go to Settings or quit. Quit via the tray before manually upgrading or uninstalling.
+Both editions support the Windows tray. Control the icon and background operation separately in F9 → Startup & Exit. Click the icon to restore a window. Right-click to open, create a new window, go to Settings or quit. Quit via the tray before manually upgrading or uninstalling.
 
-In the **installed edition**, select folder handling and `Win+E` under Settings → Integration. Enabling `Win+E` also enables folder handling and background operation. Some Windows taskbar shortcuts still open Explorer directly. Sign-in startup is available in Settings → General and opens no window. These options apply to the current account and are off by default, including after an upgrade from builds that saved inactive choices.
+In the **installed edition**, select folder handling and `Win+E` under F9 → Shell Integration. Enabling `Win+E` also enables folder handling and background operation. Some Windows taskbar shortcuts still open Explorer directly. Sign-in startup is available in F9 → Startup & Exit and opens no window. These options apply to the current account and are off by default, including after an upgrade from builds that saved inactive choices.
 
 The **portable edition** does not register those features. To move an installation, quit via the tray, uninstall and reinstall in a different directory. Uninstall restores folder handling and removes the app’s login shortcut while retaining your profile.
 
@@ -54,7 +56,7 @@ The external preview command is triggered by Space, not hover. The selection-cha
 
 ## Updates
 
-Starting with **1.0.0**, DirWeave checks this repository for stable releases about once an hour. It downloads the matching edition, verifies SHA-256 and Minisign signatures, and waits for file operations to finish before restarting or applying the update on normal exit. Check manually or disable automatic updates under **Settings → About and updates → Updates**.
+Starting with **1.0.0**, DirWeave checks this repository for stable releases about once an hour. It downloads the matching edition, verifies SHA-256 and Minisign signatures, and waits for file operations to finish before restarting or applying the update on normal exit. Check manually or disable automatic updates under **F9 → Features → About and updates**.
 
 **Beta 1 and V6.6** require a one-time manual upgrade. Close DirWeave, then run the installer or replace the portable executable. Keep your data folder.
 

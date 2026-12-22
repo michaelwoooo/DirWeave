@@ -111,6 +111,33 @@ pub(super) fn sectioned_sort(
     spec
 }
 
+/// When both options are on a selected item wins. Without the top option, preserve
+/// Arke's existing cursor-following behavior even when Ctrl moved it off the selection.
+#[derive(Debug, PartialEq, Eq)]
+enum SortScroll {
+    Keep(usize),
+    Top,
+    Stay,
+}
+
+fn sort_scroll(
+    style: &crate::xy_style::Style,
+    cursor: Option<usize>,
+    selected: bool,
+) -> SortScroll {
+    let top = style.flag("sort_scroll_top", false);
+    if let Some(ix) = cursor
+        && style.flag("sort_keep_current", true)
+        && (selected || !top)
+    {
+        SortScroll::Keep(ix)
+    } else if top {
+        SortScroll::Top
+    } else {
+        SortScroll::Stay
+    }
+}
+
 impl Explorer {
     /// The user picked a sort (column header): show it and remember it for this folder.
     pub(crate) fn set_sort(&mut self, sort: SortSpec, cx: &mut Context<Self>) {
@@ -247,16 +274,47 @@ impl Explorer {
                     && this.list_sort() == spec
                 {
                     this.apply_sorted(sorted, spec, revs, cx);
-                    // The user changed the sort: keep the selected item on screen. Don't scroll
-                    // when only folder sizes arrived.
-                    if !only_sizes && let Some(ix) = this.cursor {
-                        this.scroll_to_index(ix, ScrollStrategy::Nearest);
+                    // Order changed, not a background update to folder sizes or metadata.
+                    if !only_sizes && !this.search.mode && this.filter.inflight.is_none() {
+                        this.scroll_after_sort();
                     }
                 }
                 // Resort if anything changed or the sort was switched again meanwhile.
                 this.ensure_sorted(cx);
             });
         }));
+    }
+
+    /// The cursor was resolved by name (or hit) in the new order. Moving focus to the
+    /// top of a list with no selection must not select anything.
+    pub(super) fn scroll_after_sort(&mut self) {
+        let selected = if self.search.mode {
+            self.search_selected_count() != 0
+        } else {
+            !self.selection.is_empty()
+        };
+        match sort_scroll(&crate::xy_style::current(), self.current_cursor(), selected) {
+            SortScroll::Keep(ix) if self.search.mode => self
+                .search
+                .scroll
+                .scroll_to_item(self.search_row_of(ix), ScrollStrategy::Nearest),
+            SortScroll::Keep(ix) => self.scroll_to_index(ix, ScrollStrategy::Nearest),
+            SortScroll::Top => {
+                if !selected {
+                    if self.search.mode {
+                        self.search_move_cursor(0);
+                    } else if let Some(ix) = self.skip_collapsed(0, true)
+                        && let Some(view) = self.view()
+                    {
+                        self.selection.move_cursor(&view, ix);
+                        self.cursor = Some(ix);
+                        self.similar.unfocus();
+                    }
+                }
+                self.scroll_active_to_top();
+            }
+            SortScroll::Stay => {}
+        }
     }
 
     /// Swaps in the sorted list. `revs` are the versions of what the sort used: folder sizes, system
@@ -383,9 +441,16 @@ impl Explorer {
             let _ = this.update(cx, |this, cx| {
                 this.filter.inflight = None;
                 if this.is_filtering() && this.filter_key().as_ref() == Some(&key) {
+                    // A large filtered list keeps its previous order until this result arrives.
+                    let resorted = this
+                        .shown_filter()
+                        .is_some_and(|old| old.key.2 != key.2 && old.key.3 == key.3);
                     this.filter.result = Some(Filtered::new(key, &query, found));
                     this.drop_filtered_out();
                     this.resolve_cursor();
+                    if resorted {
+                        this.scroll_after_sort();
+                    }
                     cx.notify();
                 }
                 // Recompute if anything changed or the query was edited meanwhile.
@@ -640,5 +705,24 @@ impl Explorer {
         }
         .unwrap_or(0);
         self.select_index(ix, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SortScroll, sort_scroll};
+
+    #[test]
+    fn a_selection_takes_precedence_over_scrolling_to_top_after_sort() {
+        let mut style = crate::xy_style::Style::default();
+        assert_eq!(sort_scroll(&style, Some(3), false), SortScroll::Keep(3));
+        assert_eq!(sort_scroll(&style, None, false), SortScroll::Stay);
+        style.values.insert("sort_scroll_top".into(), "1".into());
+        assert_eq!(sort_scroll(&style, Some(3), true), SortScroll::Keep(3));
+        assert_eq!(sort_scroll(&style, Some(3), false), SortScroll::Top);
+        style.values.insert("sort_keep_current".into(), "0".into());
+        assert_eq!(sort_scroll(&style, Some(3), true), SortScroll::Top);
+        style.values.remove("sort_scroll_top");
+        assert_eq!(sort_scroll(&style, Some(3), true), SortScroll::Stay);
     }
 }

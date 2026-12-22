@@ -306,6 +306,64 @@ fn main() {
     });
     let channel = env_or("ARKE_CHANNEL", || "dev".into());
     let standalone = std::env::var_os("CARGO_FEATURE_STANDALONE").is_some();
+    println!("cargo:rerun-if-env-changed=DIRWEAVE_WINMERGE");
+    let bundle = PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("winmerge.zip");
+    let payload = if standalone && std::env::var("DIRWEAVE_WINMERGE").as_deref() == Ok("1") {
+        use sha2::{Digest, Sha256};
+        let archive =
+            manifest.join("../../target/winmerge/2.16.60.2/winmerge-2.16.60.2-x64-exe.zip");
+        println!("cargo:rerun-if-changed={}", archive.display());
+        assert_eq!(std::env::var("CARGO_CFG_TARGET_ARCH").unwrap(), "x86_64");
+        let bytes = std::fs::read(archive).expect("Run python -I installer/winmerge.py first");
+        assert_eq!(
+            Sha256::digest(&bytes).as_slice(),
+            &[
+                0xef, 0xff, 0xb5, 0xe0, 0x8f, 0xa0, 0xe4, 0xfa, 0x80, 0x35, 0xea, 0x57, 0xda, 0xc8,
+                0x11, 0xa2, 0xd2, 0x39, 0x27, 0x06, 0x3b, 0xaa, 0x6e, 0x63, 0x99, 0x8f, 0xa8, 0xb6,
+                0x21, 0xb2, 0x79, 0x34
+            ],
+            "Unverified WinMerge package"
+        );
+        // Only the standalone comparison program and data, never registration scripts,
+        // shell extensions or optional command runners from the upstream distribution.
+        let mut source = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let mut writer = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        for index in 0..source.len() {
+            let entry = source.by_index(index).unwrap();
+            let name = entry.name().unwrap();
+            let Some(name) = name.strip_prefix("WinMerge/") else {
+                continue;
+            };
+            if matches!(
+                name,
+                "WinMergeU.exe"
+                    | "COPYING"
+                    | "Contributors.txt"
+                    | "ReadMe.txt"
+                    | "Resources/splash.png"
+            ) || name.split_once('/').is_some_and(|(folder, file)| {
+                !file.contains('/')
+                    && match folder {
+                        "Languages" => file.ends_with(".po"),
+                        "ColorSchemes" => file.ends_with(".ini"),
+                        "Filters" => file.ends_with(".flt") || file == "FileFilter.tmpl",
+                        _ => false,
+                    }
+            }) {
+                writer.raw_copy_file(entry).unwrap();
+            }
+        }
+        writer.finish().unwrap().into_inner()
+    } else {
+        Vec::new()
+    };
+    use sha2::Digest as _;
+    std::fs::write(
+        bundle.with_extension("sha256"),
+        sha2::Sha256::digest(&payload),
+    )
+    .unwrap();
+    std::fs::write(bundle, payload).unwrap();
     // A packaged release must never inherit the upstream CI's download repository.
     let repo = if standalone && channel == "stable" {
         "michaelwoooo/DirWeave"

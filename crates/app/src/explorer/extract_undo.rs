@@ -124,8 +124,9 @@ impl Explorer {
             // Where there is no Recycle Bin, undoing would delete for good.
             ExtractUndo::Folder(made) if self.services.shell.has_recycle_bin(&made.folder) => {
                 let undo = Undo::Remove(vec![made.folder.clone()]);
-                let id = UndoHistory::push_checked(cx, VERB, undo, Arc::new(made));
-                crate::op_center::OpCenter::set_undo(cx, job, id);
+                if let Some(id) = UndoHistory::push_checked(cx, VERB, undo, Arc::new(made)) {
+                    crate::op_center::OpCenter::set_undo(cx, job, id);
+                }
             }
             ExtractUndo::Folder(_) | ExtractUndo::Mixed => UndoHistory::push_blocked(cx, VERB),
         }

@@ -62,7 +62,7 @@ pub(super) const DOC_ZOOM_NORMAL: usize = 2;
 pub(super) const PDF_ZOOM_SIDE: f32 = 4096.;
 
 /// Long side of the high-res image for "actual size" (4096² × 4 ≈ 64 MB)
-pub(super) const ZOOM_SIDE: u32 = 4096;
+pub(in crate::explorer) const ZOOM_SIDE: u32 = 4096;
 /// Zoom change per wheel notch
 pub(super) const ZOOM_STEP: f32 = 1.2;
 /// Largest zoom (relative to actual size)
