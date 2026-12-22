@@ -1386,6 +1386,45 @@ fn classic_scrolls_only_for_real_column_overflow_at_fractional_dpi(cx: &mut Test
 }
 
 #[gpui::test]
+fn classic_only_the_filename_selects_and_blank_columns_go_up(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, point, px};
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\parent", vec![dir("child")]);
+    fs.insert_dir(r"C:\parent\child", vec![file("note.txt", 123)]);
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\parent\child");
+    wait_until(cx, &view, "load", loaded(r"C:\parent\child"));
+    cx.simulate_resize(gpui::size(px(1500.), px(800.)));
+    list_settings(cx, |s| s.select_layout_profile(LayoutProfile::Classic));
+    let name = cx.debug_bounds("name:note.txt").unwrap();
+    let ext = cx.debug_bounds("cell-extension").unwrap().center();
+    let space = point(name.right() + px(30.), name.center().y);
+    for at in [space, ext] {
+        cx.simulate_click(name.center(), Modifiers::none());
+        assert_eq!(view.update(cx, |v, _| selected_names(v)), ["note.txt"]);
+        cx.simulate_click(at, Modifiers::none());
+        assert!(view.update(cx, |v, _| selected_names(v)).is_empty());
+    }
+    for click_count in [1, 2] {
+        cx.simulate_event(MouseDownEvent {
+            button: MouseButton::Left,
+            position: ext,
+            modifiers: Modifiers::none(),
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            button: MouseButton::Left,
+            position: ext,
+            modifiers: Modifiers::none(),
+            click_count,
+        });
+    }
+    wait_until(cx, &view, "double-click went up", loaded(r"C:\parent"));
+    list_settings(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[gpui::test]
 fn classic_numbers_follow_visible_items_and_keep_column_hits(cx: &mut TestAppContext) {
     use crate::settings::LayoutProfile;
     use gpui::{Modifiers, px};
@@ -1429,6 +1468,10 @@ fn classic_numbers_follow_visible_items_and_keep_column_hits(cx: &mut TestAppCon
     assert!((ext.left() - divider.left() - crate::theme::s_6()).abs() < px(1.));
     cx.simulate_click(first.center(), Modifiers::none());
     cx.run_until_parked();
+    assert!(view.update(cx, |v, _| selected_names(v)).is_empty());
+    let apple = cx.debug_bounds("name:apple.txt").unwrap();
+    cx.simulate_click(apple.center(), Modifiers::none());
+    cx.run_until_parked();
     assert_eq!(view.update(cx, |v, _| selected_names(v)), ["apple.txt"]);
     let selected = cx.debug_bounds("name-selection:apple.txt").unwrap();
     let name = cx.debug_bounds("name:apple.txt").unwrap();
@@ -1450,6 +1493,9 @@ fn classic_numbers_follow_visible_items_and_keep_column_hits(cx: &mut TestAppCon
     assert!(cx.debug_bounds("row-number-2").is_none());
     let remaining = cx.debug_bounds("row-number-1").unwrap();
     cx.simulate_click(remaining.center(), Modifiers::none());
+    assert!(view.update(cx, |v, _| selected_names(v)).is_empty());
+    let banana = cx.debug_bounds("name:banana.txt").unwrap();
+    cx.simulate_click(banana.center(), Modifiers::none());
     assert_eq!(view.update(cx, |v, _| selected_names(v)), ["banana.txt"]);
     list_settings(cx, |s| {
         s.classic_numbers = false;

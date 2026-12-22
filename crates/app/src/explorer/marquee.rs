@@ -43,6 +43,12 @@ pub(crate) struct Marquee {
     row: Option<usize>,
 }
 
+impl Marquee {
+    pub(super) fn pending_on(&self, ix: usize) -> bool {
+        !self.dragging && self.row == Some(ix)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum BlankAction {
     Up,
@@ -177,6 +183,10 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         window.focus(&self.list_focus, cx);
+        let blank_row = self.press.blank_row.take();
+        if blank_row.is_some() {
+            self.press.skip_row_click = true;
+        }
         // Both presses must have been on empty space, not a row or a button.
         let twice = self
             .press
@@ -220,7 +230,7 @@ impl Explorer {
             current: event.position,
             base,
             dragging: false,
-            row: None,
+            row: blank_row,
         });
         cx.notify();
     }
@@ -416,7 +426,7 @@ impl Explorer {
         if marquee.dragging && marquee.row.is_some() {
             // Drawn from a row: letting go over that row selects only the box's rows, opens
             // nothing and renames nothing (this runs before the row's click).
-            self.press.after_marquee = true;
+            self.press.skip_row_click = true;
             self.press.on_release = None;
             self.press.rename = None;
         }

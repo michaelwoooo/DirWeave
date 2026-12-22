@@ -1344,14 +1344,15 @@ impl DisplayPrefs {
 struct Press {
     /// The left press landed on an item, so the list's own handler doesn't start a marquee.
     row: bool,
+    /// Classic treats presses past the label like empty space, even over a row's drag source.
+    blank_row: Option<usize>,
     /// When the last left press landed on the list's empty space, if it did.
     empty_at: Option<Instant>,
     /// The last press landed on this item's name (set by the name, read by the item's handler,
     /// which runs after it).
     name: Option<usize>,
-    /// A marquee drawn from a row's blank space (#917) just ended: the release over that row is
-    /// no click on its item. Cleared by the next press on an item.
-    after_marquee: bool,
+    /// Releasing a marquee or a Classic whitespace press over a row must not activate its item.
+    skip_row_click: bool,
     /// A press on a selected item keeps the selection (it may be dragged): what its release does
     /// to it, on which item, if no drag happened.
     on_release: Option<(usize, selection::OnRelease)>,

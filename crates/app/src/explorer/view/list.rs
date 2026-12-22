@@ -449,8 +449,8 @@ impl Explorer {
             // Click without drag: in a multi-selection, select only this item (with Ctrl, take it
             // out).
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                // The release that ended a marquee drawn from this row (#917).
-                if std::mem::take(&mut this.press.after_marquee) {
+                // The press belonged to the empty space, not to the file.
+                if std::mem::take(&mut this.press.skip_row_click) {
                     return;
                 }
                 if this.on_row_click(ix, event, cx) {
@@ -1696,6 +1696,10 @@ impl Explorer {
                                     .truncate()
                                     .when(style.name.middle && decor.can_shorten_middle(), |d| d.text_ellipsis_middle())
                                     .child(decor.list_name(entry, style))
+                                    .when(theme::classic(), |d| d.on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _: &MouseDownEvent, _, _| this.on_name_pressed(ix)),
+                                    ))
                                     .when_some(self.name_selection(is_selected, is_cursor, focused), |d, selection| {
                                         selection.paint(entry, d)
                                     }),

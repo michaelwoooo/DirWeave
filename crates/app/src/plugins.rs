@@ -584,6 +584,22 @@ mod tests {
         m.id = "org.extra".into();
         assert_eq!(c.install(m), Err(Problem::Limit));
     }
+    #[test]
+    fn everything_requires_an_explicit_preference() {
+        let old: Settings = serde_json::from_str(r#"{"global_search":true}"#).unwrap();
+        assert!(old.global_search);
+        for settings in [Settings::default(), old] {
+            assert!(!settings.search_everything);
+            assert_eq!(IndexPlugin::selected(&settings), None);
+        }
+        let opted_in: Settings = serde_json::from_str(r#"{"search_everything":true}"#).unwrap();
+        assert!(opted_in.search_everything);
+        assert_eq!(
+            IndexPlugin::selected(&opted_in).is_some(),
+            cfg!(all(windows, feature = "standalone"))
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn binding_and_backup_are_local() {

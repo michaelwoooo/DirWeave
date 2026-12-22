@@ -31,6 +31,8 @@ use crate::theme;
 use crate::workspace::sidebar_keys::{Expand, NavRow};
 use crate::workspace::{Tooltip, TooltipBelowExt as _, Workspace};
 
+mod guides;
+
 /// One tree indent level.
 fn tree_indent() -> gpui::Pixels {
     crate::theme::scaled_px(if theme::classic() { 14. } else { 16. })
@@ -458,7 +460,7 @@ impl Sidebar {
         space: Option<DriveSpace>,
         icon: TreeIcon,
         depth: usize,
-        parent: Option<&SharedString>,
+        parent: Option<(&SharedString, guides::Branch)>,
         current: Option<&Path>,
         favorite: bool,
         out: &mut Vec<AnyElement>,
@@ -515,29 +517,56 @@ impl Sidebar {
         let classic = theme::classic();
         let style = crate::xy_style::current();
         let ancestor = current.is_some_and(|dir| dir != path && dir.starts_with(path));
-        let width = style.number("trace_width", 3).clamp(0, 16);
-        let recent = classic
-            && !here
-            && SettingsStore::global(cx)
-                .read(cx)
-                .settings
-                .recent
-                .iter()
-                .take(style.number("recent_limit", 23).clamp(0, 500) as usize)
-                .any(|p| p == path);
-        let trace = classic && width > 0 && (here || ancestor || recent);
-        let mut line = gpui::rgb(style.rgb("trace", 0xb6e956));
-        if trace && style.flag("trace_match_bar", true) {
-            let right = self
-                .props
-                .view
-                .as_ref()
-                .is_some_and(|view| view.read(cx).pane.right);
-            line = crate::prefs::classic_pane_color(true, right).into();
-        }
-        if recent && !ancestor && !style.flag("recent_trace", false) {
-            line = gpui::rgb(style.rgb("recent", 0xe956b6));
-        }
+        let (parent, branch) = match parent {
+            Some((key, branch)) => (Some(key), branch),
+            None if classic => {
+                let right = self
+                    .props
+                    .view
+                    .as_ref()
+                    .is_some_and(|view| view.read(cx).pane.right);
+                (
+                    None,
+                    guides::Branch::root(guides::Trace::new(&style, right)),
+                )
+            }
+            None => (None, guides::Branch::default()),
+        };
+        // Use the order actually listed, not a lexical comparison: names are naturally sorted,
+        // and a hidden or not-yet-listed child must not leave a trace down the whole list.
+        let listed = children.as_ref().and_then(Option::as_deref);
+        let target =
+            if branch.trace.is_some() && expanded && ancestor && (favorite || !self.fav_here.get())
+            {
+                current
+                    .zip(listed)
+                    .and_then(|(here, list)| list.iter().position(|child| here.starts_with(child)))
+            } else {
+                None
+            };
+        let down =
+            (expanded && listed.is_none_or(|list| !list.is_empty())).then_some(target.is_some());
+        let recent = branch.trace.filter(|_| {
+            !here
+                && !ancestor
+                && SettingsStore::global(cx)
+                    .read(cx)
+                    .settings
+                    .recent
+                    .iter()
+                    .take(style.number("recent_limit", 23).clamp(0, 500) as usize)
+                    .any(|p| p == path)
+        });
+        let glyph = (!leaf).then(|| {
+            if classic {
+                let mark = branch
+                    .trace
+                    .filter(|_| ancestor && style.flag("trace_parents", false));
+                guides::expander(expanded, mark.map(|t| t.color)).into_any_element()
+            } else {
+                Self::chevron_glyph(expanded, cue)
+            }
+        });
         let color = |key: &str, default: u32| {
             style
                 .color(key)
@@ -547,10 +576,14 @@ impl Sidebar {
         let ink = style
             .color("tree_fg")
             .map_or_else(theme::list_ink, gpui::rgb);
-        let filter = if classic && !here {
-            crate::xy_style::tree_color(self.tree.metadata.get(path), &label, ink)
-        } else {
+        let label_color = if !classic {
             None
+        } else if here {
+            let text = color("tree_fg", 0x000000).unwrap_or(ink);
+            let fill = color("tree_highlight", 0xcde8ff).unwrap_or_else(theme::selection);
+            Some((text.into(), Some(fill.into())))
+        } else {
+            crate::xy_style::tree_color(self.tree.metadata.get(path), &label, ink)
         };
         let row = div()
                 .id(key.clone())
@@ -574,18 +607,29 @@ impl Sidebar {
                 .items_center()
                 .gap(theme::s_4())
                 .pl(indent + theme::s_4())
-                .when(classic, |d| d.text_size(theme::fs_list()).text_color(ink)
-                    .when(ancestor, |d|d.when_some(color("tree_branch",0xf7f7f7), |d,c|d.bg(c)))
-                    .when(favorite && depth==0, |d|d.when_some(color("tree_locked",0xf0f0f0),|d,c|d.bg(c)))
-                    .when_some(filter, |d,(fg,bg)|d.text_color(fg).when_some(bg,|d,c|d.bg(c))))
+                .when(classic, |d| {
+                    d.text_size(theme::fs_list())
+                        .text_color(ink)
+                        .when(ancestor, |d| {
+                            d.when_some(style.color("tree_branch"), |d, c| d.bg(gpui::rgb(c)))
+                        })
+                        .when(!here && favorite && depth == 0, |d| {
+                            d.when_some(color("tree_locked", 0xf0f0f0), |d, c| d.bg(c))
+                        })
+                        .child(branch.draw(depth, down, here))
+                })
                 .pr(theme::s_8())
                 .rounded(theme::r_8())
                 .cursor_pointer()
-                // Current location: neutral wash, drawn by the row once its highlight has
-                // travelled here (#605).
-                .when(here && classic, |d|d.bg(color("tree_highlight",0xffff80).unwrap_or_else(theme::selection)))
-                .when(trace, |d|d.child(div().absolute().left_0().top_0().bottom_0().w(theme::scaled_px(width as f32)).bg(line))
-                    .when(ancestor && style.flag("trace_parents",false),|d| d.child(div().absolute().left(indent).top(theme::s_4()).bottom(theme::s_4()).w(theme::s_2()).bg(line))))
+                .when_some(recent, |d, trace| {
+                    let line = if style.flag("recent_trace", false) {
+                        trace.color
+                    } else {
+                        gpui::rgb(style.rgb("recent", 0xe956b6))
+                    };
+                    d.child(div().absolute().left_0().top_0().bottom_0().w(trace.width).bg(line))
+                })
+                // In Modern the full-row highlight travels here (#605). Classic colors just the name.
                 .when(here && !classic, |d| {
                     let glide = &self.places_glide;
                     d.when(!glide.moving(), |d| d.bg(theme::selection()))
@@ -596,9 +640,7 @@ impl Sidebar {
                     Rc::clone(&shared),
                     depth,
                     favorite,
-                    expanded,
-                    leaf,
-                    cue,
+                    glyph,
                     cx,
                 ))
                 .child(match icon {
@@ -620,7 +662,7 @@ impl Sidebar {
                 })
                 .child(match renaming {
                     Some(input) => crate::place_names::rename_box(input),
-                    None => tree_label(label, space).into_any_element(),
+                    None => tree_label(label, space, label_color, here).into_any_element(),
                 })
                 // A favorite's own row takes drops where it is drawn in the list
                 // (`Self::pin_list_row`), which knows its place there.
@@ -735,16 +777,21 @@ impl Sidebar {
             return;
         }
         let start = out.len();
+        let child_branch =
+            classic.then(|| branch.children(depth, listed.map_or(1, <[_]>::len), target));
         match children {
             Some(Some(list)) => {
-                for child in list.iter() {
+                for (ix, child) in list.iter().enumerate() {
+                    let guides = child_branch
+                        .as_ref()
+                        .map_or_else(Default::default, |f| f(ix));
                     self.render_tree(
                         child,
                         child_name(child),
                         None,
                         TreeIcon::Folder,
                         depth + 1,
-                        Some(&key),
+                        Some((&key, guides)),
                         current,
                         favorite,
                         out,
@@ -752,7 +799,10 @@ impl Sidebar {
                     );
                 }
             }
-            _ => out.push(loading_row(indent + tree_indent() + theme::s_32())),
+            _ => out.push(loading_row(
+                indent + tree_indent() + theme::s_32(),
+                child_branch.map(|f| f(0).draw(depth + 1, None, false)),
+            )),
         }
         // Just expanded: the new rows drop in under their parent.
         if let Some(cue) = self.tree.cue_of(path, favorite)
@@ -804,7 +854,7 @@ impl Sidebar {
             .child(path_icon(path, theme::icon()))
             .child(match renaming {
                 Some(input) => crate::place_names::rename_box(input),
-                None => tree_label(label, None).into_any_element(),
+                None => tree_label(label, None, None, false).into_any_element(),
             })
             .on_click(cx.listener(move |_, e: &ClickEvent, _, cx| {
                 // One open per click, however many clicks: a double-click doesn't open it twice.
@@ -864,16 +914,7 @@ impl Sidebar {
     }
 
     /// Expand chevron: right when collapsed, down when expanded. `cue`: just toggled, so it turns.
-    /// `path` is the row's own copy, shared with its other handlers.
-    fn tree_chevron(
-        path: Rc<Path>,
-        depth: usize,
-        favorite: bool,
-        expanded: bool,
-        leaf: bool,
-        cue: Option<u64>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
+    fn chevron_glyph(expanded: bool, cue: Option<u64>) -> AnyElement {
         let turn = move |t: f32| {
             gpui::Transformation::rotate(gpui::percentage(if expanded {
                 0.25 * t
@@ -885,7 +926,7 @@ impl Sidebar {
             .path(Icon::ChevronRight.path())
             .size(theme::icon_sm())
             .text_color(theme::text_subtle());
-        let glyph = match cue {
+        match cue {
             Some(serial) => glyph
                 .with_animation(
                     ("chev-turn", serial),
@@ -895,7 +936,17 @@ impl Sidebar {
                 )
                 .into_any_element(),
             None => glyph.with_transformation(turn(1.)).into_any_element(),
-        };
+        }
+    }
+
+    /// `path` is the row's own copy, shared with its other handlers.
+    fn tree_chevron(
+        path: Rc<Path>,
+        depth: usize,
+        favorite: bool,
+        glyph: Option<AnyElement>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
         let id = format!(
             "{}chev-{depth}-{}",
             if favorite { "f" } else { "" },
@@ -910,7 +961,7 @@ impl Sidebar {
             .items_center()
             .justify_center()
             .rounded(theme::r_4())
-            .when(!leaf, |d| {
+            .when_some(glyph, |d, glyph| {
                 d.hover(|s| s.bg(theme::wash_strong()))
                     .child(glyph)
                     .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
@@ -1300,8 +1351,10 @@ fn map_drive_button(cx: &mut Context<Sidebar>) -> impl IntoElement + use<> {
 }
 
 /// Placeholder row while a tree node is listing its children.
-fn loading_row(indent: Pixels) -> AnyElement {
+fn loading_row(indent: Pixels, guides: Option<impl IntoElement>) -> AnyElement {
     div()
+        .relative()
+        .children(guides)
         .flex_none()
         .h(theme::h_row_side())
         .flex()
@@ -1711,10 +1764,26 @@ impl Sidebar {
 /// the bar hangs just under it: with the name and the bar centered together, the name sat above
 /// the icon's middle and the drives looked out of step with the folders above them. The line is
 /// the tight one, so the bar sits close under the name, and the bar is a hairline (2 px).
-fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
+fn tree_label(
+    label: String,
+    space: Option<DriveSpace>,
+    label_color: Option<(gpui::Hsla, Option<gpui::Hsla>)>,
+    selected: bool,
+) -> impl IntoElement {
+    // The name alone gets the wash. An outer flex box still reserves the spare width so a
+    // drive's free space stays on the right. Padding must not shift text on selection.
+    let name = |label| {
+        crate::place_names::drive_name(label).when_some(label_color, |d, (ink, fill)| {
+            d.when(selected, |d| {
+                d.debug_selector(|| "classic-tree-selection".to_owned())
+            })
+            .text_color(ink)
+            .when_some(fill, |d, c| d.mx(-theme::s_2()).px(theme::s_2()).bg(c))
+        })
+    };
     let Some(space) = space else {
         // Most rows are folders: one text box, as before. A drive keeps its letter in view.
-        if crate::place_names::letter_suffix(&label).is_none() {
+        if label_color.is_none() && crate::place_names::letter_suffix(&label).is_none() {
             return div()
                 .flex_1()
                 .min_w_0()
@@ -1727,7 +1796,7 @@ fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
             .min_w_0()
             .pl(theme::s_4())
             .flex()
-            .child(crate::place_names::drive_name(label));
+            .child(name(label));
     };
     div()
         .flex_1()
@@ -1738,7 +1807,11 @@ fn tree_label(label: String, space: Option<DriveSpace>) -> impl IntoElement {
         .flex()
         .items_center()
         .gap(theme::s_8())
-        .child(crate::place_names::drive_name(label).flex_1())
+        .child(if label_color.is_some() {
+            div().flex_1().min_w_0().flex().child(name(label))
+        } else {
+            name(label).flex_1()
+        })
         .child(
             div()
                 .flex_none()

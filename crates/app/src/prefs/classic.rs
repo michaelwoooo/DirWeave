@@ -74,7 +74,7 @@ pub(crate) fn classic_pane_color(active: bool, right: bool) -> Hsla {
     let (light, dark) = match (active, COLORS.read().1) {
         (false, PaneTone::Sides) if right => (0xb9b4b1, 0x514d49),
         (false, PaneTone::Sides) => (0xb1b6bc, 0x444b52),
-        (true, PaneTone::Sides) if right => (0xb08062, 0x875f46),
+        (true, PaneTone::Sides) if right => (0xb68a6f, 0x875f46),
         (true, PaneTone::Sides) => (0x5c97de, 0x38689f),
         (false, _) => (0xe1e2e4, 0x393b3f),
         (true, PaneTone::Copper) => (0xd9b996, 0x654933),

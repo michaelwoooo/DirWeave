@@ -263,6 +263,35 @@ fn the_tree_follows_the_current_folder(cx: &mut TestAppContext) {
     assert!(!shows(cx, "2026"));
 }
 
+/// Classic selects the name, not the expander, icon or unused width. The small box still
+/// toggles the tree without opening the folder, and the selected item is still the row.
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "Windows drive letters")]
+fn classic_tree_highlights_only_the_current_name(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+
+    let (ws, cx) = window(cx);
+    settle(cx, "work appears", |cx| shows(cx, "work"));
+    assert!(cx.debug_bounds("classic-tree-selection").is_none());
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Classic));
+    settle(cx, "selected folder name", |cx| {
+        cx.debug_bounds("classic-tree-selection").is_some()
+    });
+    let name = cx.debug_bounds("classic-tree-selection").unwrap();
+    let row = cx.debug_bounds("sidebar work").unwrap();
+    let expander = cx.debug_bounds(r"chev-1-C:\work").unwrap();
+    assert!(row.contains(&name.center()));
+    assert!(name.left() > expander.right() && name.right() < row.right());
+    assert!(name.size.width > gpui::px(0.) && name.size.width < row.size.width / 2.);
+    click_chevron(cx, r"chev-1-C:\work");
+    settle(cx, "work lists reports", |cx| shows(cx, "reports"));
+    assert!(expanded(&ws, cx, r"C:\work"));
+    assert_eq!(marked(cx), ["work"]);
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+    refresh(cx);
+    assert!(cx.debug_bounds("classic-tree-selection").is_none());
+}
+
 /// A branch the tree opened by itself and the user then closed stays closed while the folder
 /// doesn't change, and is the user's from then on.
 #[gpui::test]

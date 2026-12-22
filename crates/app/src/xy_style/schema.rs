@@ -40,7 +40,7 @@ pub(crate) type Swatch = (&'static str, u32, &'static str, &'static str);
 pub(crate) const TREE: &[Swatch] = &[
     ("tree_fg", 0x000000, "tree_fg", "tree_bg"),
     ("tree_bg", 0xffffff, "tree_fg", "tree_bg"),
-    ("tree_highlight", 0xffff80, "tree_fg", "tree_highlight"),
+    ("tree_highlight", 0xcde8ff, "tree_fg", "tree_highlight"),
     ("tree_branch", 0xf7f7f7, "tree_fg", "tree_branch"),
     ("tree_locked", 0xf0f0f0, "tree_fg", "tree_locked"),
 ];
@@ -123,7 +123,7 @@ pub(crate) const LEFT: &[Swatch] = &[
 ];
 pub(crate) const RIGHT: &[Swatch] = &[
     ("right_fg", 0xffffff, "right_fg", "right_bg"),
-    ("right_bg", 0xb08062, "right_fg", "right_bg"),
+    ("right_bg", 0xb68a6f, "right_fg", "right_bg"),
     (
         "right_inactive_fg",
         0xffffff,

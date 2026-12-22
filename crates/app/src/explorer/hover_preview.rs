@@ -316,7 +316,10 @@ impl Explorer {
             && self.context_menu.open.is_none()
             && !self.confirm_dialog.is_open()
             && self.renaming.is_none()
-            && self.marquee.is_none()
+            && self.marquee.as_ref().is_none_or(|m| {
+                // A held Classic icon can become a marquee, but only after movement.
+                matches!(self.hover_preview.as_ref().map(|h| h.target), Some(Target::Icon(ix)) if m.pending_on(ix))
+            })
             && !self.path_bar.editing
     }
 

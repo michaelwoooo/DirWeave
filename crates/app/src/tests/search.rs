@@ -528,12 +528,79 @@ fn content_search_finds_text_inside_documents(cx: &mut TestAppContext) {
     );
 }
 
+fn search_layout(cx: &mut VisualTestContext, mode: crate::settings::LayoutProfile) {
+    cx.update(|_, cx| {
+        crate::settings::SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(move |settings| settings.select_layout_profile(mode), cx);
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// The Type menu covers the help text in wide windows, and the Contents checkbox
+/// when stacked. Both painting and input must follow this order.
+#[gpui::test]
+fn classic_filter_menu_covers_hint_and_stacked_controls(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+    use arke_core::index_query::Facet;
+    use gpui::{Bounds, Modifiers, Pixels, px, size};
+
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\work", vec![file("memo.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\work");
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(r"C:\work"));
+    cx.simulate_resize(size(px(1060.), px(800.)));
+    search_layout(cx, LayoutProfile::Classic);
+    cx.simulate_keystrokes("ctrl-k");
+    click_drawn(cx, "filter-type");
+    assert_eq!(panel_read(cx).2, Some((filter_name(Facet::Type), Some(0))));
+    let hint = cx.debug_bounds("classic-condition-row").unwrap();
+    let menu = cx.debug_bounds("filter-menu-0").unwrap();
+    assert!(hint.intersects(&cx.debug_bounds("filter-type-0").unwrap()));
+    // The row's top border is painted after its text. The opaque menu must be
+    // drawn after that border, not just after the list of files.
+    let (scale, quads) = cx.update(|window, _| (window.scale_factor(), window.painted_quads()));
+    let painted_at = |bounds: Bounds<Pixels>| {
+        let target = bounds.scale(scale);
+        quads
+            .iter()
+            .rposition(|q| {
+                (q.bounds.origin.x.0 - target.origin.x.0).abs() <= 1.
+                    && (q.bounds.origin.y.0 - target.origin.y.0).abs() <= 1.
+                    && (q.bounds.size.width.0 - target.size.width.0).abs() <= 1.
+                    && (q.bounds.size.height.0 - target.size.height.0).abs() <= 1.
+            })
+            .expect("painted quad")
+    };
+    let background = painted_at(menu);
+    assert!(background > painted_at(hint));
+    assert!(quads[background].background.as_solid().unwrap().is_opaque());
+    click_drawn(cx, "filter-type-0");
+    assert_eq!(panel_read(cx).2, None);
+
+    click_drawn(cx, "scope-here");
+    click_drawn(cx, "filter-type");
+    cx.simulate_resize(size(px(540.), px(800.)));
+    cx.run_until_parked();
+    let button = cx.debug_bounds("filter-type").unwrap();
+    let first = cx.debug_bounds("filter-type-0").unwrap();
+    assert!(first.top() >= button.bottom());
+    let contents = cx.debug_bounds("filter-contents").unwrap();
+    assert!(first.intersects(&contents));
+    cx.simulate_click(first.intersect(&contents).center(), Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(panel_read(cx), (true, Some(filter_name(Facet::Type)), None));
+    assert!(view.update(cx, |v, _| v.query.is_empty()));
+    search_layout(cx, LayoutProfile::Arke);
+}
+
 /// Classic uses the same live query, but the options stay in flow while typing.
 /// The dropdown alone floats and must follow its control when the rows reflow.
 #[gpui::test]
 fn classic_search_keeps_options_and_submits_to_the_list(cx: &mut TestAppContext) {
     use crate::explorer::scope::Scope;
-    use crate::settings::{LayoutProfile, SettingsStore};
+    use crate::settings::LayoutProfile;
     use arke_core::index_query::Facet;
     use gpui::{px, size};
 
@@ -542,16 +609,8 @@ fn classic_search_keeps_options_and_submits_to_the_list(cx: &mut TestAppContext)
     let (ws, cx) = setup_workspace(cx, fs, r"C:\work");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\work"));
-    let profile = |cx: &mut VisualTestContext, mode| {
-        cx.update(|_, cx| {
-            SettingsStore::global(cx).update(cx, |s, cx| {
-                s.update(move |settings| settings.select_layout_profile(mode), cx);
-            });
-        });
-        cx.run_until_parked();
-    };
     cx.simulate_resize(size(px(1060.), px(800.)));
-    profile(cx, LayoutProfile::Classic);
+    search_layout(cx, LayoutProfile::Classic);
     cx.simulate_keystrokes("ctrl-f");
     cx.run_until_parked();
     click_drawn(cx, "scope-here");
@@ -596,7 +655,7 @@ fn classic_search_keeps_options_and_submits_to_the_list(cx: &mut TestAppContext)
     assert_eq!(view.update(cx, |v, _| v.query.clone()), "memo");
     click_drawn(cx, "path-search-close");
     assert!(cx.debug_bounds("classic-search").is_none());
-    profile(cx, LayoutProfile::Arke);
+    search_layout(cx, LayoutProfile::Arke);
 }
 
 /// The search panel shows the keys that choose each scope under its segments (#1033).

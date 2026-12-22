@@ -160,7 +160,7 @@ pub(super) struct NameSelection<'a> {
 impl NameSelection<'_> {
     pub(super) fn paint(self, entry: &Entry, label: gpui::Div) -> gpui::Div {
         let fill = match (theme::is_dark(), self.focused) {
-            (false, true) => 0xcce8ff,
+            (false, true) => 0xcde8ff,
             (false, false) => 0xeaeaea,
             (true, true) => 0x214c70,
             (true, false) => 0x414750,

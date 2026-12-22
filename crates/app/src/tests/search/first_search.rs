@@ -51,6 +51,7 @@ impl IndexSource for Provider {
 fn first_query<'a>(
     cx: &'a mut TestAppContext,
     server: &Arc<Server>,
+    opt_in: bool,
 ) -> (
     Entity<Explorer>,
     Entity<GlobalSearch>,
@@ -63,6 +64,12 @@ fn first_query<'a>(
     let (ws, cx) = setup_workspace_with(cx, fs.clone(), shell.clone(), r"C:\work");
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "load", loaded(r"C:\work"));
+    if opt_in {
+        cx.update(|_, cx| {
+            crate::settings::SettingsStore::global(cx)
+                .update(cx, |s, cx| s.update(|st| st.search_everything = true, cx));
+        });
+    }
     let server = server.clone();
     let roots = Roots::WithProvider(
         vec![r"C:\".into()],
@@ -83,11 +90,37 @@ fn first_query<'a>(
 }
 
 #[gpui::test]
+fn changing_queries_reuses_the_native_index(cx: &mut TestAppContext) {
+    let server = Arc::new(Server::default());
+    server.ready.store(true, Ordering::SeqCst);
+    let (view, global, cx) = first_query(cx, &server, false);
+    wait_until(cx, &view, "native result", |v| {
+        final_hits(v) == [r"C:\invoice-local.txt"]
+    });
+    let native = cx.update(|_, cx| GlobalSearch::local_service(cx).unwrap());
+    for (query, expected) in [
+        ("work", r"C:\work"),
+        ("txt", r"C:\invoice-local.txt"),
+        ("invoice", r"C:\invoice-local.txt"),
+    ] {
+        cx.simulate_keystrokes("ctrl-a");
+        cx.simulate_input(query);
+        wait_until(cx, &view, "new results", |v| {
+            v.query == query && final_hits(v) == [expected]
+        });
+        assert!(cx.update(|_, cx| Arc::ptr_eq(&native, &GlobalSearch::local_service(cx).unwrap())));
+        assert_eq!(global.update(cx, |g, _| g.provider_name()), None);
+    }
+    assert_eq!(server.attempts.load(Ordering::SeqCst), 0);
+    assert_eq!(server.queries.load(Ordering::SeqCst), 0);
+}
+
+#[gpui::test]
 fn ready_provider_handles_first_query_without_starting_a_walk(cx: &mut TestAppContext) {
     let server = Arc::new(Server::default());
     server.count.store(3, Ordering::SeqCst);
     server.ready.store(true, Ordering::SeqCst);
-    let (view, _, cx) = first_query(cx, &server);
+    let (view, _, cx) = first_query(cx, &server, true);
     wait_until(cx, &view, "first result", |v| {
         final_hits(v) == [r"C:\invoice-fast.txt"]
     });
@@ -99,7 +132,7 @@ fn ready_provider_handles_first_query_without_starting_a_walk(cx: &mut TestAppCo
 #[gpui::test]
 fn late_provider_replays_the_first_query_even_with_the_same_count(cx: &mut TestAppContext) {
     let server = Arc::new(Server::default());
-    let (view, global, cx) = first_query(cx, &server);
+    let (view, global, cx) = first_query(cx, &server, true);
     wait_until_app(cx, &view, "native result", |v, cx| {
         global.read(cx).total_count().is_some() && final_hits(v) == [r"C:\invoice-local.txt"]
     });
@@ -125,7 +158,7 @@ fn failed_first_query_recovers_without_manual_rediscovery(cx: &mut TestAppContex
     server.ready.store(true, Ordering::SeqCst);
     server.count.store(2, Ordering::SeqCst);
     server.fail_query.store(true, Ordering::SeqCst);
-    let (view, global, cx) = first_query(cx, &server);
+    let (view, global, cx) = first_query(cx, &server, true);
     wait_until(cx, &view, "native fallback", |v| {
         final_hits(v) == [r"C:\invoice-local.txt"]
     });
@@ -142,7 +175,7 @@ fn failed_first_query_recovers_without_manual_rediscovery(cx: &mut TestAppContex
 #[gpui::test]
 fn disabling_search_discards_a_late_connection(cx: &mut TestAppContext) {
     let server = Arc::new(Server::default());
-    let (view, global, cx) = first_query(cx, &server);
+    let (view, global, cx) = first_query(cx, &server, true);
     wait_until(cx, &view, "native fallback", |v| {
         final_hits(v) == [r"C:\invoice-local.txt"]
     });
@@ -164,7 +197,7 @@ fn disabling_search_discards_a_late_connection(cx: &mut TestAppContext) {
 #[gpui::test]
 fn leaving_pc_search_does_not_resurrect_a_cancelled_query(cx: &mut TestAppContext) {
     let server = Arc::new(Server::default());
-    let (view, global, cx) = first_query(cx, &server);
+    let (view, global, cx) = first_query(cx, &server, true);
     wait_until(cx, &view, "native fallback", |v| {
         final_hits(v) == [r"C:\invoice-local.txt"]
     });

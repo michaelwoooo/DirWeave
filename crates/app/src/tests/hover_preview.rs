@@ -218,6 +218,9 @@ fn classic_blowup_tracks_a_hold_not_a_click_or_drag(cx: &mut TestAppContext) {
     cx.simulate_mouse_up(outside, left, plain);
     cx.run_until_parked();
     assert!(cx.debug_bounds(BIG).is_none());
+    assert!(view.update(cx, |v, _| selected_names(v)).is_empty());
+    let label = cx.debug_bounds("name:f.svg").unwrap().center();
+    cx.simulate_click(label, plain);
     assert_eq!(view.update(cx, |v, _| selected_names(v)), ["f.svg"]);
 
     // Both loaded preview surfaces use the same gesture, without toggling Quick Look.

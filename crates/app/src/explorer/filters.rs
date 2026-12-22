@@ -698,7 +698,6 @@ impl Explorer {
     pub(super) fn classic_facets(
         &self,
         cursor: Option<PanelItem>,
-        keyboard: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         use crate::workspace::TooltipBelowExt as _;
@@ -710,9 +709,8 @@ impl Explorer {
             let tip = value
                 .as_ref()
                 .map_or_else(|| name.to_string(), |v| format!("{name}: {v}"));
-            let picker = self
-                .facet_picker(facet, at, value.as_deref(), cx)
-                .w_full()
+            self.facet_picker(facet, at, value.as_deref(), cx)
+                .flex_1()
                 .min_w_0()
                 .h(theme::h_bar())
                 .px(theme::s_8())
@@ -741,15 +739,7 @@ impl Explorer {
                         .truncate()
                         .child(value.unwrap_or_else(|| name.into_owned())),
                 )
-                .child(chevron());
-            div()
-                .relative()
-                .flex_1()
-                .min_w_0()
-                .child(picker)
-                .when(open, |d| {
-                    d.children(self.render_filter_menu(keyboard, true, cx))
-                })
+                .child(chevron())
         });
         div()
             .flex()
@@ -788,10 +778,6 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let facet = self.panel.menu?;
-        let (panel, button) = {
-            let g = self.panel.geometry.borrow();
-            (g.panel?, g.buttons[facet_slot(facet)]?)
-        };
         let choices = self.menu_choices(facet);
         let count = choices.len();
         let mut rows: Vec<AnyElement> = Vec::with_capacity(count + 1);
@@ -817,13 +803,6 @@ impl Explorer {
         }
         let menu = crate::components::Dropdown::new(("filter-menu", facet_slot(facet)), count)
             .label(facet_name(facet).into_owned())
-            .map(|menu| {
-                if inline {
-                    menu.w(theme::filter_menu_w().min(panel.size.width))
-                } else {
-                    menu.min_w(theme::filter_menu_w())
-                }
-            })
             .children(rows)
             .into_div()
             .on_mouse_down(MouseButton::Left, |_: &MouseDownEvent, _, cx| {
@@ -841,37 +820,20 @@ impl Explorer {
                         cx.notify();
                     }
                 })
-            })
-            .with_animation(
-                ("filter-menu-appear", facet_slot(facet)),
-                crate::motion::menu_enter(),
-                crate::motion::fade_in,
-            );
+            });
         if inline {
-            // The inline rows reflow on resize. Anchor to the picker's current
-            // layout, not the previous frame's window coordinates.
-            let target = Bounds::new(
-                gpui::point(Pixels::ZERO, Pixels::ZERO),
-                gpui::size(button.size.width, theme::h_bar()),
-            );
-            return Some(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top_0()
-                    .child(
-                        gpui::anchored()
-                            .position_mode(gpui::AnchoredPositionMode::Local)
-                            .attach(target, gpui::Anchor::BottomLeft)
-                            .offset(gpui::point(Pixels::ZERO, theme::s_4()))
-                            .snap_to_window_with_margin(theme::s_4())
-                            .child(menu),
-                    )
-                    .into_any_element(),
-            );
+            // Keep the Classic dropdown opaque from its first frame over the hint.
+            return Some(self.classic_filter_menu(facet, menu));
         }
         // The original panel already floats. Keep the list inside it, under the
         // button but not past the panel's right edge.
+        let g = self.panel.geometry.borrow();
+        let (panel, button) = (g.panel?, g.buttons[facet_slot(facet)]?);
+        let menu = menu.min_w(theme::filter_menu_w()).with_animation(
+            ("filter-menu-appear", facet_slot(facet)),
+            crate::motion::menu_enter(),
+            crate::motion::fade_in,
+        );
         let room = (panel.size.width - theme::filter_menu_w()).max(Pixels::ZERO);
         Some(
             div()
@@ -881,6 +843,39 @@ impl Explorer {
                 .child(menu)
                 .into_any_element(),
         )
+    }
+
+    /// By the time the panel's last child prepaints, the pickers have recorded this
+    /// frame's window coordinates, even when a resize just stacked the rows.
+    fn classic_filter_menu(&self, facet: Facet, menu: gpui::Stateful<gpui::Div>) -> AnyElement {
+        let geometry = Rc::clone(&self.panel.geometry);
+        canvas(
+            move |_, window, cx| {
+                let g = geometry.borrow();
+                let button = g.buttons[facet_slot(facet)]?;
+                let width = theme::filter_menu_w().min(g.panel?.size.width);
+                let mut popup = gpui::anchored()
+                    .attach(button, gpui::Anchor::BottomLeft)
+                    .offset(gpui::point(Pixels::ZERO, theme::s_4()))
+                    .snap_to_window_with_margin(theme::s_4())
+                    .child(menu.w(width))
+                    .into_any_element();
+                popup.prepaint_as_root(
+                    gpui::Point::default(),
+                    window.viewport_size().into(),
+                    window,
+                    cx,
+                );
+                Some(popup)
+            },
+            |_, popup, window, cx| {
+                if let Some(mut popup) = popup {
+                    popup.paint(window, cx);
+                }
+            },
+        )
+        .absolute()
+        .into_any_element()
     }
 
     /// "Search file contents" switch, with what it does or why it can't be used here.

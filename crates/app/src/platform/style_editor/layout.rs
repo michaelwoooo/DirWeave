@@ -300,7 +300,7 @@ impl Editor {
         self.swatches(&HIGHLIGHTS[4..5], &HIGHLIGHTS[4..5], 142, 379, 346, false);
         self.check("trace_match_bar", true, 142, 403, 417);
         self.check("trace_parents", false, 142, 424, 417);
-        self.numeric_choice("trace_width", 3, 16, 142, 446);
+        self.numeric_choice("trace_width", 1, 16, 142, 446);
         self.label("recent_group", [8, 477, 260, 18], 0);
         self.swatches(&HIGHLIGHTS[5..], &HIGHLIGHTS[5..], 142, 496, 346, false);
         self.check("recent_trace", false, 142, 520, 417);

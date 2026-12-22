@@ -120,11 +120,13 @@ impl Explorer {
                     .a11y(Role::Group, t!("filter.section"))
                     .child(layout.row(
                         t!("filter.section").into_owned(),
-                        self.classic_facets(cursor, keyboard, cx),
+                        self.classic_facets(cursor, cx),
                         actions,
                     )),
             )
-            .child(self.classic_conditions(keyboard, layout.stacked));
+            .child(self.classic_conditions(keyboard, layout.stacked))
+            // Last for both painting and hit testing, including over the stacked controls.
+            .children(self.render_filter_menu(keyboard, true, cx));
         let panel = Self::bind_panel_actions(panel, cx);
         if self.panel.menu.is_some() {
             // Paint over the file list without taking the panel out of layout.
@@ -282,6 +284,7 @@ impl Explorer {
             t!("classic_search.keys")
         };
         div()
+            .debug_selector(|| "classic-condition-row".to_owned())
             .flex()
             .gap(theme::s_4())
             .pt(theme::s_6())
