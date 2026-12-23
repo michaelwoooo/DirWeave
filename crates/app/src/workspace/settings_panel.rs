@@ -46,6 +46,8 @@ mod arrangement;
 mod backup;
 #[cfg(windows)]
 mod classic_config;
+#[cfg(windows)]
+mod classic_detail;
 mod context_menu;
 mod exclude_box;
 mod files;
@@ -138,6 +140,8 @@ pub(super) enum SettingsEvent {
     Browse(Browse),
     /// What's New, from About or an update's notes.
     WhatsNew(super::whats_new_page::Mode),
+    #[cfg(windows)]
+    Guide,
     /// Export the settings to the active tab's Downloads folder.
     Export,
     /// A "Report a problem" button: copying and saving use the active tab's shell and folders.
@@ -151,6 +155,8 @@ impl gpui::EventEmitter<SettingsEvent> for SettingsPanel {}
 
 /// The Settings page's own state, drawn as a view of its own (see the module docs).
 pub(crate) struct SettingsPanel {
+    #[cfg(windows)]
+    detail: Option<classic_detail::Detail>,
     /// The window it is in: its title bar's drag areas and tab strip are the window's.
     workspace: WeakEntity<Workspace>,
     /// The window's file system, which the background image's thumbnail is read from.
@@ -603,6 +609,17 @@ impl Workspace {
     /// Opens Settings on the page that says what Home shows (the button of a Home with every part
     /// hidden, #1551).
     pub(super) fn open_settings_for_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(windows)]
+        if self.native_configuration(window, cx) {
+            self.open_detail(
+                classic_detail::Detail::Sidebar,
+                t!("settings.page_sidebar_home").into_owned(),
+                None,
+                window,
+                cx,
+            );
+            return;
+        }
         self.settings_tab(window, cx);
         if let Some(page) = &self.pages.settings {
             page.panel.update(cx, |panel, cx| {
@@ -614,6 +631,12 @@ impl Workspace {
     /// Draws the Settings page over the active tab, which was opened for it (a new tab, or one the
     /// last session had it in).
     pub(super) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A saved or reopened Modern tab still has a folder underneath it. Restore just
+        // that folder in Classic, without opening a dialog on startup.
+        #[cfg(windows)]
+        if self.native_configuration(window, cx) {
+            return;
+        }
         let workspace = cx.entity().downgrade();
         let fs = Arc::clone(&self.services.fs);
         let shell = Arc::clone(&self.services.shell);
@@ -635,7 +658,7 @@ impl Workspace {
     /// What the Settings page asks of the window.
     fn on_settings_event(
         &mut self,
-        _: &Entity<SettingsPanel>,
+        panel: &Entity<SettingsPanel>,
         event: &SettingsEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -643,9 +666,16 @@ impl Workspace {
         match event {
             SettingsEvent::Close => self.close_settings(&CloseSettings, window, cx),
             SettingsEvent::Reveal(path) => self.reveal_in_tab(path, window, cx),
-            SettingsEvent::Browse(what) => self.browse(*what, window, cx),
+            SettingsEvent::Browse(what) => self.browse(
+                *what,
+                panel.downgrade(),
+                crate::explorer::Explorer::owner_from(window),
+                cx,
+            ),
             SettingsEvent::WhatsNew(mode) => self.open_whats_new(mode.clone(), window, cx),
-            SettingsEvent::Export => self.export_settings(cx),
+            #[cfg(windows)]
+            SettingsEvent::Guide => self.open_welcome(false, None, window, cx),
+            SettingsEvent::Export => self.export_settings(panel.downgrade(), cx),
             SettingsEvent::Report(action) => self.report(*action, cx),
             SettingsEvent::EditLayout => {
                 // Left as Esc leaves it; the editor needs the pane bar drawn to find its places.
@@ -659,7 +689,13 @@ impl Workspace {
 
     /// Browse button: the Windows "Open" dialog (in its own process, owned by this window) on a
     /// background thread; the chosen file is applied when it closes.
-    pub(super) fn browse(&mut self, what: Browse, window: &mut Window, cx: &mut Context<Self>) {
+    fn browse(
+        &mut self,
+        what: Browse,
+        panel: WeakEntity<SettingsPanel>,
+        owner: Option<crate::shell::WindowRef>,
+        cx: &mut Context<Self>,
+    ) {
         let settings = SettingsStore::global(cx).read(cx).settings.clone();
         let downloads = self
             .active_view()
@@ -675,14 +711,13 @@ impl Workspace {
             .map(|p| p.path.clone());
         let request = what.request(&settings, downloads);
         let shell = Arc::clone(&self.services.shell);
-        let owner = crate::explorer::Explorer::owner_from(window);
         let (tx, rx) = flume::bounded(1);
         crate::explorer::spawn_thread("pick-file", move || {
             let _ = tx.send(shell.pick_file(&request, owner));
         });
         cx.spawn(async move |this, cx| match rx.recv_async().await {
             Ok(Ok(Some(path))) => {
-                let _ = this.update(cx, |this, cx| this.picked(what, path, cx));
+                let _ = this.update(cx, |this, cx| this.picked(what, path, panel, cx));
             }
             Ok(Err(err)) => log::warn!("file dialog failed: {err}"),
             _ => {}
@@ -690,7 +725,13 @@ impl Workspace {
         .detach();
     }
 
-    fn picked(&self, what: Browse, path: PathBuf, cx: &mut Context<Self>) {
+    fn picked(
+        &self,
+        what: Browse,
+        path: PathBuf,
+        panel: WeakEntity<SettingsPanel>,
+        cx: &mut Context<Self>,
+    ) {
         match what {
             Browse::BackgroundImage => set(cx, |s| s.background_image = Some(path)),
             Browse::OpenWithProgram => set(cx, |s| {
@@ -699,14 +740,9 @@ impl Workspace {
                 }
             }),
             // Imported even if the page closed meanwhile; only its note then goes nowhere.
-            Browse::ImportSettings => backup::import_settings(path, self.settings_view(), cx),
+            Browse::ImportSettings => backup::import_settings(path, Some(panel), cx),
         }
         cx.notify();
-    }
-
-    /// The Settings view, while a tab has it open.
-    fn settings_view(&self) -> Option<WeakEntity<SettingsPanel>> {
-        self.pages.settings.as_ref().map(|p| p.panel.downgrade())
     }
 
     pub(super) fn close_settings(
@@ -940,6 +976,8 @@ impl SettingsPanel {
         })
         .detach();
         let mut this = Self {
+            #[cfg(windows)]
+            detail: None,
             workspace,
             fs,
             shell,
@@ -1551,6 +1589,17 @@ impl SettingsPanel {
                 return super::menu_editor::draw(editor, s, &ui, cx);
             }
             search::page(selected);
+            #[cfg(windows)]
+            if let Some(detail) = self.detail {
+                let cards = registry::draw_rows(def.id, &page, cx, |row| detail.includes(row));
+                search::finish();
+                return self
+                    .reset_note_line(cx)
+                    .into_iter()
+                    .chain(cards)
+                    .chain(row_menu)
+                    .collect();
+            }
             let cards = registry::draw_page(def.id, &page, cx);
             search::finish();
             let title = page_title(def);
@@ -1614,6 +1663,10 @@ impl Render for SettingsPanel {
     )]
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::redraw::drawing(cx.entity_id());
+        #[cfg(windows)]
+        if self.detail.is_some() {
+            return self.render_detail(window, cx);
+        }
         self.sync_dropdown_popup(window, cx);
         let s = SettingsStore::global(cx).read(cx).settings.clone();
         let classic = theme::classic();
@@ -1760,6 +1813,7 @@ impl Render for SettingsPanel {
                     .children(uninstall_dialog)
                     .children(reset_dialog),
             )
+            .into_any_element()
     }
 }
 

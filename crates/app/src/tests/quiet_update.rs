@@ -1008,3 +1008,75 @@ fn with_automatic_updates_off_the_card_offers_the_download(cx: &mut TestAppConte
     assert!(buttons.contains(&t!("update.install").into_owned()));
     assert!(buttons.contains(&t!("update.notes").into_owned()));
 }
+
+#[cfg(windows)]
+#[gpui::test]
+fn classic_details_do_not_open_a_settings_tab_or_discard_a_download(cx: &mut TestAppContext) {
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\o", vec![file("a.txt", 1)]);
+    let (ws, cx) = setup_workspace(cx, fs, r"C:\o");
+    let host = fake_host(cx);
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(
+                |st| st.select_layout_profile(crate::settings::LayoutProfile::Classic),
+                cx,
+            )
+        });
+    });
+    cx.run_until_parked();
+    let before = tab_names(cx);
+    let show = |name: &str, cx: &mut VisualTestContext| {
+        let panel = ws.update_in(cx, |ws, window, cx| {
+            ws.open_detail_for_test(name, window, cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(tab_names(cx), before);
+        assert!(ws.update(cx, |ws, _| ws.settings_panel_for_test().is_none()));
+        let dialogs = |cx: &mut VisualTestContext| {
+            cx.update(|_, cx| {
+                cx.windows()
+                    .into_iter()
+                    .filter_map(|w| w.downcast::<crate::workspace::SettingsPanel>())
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(dialogs(cx).len(), 1);
+        let dialog = dialogs(cx)[0];
+        dialog
+            .update(cx, |_, window, cx| {
+                assert_eq!(cx.entity(), panel);
+                window.remove_window();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert!(dialogs(cx).is_empty());
+    };
+    for name in [
+        "About",
+        "Backup",
+        "ContextMenu",
+        "FolderViews",
+        "Thumbnails",
+        "Preview",
+        "Shortcuts",
+        "SidebarHome",
+        "General",
+        "Programs",
+        "FileOps",
+        "Integration",
+        "Index",
+        "Network",
+        "TabsWindows",
+    ] {
+        show(name, cx);
+    }
+    assert!(host.checks.lock().is_empty());
+    show("Update", cx);
+    wait_for_check(&host);
+    assert_eq!(host.checks.lock().len(), 1);
+    download_ready(&host, cx, "99.0.0");
+    show("Update", cx);
+    assert!(matches!(state(cx), UpdateState::Ready(..)));
+    assert_eq!(host.checks.lock().len(), 1);
+}

@@ -12,6 +12,7 @@ use crate::explorer::{
 };
 use crate::layout::{self, Item, Region};
 use crate::settings::{Settings, SettingsStore};
+use crate::workspace::catalog::Quick;
 use crate::workspace::edit_layout::{self, Editor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -23,11 +24,13 @@ pub(super) enum Menu {
     Tabs,
     Tools,
     Plugins,
+    QuickAccess,
     Sort,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Action {
+    Shortcut(Quick),
     Command(&'static str),
     Drop(Menu),
     Address,
@@ -70,7 +73,7 @@ fn group(items: &mut Vec<Button>, actions: impl IntoIterator<Item = Action>) {
     }
 }
 
-pub(super) const HEADINGS: [Menu; 7] = [
+pub(super) const HEADINGS: [Menu; 8] = [
     Menu::File,
     Menu::Edit,
     Menu::View,
@@ -78,6 +81,7 @@ pub(super) const HEADINGS: [Menu; 7] = [
     Menu::Tabs,
     Menu::Tools,
     Menu::Plugins,
+    Menu::QuickAccess,
 ];
 
 impl Menu {
@@ -194,6 +198,13 @@ impl Menu {
                 group(&mut rows, [Everything]);
                 group(&mut rows, [RefreshPlugins, InstallPlugin]);
             }
+            Self::QuickAccess => {
+                let mut actions =
+                    |items: &[Quick]| group(&mut rows, items.iter().copied().map(Action::Shortcut));
+                actions(&[Quick::Catalog, Quick::Searches, Quick::SaveSearch]);
+                actions(&[Quick::Mini, Quick::Branch, Quick::Paper]);
+                actions(&Quick::BUILTINS);
+            }
             Self::Sort => {
                 group(&mut rows, view.sort_columns().into_iter().map(By));
                 group(&mut rows, [Direction(true), Direction(false)]);
@@ -280,6 +291,9 @@ pub(super) fn toolbar(
             Cmd("open_settings"),
         ],
     );
+    if !s.classic_menu {
+        group(&mut buttons, [Drop(Menu::QuickAccess)]);
+    }
     buttons
 }
 
@@ -308,6 +322,10 @@ impl Action {
             Drop(Menu::Tabs) => t!("sidebar.tabs"),
             Drop(Menu::Tools) => t!("classic_bar.tools"),
             Drop(Menu::Plugins) => t!("plugins.title"),
+            Drop(Menu::QuickAccess) => {
+                return crate::workspace::catalog::tr("快捷", "Quick").to_owned();
+            }
+            Action::Shortcut(action) => return action.label().to_owned(),
             Drop(Menu::Sort) => t!("view.sort"),
             ChooseCompare => t!("plugins.choose_compare"),
             Everything => t!("plugins.everything_search"),
@@ -340,6 +358,8 @@ impl Action {
             Cmd("focus_search") => crate::commands::key_now("focus_filter", cx)
                 .or_else(|| crate::commands::key_now("focus_search", cx)),
             Cmd(id) => crate::commands::key_now(id, cx),
+            Drop(Menu::QuickAccess) => Some("Alt+Q".to_owned()),
+            Action::Shortcut(Quick::Branch) => Some("Alt+B".to_owned()),
             Address => crate::commands::key_now("focus_path_bar", cx),
             Filter => Some("Ctrl+J".to_owned()),
             Open => Some("Enter".to_owned()),
@@ -379,6 +399,7 @@ impl Action {
             Cmd("open_settings") => Icon::Settings,
             Open => Icon::Open,
             Drop(Menu::Sort) => Icon::Sort,
+            Drop(Menu::QuickAccess) => Icon::Workspaces,
             Preview => Icon::Preview,
             Split => Icon::Split,
             Filter | Cmd("focus_search") => Icon::Search,
@@ -462,6 +483,14 @@ impl Action {
             Cmd("toggle_hidden") => s.show_hidden,
             Cmd("toggle_extensions") => s.show_extensions,
             Cmd("toggle_tree") => s.details_tree,
+            Action::Shortcut(Quick::Branch) => e.branch_view_active(),
+            Action::Shortcut(Quick::Mini) => s.xy_style.flag("mini_tree", false),
+            Action::Shortcut(Quick::Searches) => {
+                s.catalog.visible && !s.sidebar_collapsed && s.catalog.searches_only
+            }
+            Action::Shortcut(Quick::Catalog) => {
+                s.catalog.visible && !s.sidebar_collapsed && !s.catalog.searches_only
+            }
             Cmd("toggle_sync_browsing") => e.pane.synced,
             Cmd("compare_folders") => e.pane.comparing,
             Split => split,
@@ -542,6 +571,7 @@ impl Workspace {
         self.focus_active(window, cx);
         match action {
             Cmd(id) => dispatch_command(id, window, cx),
+            Action::Shortcut(action) => self.run_quick(action, window, cx),
             ChooseCompare => self.classic_plugin("choose", window, cx),
             Everything => self.classic_plugin("search", window, cx),
             RefreshPlugins => self.classic_plugin("refresh", window, cx),

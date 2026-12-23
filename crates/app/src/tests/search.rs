@@ -999,6 +999,8 @@ fn search_box_scopes_reach_the_whole_computer(cx: &mut TestAppContext) {
     );
 }
 
+#[cfg(windows)]
+mod classic_presets;
 #[cfg(all(windows, feature = "standalone"))]
 mod first_search;
 

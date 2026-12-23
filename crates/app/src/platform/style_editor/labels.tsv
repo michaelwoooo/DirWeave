@@ -170,7 +170,8 @@ operations	文件操作	File Operations
 finding	查找和过滤器	Find and Filter
 preview_group	预览	Preview
 panes	标签页和面板	Tabs and Panes
-more_prompt	跳转会关闭配置窗口。是否应用尚未保存的更改后继续？	This opens another page and closes Configuration. Apply pending changes and continue?
+more_prompt	是否先应用尚未保存的更改，再打开详细选项？	Apply pending changes before opening these options?
+more_failed	无法打开详细选项。请重试。	Could not open these options. Please try again.
 report_no_list	请先打开一个文件夹。	Open a folder first.
 report_ready	已将列表复制到剪贴板。	Copied the list to the clipboard.
 report_titles	名称|大小（字节）|扩展名	Name|Size (bytes)|Extension

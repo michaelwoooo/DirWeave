@@ -292,6 +292,64 @@ fn classic_tree_highlights_only_the_current_name(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("classic-tree-selection").is_none());
 }
 
+#[gpui::test]
+#[cfg(windows)]
+fn classic_mini_tree_uses_recent_paths_without_listing_siblings(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+
+    let fs = fs();
+    let (ws, cx) = window_following(cx, Arc::clone(&fs), r"C:\work\reports\2026", false);
+    change(cx, |s| {
+        s.select_layout_profile(LayoutProfile::Classic);
+        s.sidebar_follow = false;
+        s.recent.clear();
+        Arc::make_mut(&mut s.xy_style)
+            .values
+            .insert("mini_tree".into(), "1".into());
+    });
+    settle(cx, "both Classic panes and the active branch", |cx| {
+        shows(cx, "2026") && ws.update(cx, |w, _| w.tab_views().count() == 2)
+    });
+    for side in ws.update(cx, |w, _| w.tab_views().cloned().collect::<Vec<_>>()) {
+        wait_until(cx, &side, "visible folder", loaded(r"C:\work\reports\2026"));
+    }
+    assert!(!shows(cx, "music"));
+    assert!(expanded(&ws, cx, r"C:\work"));
+    assert!(listed(&ws, cx, r"C:\work").is_none());
+    let reads = fs.read_dir_calls();
+    click_chevron(cx, r"chev-1-C:\work");
+    refresh(cx);
+    assert!(!shows(cx, "reports"));
+    click_chevron(cx, r"chev-1-C:\work");
+    refresh(cx);
+    assert!(shows(cx, "2026"));
+    assert_eq!(
+        fs.read_dir_calls(),
+        reads,
+        "mini expand uses only known paths"
+    );
+    open(&ws, cx, r"C:\music");
+    open(&ws, cx, r"C:\work");
+    refresh(cx);
+    assert!(shows(cx, "music"));
+    change(cx, |s| s.remember_folders = false);
+    refresh(cx);
+    assert!(!shows(cx, "music") && shows(cx, "work"));
+    assert!(shows(cx, "2026"), "the second pane is still open");
+    change(cx, |s| {
+        s.remember_folders = true;
+        s.recent.clear();
+    });
+    refresh(cx);
+    assert!(!shows(cx, "music") && shows(cx, "work"));
+    change(cx, |s| {
+        Arc::make_mut(&mut s.xy_style).values.remove("mini_tree");
+        s.sidebar_follow = true;
+    });
+    settle(cx, "full tree restored", |cx| shows(cx, "music"));
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
 /// A branch the tree opened by itself and the user then closed stays closed while the folder
 /// doesn't change, and is the user's from then on.
 #[gpui::test]

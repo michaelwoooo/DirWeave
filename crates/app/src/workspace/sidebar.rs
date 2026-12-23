@@ -442,6 +442,7 @@ pub(crate) struct Sidebar {
     _stores_watch: Vec<Subscription>,
     /// The folder trees: open folders and listed children.
     pub(super) tree: Tree,
+    pub(super) paper: super::shelf_view::PaperPanel,
     /// The full sidebar open over the collapsed one (`rail.rs` keeps it).
     pub(super) peek: super::rail::Peek,
     /// The sidebar has the keyboard (F6, `sidebar_keys`).
@@ -513,6 +514,7 @@ pub(crate) struct Sidebar {
     /// The window's scale factor as of the last frame: what a favorite's icon is asked for at
     /// (#761). The active view's own is only set while it draws a list, which a page hides.
     pub(super) window_scale: std::cell::Cell<f32>,
+    system_folder: Option<std::sync::Arc<gpui::RenderImage>>,
     /// Index among the places of the current folder's row under This PC, while drawing it.
     pub(super) here_row: std::cell::Cell<Option<usize>>,
     /// The places were just scrolled to the current folder's row: next frame, a row of tiles cut
@@ -561,6 +563,7 @@ impl Sidebar {
                 cx,
             ),
             tree: Tree::default(),
+            paper: Default::default(),
             peek: super::rail::Peek::default(),
             focus,
             pin_target: pindrop::PinTarget::default(),
@@ -593,6 +596,7 @@ impl Sidebar {
             reveal: std::cell::Cell::new(false),
             fav_here: std::cell::Cell::new(false),
             window_scale: std::cell::Cell::new(1.),
+            system_folder: None,
             here_row: std::cell::Cell::new(None),
             snap_tiles: std::cell::Cell::new(false),
             tile_rows: std::cell::Cell::new(0),
@@ -1166,10 +1170,31 @@ impl Sidebar {
     }
 }
 
+impl Sidebar {
+    fn system_folder_icon(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<std::sync::Arc<gpui::RenderImage>> {
+        if !crate::xy_style::windows_icons() {
+            return None;
+        }
+        let media = self.props.view.as_ref()?.read(cx).media.clone();
+        let key = crate::media::MediaKey::shell_type(None, self.favorite_icon_px(theme::icon()));
+        let owner = self.workspace.entity_id();
+        media.update(cx, |store, cx| {
+            let image = store.get(&key);
+            store.want(owner, vec![key], cx);
+            image
+        })
+    }
+}
+
 impl Render for Sidebar {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::redraw::drawing(cx.entity_id());
         self.window_scale.set(window.scale_factor());
+        self.system_folder = self.system_folder_icon(cx);
+        self.sync_mini_tree(cx);
         // The layout editor open: the places' rows note where they are, to slide when the
         // sections change order.
         let editing = crate::layout::marks::on();

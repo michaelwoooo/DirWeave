@@ -273,6 +273,9 @@ impl Explorer {
                     .map(|value| format!("{}: {value}", filters::facet_name(facet)))
             })
             .collect::<Vec<_>>();
+        if self.branch_view_active() {
+            active.insert(0, self.branch_label().to_owned());
+        }
         if let Some(content) = self.facet_value(Facet::Content) {
             active.push(content);
         }

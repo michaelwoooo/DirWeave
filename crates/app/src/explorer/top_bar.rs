@@ -293,7 +293,7 @@ impl Explorer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.scope() != Scope::Here {
+        if self.scope() != Scope::Here && !self.branch_view_active() {
             self.reset_filter(cx);
         }
         self.filter_terms.clear();

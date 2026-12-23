@@ -184,9 +184,11 @@ impl RenderOnce for Switch {
             refine,
         } = self;
         let enabled = !disabled;
+        // Settings rows are Tab stops; flyouts keep their switch and its hit area.
+        let classic = key_stop && theme::classic();
         let playing = LAST_TOGGLE.with_borrow(|last| {
             last.as_ref()
-                .filter(|(last, _)| *last == id && motion::enabled())
+                .filter(|(last, _)| !classic && *last == id && motion::enabled())
                 .map(|(_, serial)| *serial)
         });
         // Animation progress 0 to 1: on moves right (0 to 1), off moves left (1 to 0).
@@ -204,6 +206,33 @@ impl RenderOnce for Switch {
                     ))
                 })
                 .into_any_element(),
+            None if classic => {
+                let ink = if enabled {
+                    theme::text()
+                } else {
+                    theme::text_disabled()
+                };
+                div()
+                    .size(theme::scaled_px(13.))
+                    .border_1()
+                    .border_color(if enabled {
+                        theme::text_muted()
+                    } else {
+                        theme::line()
+                    })
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .when(on, |d| {
+                        d.child(
+                            gpui::svg()
+                                .path(crate::assets::Icon::Check.path())
+                                .size(theme::scaled_px(11.))
+                                .text_color(ink),
+                        )
+                    })
+                    .into_any_element()
+            }
             None => pressable(thumb(), press.clone())
                 .ml(travel(if on { 1. } else { 0. }))
                 .bg(thumb_color(on, enabled))
@@ -211,7 +240,18 @@ impl RenderOnce for Switch {
         };
         let selector = id.to_string();
         let clicked = id.clone();
-        let el = track(on, enabled)
+        let base = if classic {
+            div()
+                .flex_none()
+                .w(theme::scaled_px(32.))
+                .h(theme::scaled_px(20.))
+                .flex()
+                .items_center()
+                .justify_center()
+        } else {
+            track(on, enabled)
+        };
+        let el = base
             .id(id)
             .debug_selector(move || selector)
             .role(Role::Switch)
@@ -235,7 +275,8 @@ impl RenderOnce for Switch {
                     .when_some(press, InteractiveElement::group)
                     // Only pressed: under the pointer the track keeps its color, so the fade of
                     // the switch just clicked (the pointer is still on it) shows.
-                    .when(on, |d| d.active(|s| s.bg(theme::accent_pressed())))
+                    .when(classic, |d| d.hover(|s| s.bg(theme::wash())).active(|s| s.bg(theme::wash_strong())))
+                    .when(on && !classic, |d| d.active(|s| s.bg(theme::accent_pressed())))
                     .when_some(on_toggle, |d, handler| {
                     d.on_click(move |_, window, cx| {
                         let serial = LAST_TOGGLE
@@ -256,6 +297,7 @@ impl RenderOnce for Switch {
                     ))
                 })
                 .into_any_element(),
+            None if classic => el.into_any_element(),
             None => el.bg(track_color(on, enabled)).into_any_element(),
         }
     }

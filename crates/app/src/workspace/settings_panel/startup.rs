@@ -37,6 +37,7 @@ fn integration_switch(id: &'static str, on: bool, change: fn(&mut Settings)) -> 
         switch(id, on, change)
     } else {
         crate::components::Switch::new(id, on)
+            .key_stop()
             .disabled(true)
             .into_any_element()
     }

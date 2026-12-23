@@ -168,10 +168,12 @@ impl Explorer {
 
     /// The subfolder search's query.
     pub(super) fn search_query(&self) -> iq::Query {
-        iq::Query {
-            names: self.search_names(),
-            ..iq::Query::parse(&self.query, crate::platform::sys::clock())
+        let mut query = iq::Query::parse(&self.query, crate::platform::sys::clock());
+        query.names = self.search_names();
+        if self.branch_view_active() {
+            query.kind = Some(iq::Kind::File);
         }
+        query
     }
 
     /// The finished exact search found nothing in the subfolders: look for similar names instead.

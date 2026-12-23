@@ -1,6 +1,7 @@
 tree_list	树和列表	Tree and List	page
 tree_options	目录树	Tree	heading
 cfg_sidebar_follow	浏览时展开到当前文件夹	Expand tree nodes on browse	check
+mini_tree	迷你目录树：只显示打开和最近访问的路径	Mini tree: only open and recently visited paths	off
 cfg_sidebar_peek	收起侧栏后，鼠标移到边缘时显示	Peek at the collapsed sidebar on hover	check
 cfg_recycle_pinned	在侧栏固定回收站	Pin the Recycle Bin to the sidebar	check
 list_options	列表	List	heading
@@ -36,12 +37,13 @@ rename_stem	初始选择不包含扩展名	Exclude file extension from initial s
 rename_hide_ext	在重命名编辑框中隐藏扩展名	Hide extensions in the rename box	off
 cfg_warn_extension_change	更改扩展名前警告	Warn before changing extensions	check
 rename_tip	按 F2 开始重命名；按 Tab 或 Shift+Tab 连续重命名。	Press F2 to rename; use Tab or Shift+Tab for serial renaming.	note
-more_browse	管理已保存的文件夹视图…	Manage saved folder views…	Browsing
+more_browse	管理已保存的文件夹视图…	Manage saved folder views…	FolderViews
 refresh_history	刷新、图标、历史记录	Refresh, Icons, History	page
 refresh_title	刷新	Refresh	heading
 auto_refresh	文件夹变化时自动刷新列表	Auto-refresh the list on folder changes	on
 refresh_tip	关闭后，按 F5 手动刷新当前列表。再次开启时会自动补齐变化。	With auto-refresh off, press F5 to refresh. Re-enabling it reloads the current folder.	note
 icon_options	图标	Icons	heading
+windows_icons	使用 Windows 系统文件和文件夹图标	Use Windows file and folder icons	on
 cfg_show_thumbnails	使用缩略图显示支持的文件	Show thumbnails for supported files	check
 cfg_network_thumbnails	加载网络位置的缩略图	Load thumbnails in network locations	check
 history_title	历史记录	History	heading
@@ -76,7 +78,7 @@ cfg_verify_copies	复制后校验文件	Verify files after copying	check
 network_group	网络	Network	heading
 cfg_search_network_auto	全局搜索自动包含映射的网络驱动器	Automatically include mapped drives in whole-PC search	check
 cfg_network_thumbnails	加载网络位置的缩略图	Load thumbnails in network locations	check
-more_net	管理索引范围和网络位置…	Manage indexed drives and network locations…	Search
+more_net	管理索引范围和网络位置…	Manage indexed drives and network locations…	Network
 controls_more	控件和更多	Controls & More	page
 controls_title	界面	Interface	heading
 cfg_layout	布局方案	Layout profile	choice	经典|现代|自定义	Classic|Modern|Custom
@@ -105,8 +107,9 @@ cfg_keep_running	关闭最后一个窗口后留在后台	Keep running after the 
 update_section	更新和保存	Updates and settings	heading
 cfg_update_auto	自动检查、下载并在退出时应用正式版更新	Check and download stable updates and apply on exit	check
 cfg_whats_new_auto	更新后显示新版变化	Show what's new after updating	check
-more_backup	备份、导入和重置设置…	Backup, import and reset…	General
-more_update	检查更新、版本和许可信息…	Check for updates, version and license…	About
+more_backup	备份、导入和重置设置…	Backup, import and reset…	Backup
+more_update	检查更新…	Check for updates…	Update
+about_version	关于 DirWeave…	About DirWeave…	About
 tags_page	标签	Tags	page
 tags_title	文件标签	File tags	heading
 show_tags	在文件列表名称旁显示标签	Show tags next to filenames	on
@@ -165,7 +168,7 @@ recycle_group	删除	Delete	heading
 cfg_fast_recycle	快速移至回收站	Fast recycle	check
 cfg_confirm_recycle	移至回收站前确认	Confirm moving items to the Recycle Bin	check
 more_fileops	文件操作详细选项…	More file operation options…	FileOps
-more_external	外部复制和预览程序…	External copy and preview programs…	Integration
+more_external	外部复制和预览程序…	External copy and preview programs…	Programs
 undo_log	撤销和操作日志	Undo & Action Log	page
 undo_title	操作历史记录	Action history	heading
 undo_enabled	启用文件操作的撤销和重做	Enable undo and redo for file operations	on
@@ -181,7 +184,7 @@ cfg_global_search	启用全局搜索	Enable whole-PC search	check
 cfg_search_everything	优先使用本机 Everything 索引	Prefer the local Everything index	check
 cfg_search_skip_build_dirs	跳过构建和包缓存目录	Skip build and package cache folders	check
 cfg_search_history	记住搜索历史记录	Remember search history	check
-more_index	索引状态、重建和排除项…	Index status, rebuild and exclusions…	Search
+more_index	索引状态、重建和排除项…	Index status, rebuild and exclusions…	Index
 branch_group	分支视图	Branch view	heading
 cfg_details_tree	在详细信息列表中展开子文件夹	Expand subfolders in Details view	check
 filter_type	过滤器和键入查找	Filters & Type Ahead Find	page
@@ -198,7 +201,7 @@ playback_title	音频和视频	Audio and video	heading
 cfg_video_muted	静音启动播放	Start playback muted	check
 cfg_video_volume	初始音量 (%)	Initial volume (%)	100:0:100
 preview_hint	空格键打开快速预览。鼠标悬停使用内置预览，外部预览程序只响应手动操作。	Space opens Quick Look. Hover uses the built-in viewer; external preview is manual.	note
-more_preview	设置外部预览程序…	Configure an external viewer…	Integration
+more_preview	设置外部预览程序…	Configure an external viewer…	Preview
 preview_formats	预览格式	Previewed Formats	page
 format_title	内置预览格式	Built-in preview formats	heading
 preview_images	图片	Images	on
@@ -210,7 +213,7 @@ thumbnail_group	文件缩略图	File thumbnails	heading
 cfg_show_thumbnails	使用缩略图显示支持的文件	Show thumbnails for supported files	check
 cfg_network_thumbnails	加载网络位置的缩略图	Load thumbnails in network locations	check
 cfg_icon_size	默认图标和缩略图尺寸（48–256，步长 4）	Icon and thumbnail size (48–256, step 4)	88:48:256
-thumb_more	缩略图缓存和清理…	Thumbnail cache and cleanup…	Browsing
+thumb_more	缩略图缓存和清理…	Thumbnail cache and cleanup…	Thumbnails
 mouse_zoom	按住鼠标放大	Mouse Down Blow Up	page
 zoom_group	图片	Images	heading
 mouse_blowup	按住鼠标左键临时放大图片，松开恢复	Hold the left mouse button to enlarge an image until release	off
@@ -248,4 +251,5 @@ other_settings	其他设置	More settings	heading
 cfg_language	界面语言	Language	language	跟随系统	System default
 more_language	常规、语言和备份…	General, language and backups…	General
 more_shortcuts	键盘快捷键…	Keyboard shortcuts…	Shortcuts
-more_about	关于与更新…	About and updates…	About
+more_about	关于 DirWeave…	About DirWeave…	About
+feature_update	检查更新…	Check for updates…	Update

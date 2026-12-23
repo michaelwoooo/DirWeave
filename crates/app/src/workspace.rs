@@ -27,6 +27,7 @@ use crate::settings::{SettingsStore, TabLayout};
 use crate::theme::{self, UiFont as _};
 
 mod arrange;
+mod catalog;
 mod classic;
 mod classic_bar;
 mod classic_status;
@@ -481,6 +482,7 @@ pub(crate) struct Workspace {
     /// Tabs on top: the strip's scroll and hover (`tabstrip.rs` keeps it).
     strip: tabstrip::Strip,
     decks: classic::Decks,
+    catalog: catalog::Panel,
     classic_bar: Option<classic_bar::Bar>,
     /// The layout editor while it is open (`edit_layout.rs`).
     edit: Option<edit_layout::Editor>,
@@ -669,6 +671,14 @@ impl Workspace {
                 // snapshot over a profile selected in a different window.
                 profile = active;
                 this.end_layout_edit(true, window, cx);
+                #[cfg(windows)]
+                if this.pages.settings.is_some() && this.native_configuration(window, cx) {
+                    let visible = this.settings_open();
+                    this.pages.settings = None;
+                    if visible {
+                        this.focus_active(window, cx);
+                    }
+                }
             }
             this.sync_look(window, cx);
             this.start_from_settings(&store, window, cx);
@@ -727,6 +737,7 @@ impl Workspace {
             tab_layout: Rc::default(),
             strip: tabstrip::Strip::default(),
             decks: classic::Decks::default(),
+            catalog: catalog::Panel::default(),
             classic_bar: None,
             edit: None,
             _redraw: redraw,

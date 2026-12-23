@@ -357,6 +357,7 @@ struct FakeShell {
     type_icons: Mutex<Vec<String>>,
     /// The sizes those type icons were asked at, in the same order.
     type_icon_sizes: Mutex<Vec<u32>>,
+    associations: Mutex<Vec<(Option<String>, u32)>>,
     /// Extensions whose default app's icon was asked for (#280).
     app_icons: Mutex<Vec<String>>,
     /// The extensions whose default app has an icon; none unless a test says so, so other tests'
@@ -2223,6 +2224,16 @@ impl Shell for FakeShell {
             width: size,
             height: size,
             rgba: vec![255; (size * size * 4) as usize],
+        })
+    }
+
+    fn association_icon(&self, ext: Option<&str>, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        assert!(!arke_core::fs::is_ui_thread());
+        self.associations.lock().push((ext.map(str::to_owned), px));
+        Some(arke_core::thumbs::Thumbnail {
+            width: px,
+            height: px,
+            rgba: vec![255; (px * px * 4) as usize],
         })
     }
 

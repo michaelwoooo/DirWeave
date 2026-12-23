@@ -5,8 +5,8 @@
 //!   bin ([`crate::index::is_skipped_dir`]); skips hidden items by default. On a file server
 //!   several folders are listed (and files read) at once, since each waits on a round trip.
 //! - Coordinator thread: owns `nucleo::Nucleo`, takes queries, calls `tick` and sends the top
-//!   [`MAX_HITS`] as a snapshot to the UI. `tick` may briefly wait on workers when the query
-//!   changes, so it never runs on the UI thread.
+//!   [`MAX_HITS`] as a snapshot to the UI. A completed branch view gets every match in its
+//!   bounded walk. `tick` may briefly wait on workers, so it never runs on the UI thread.
 //! - Every `start` / `set_query` bumps the generation; the UI only accepts the latest one.
 //! - The query uses the search box syntax ([`crate::index_query`]): filters are applied while
 //!   walking (changing them rewalks), the name text goes to nucleo. With `content:`, files that
@@ -49,6 +49,8 @@ use crate::service::Gen;
 pub const MAX_HITS: usize = 5_000;
 /// Cap on items walked per search, so a whole drive is not walked forever.
 pub const MAX_ITEMS: u64 = 2_000_000;
+/// Branch View returns all hits, so bound its walk more tightly than ranked searches.
+pub const MAX_BRANCH_ITEMS: u64 = 100_000;
 /// Minimum interval between result sends.
 const SEND_INTERVAL: Duration = Duration::from_millis(60);
 /// Threads reading files for a content search (disk bound; more mostly adds seeking).
@@ -75,7 +77,7 @@ pub struct SearchResults {
     pub generation: Gen,
     /// Folder the search walks.
     pub root: PathBuf,
-    /// Top matches by score, at most [`MAX_HITS`].
+    /// Top matches by score for a search, all matches for a completed branch listing.
     pub hits: Arc<Vec<Arc<SearchHit>>>,
     /// Total matches (may exceed `hits.len()`).
     pub matched: u32,
@@ -85,7 +87,7 @@ pub struct SearchResults {
     pub errors: u32,
     /// Still walking or matching; false means this is the final result for the query.
     pub searching: bool,
-    /// Walk stopped early at the [`MAX_ITEMS`] cap.
+    /// Walk stopped early at the [`MAX_ITEMS`] or [`MAX_BRANCH_ITEMS`] cap.
     pub truncated: bool,
     /// Searching file contents (`content:` with text).
     pub contents: bool,
@@ -112,6 +114,7 @@ pub type RootListing = Arc<Vec<Entry>>;
 
 enum Cmd {
     Start {
+        branch: bool,
         generation: Gen,
         root: PathBuf,
         show_hidden: bool,
@@ -217,9 +220,33 @@ impl SearchService {
         query: Query,
         root_items: Option<RootListing>,
     ) -> Gen {
+        self.start_walk(root, show_hidden, query, root_items, false)
+    }
+
+    /// A flat listing instead of a ranked search: all matching files in the first
+    /// [`MAX_BRANCH_ITEMS`] entries. The same walk is reused for further name filters.
+    pub fn start_branch(
+        &self,
+        root: PathBuf,
+        show_hidden: bool,
+        query: Query,
+        root_items: Option<RootListing>,
+    ) -> Gen {
+        self.start_walk(root, show_hidden, query, root_items, true)
+    }
+
+    fn start_walk(
+        &self,
+        root: PathBuf,
+        show_hidden: bool,
+        query: Query,
+        root_items: Option<RootListing>,
+        branch: bool,
+    ) -> Gen {
         self.run();
         let generation = self.next_gen();
         let _ = self.cmd.send(Cmd::Start {
+            branch,
             generation,
             root,
             show_hidden,
@@ -297,6 +324,7 @@ struct Progress {
 }
 
 struct Active {
+    branch: bool,
     generation: Gen,
     root: PathBuf,
     show_hidden: bool,
@@ -381,12 +409,13 @@ impl Coordinator {
         self.idle = false;
         match cmd {
             Cmd::Start {
+                branch,
                 generation,
                 root,
                 show_hidden,
                 query,
                 root_items,
-            } => self.restart(generation, root, show_hidden, query, root_items),
+            } => self.restart(generation, root, show_hidden, query, root_items, branch),
             Cmd::Query {
                 generation,
                 query,
@@ -403,8 +432,8 @@ impl Coordinator {
                     && !query.is_empty();
                 if stale || !a.query.same_filters(&query) {
                     // Filters decide what the walk adds: walk again.
-                    let (root, show_hidden) = (a.root.clone(), a.show_hidden);
-                    self.restart(generation, root, show_hidden, query, root_items);
+                    let (root, show_hidden, branch) = (a.root.clone(), a.show_hidden, a.branch);
+                    self.restart(generation, root, show_hidden, query, root_items, branch);
                     return;
                 }
                 if let Some(nucleo) = self.nucleo.as_mut() {
@@ -444,6 +473,7 @@ impl Coordinator {
         show_hidden: bool,
         query: Query,
         root_items: Option<RootListing>,
+        branch: bool,
     ) {
         // Stop the old walk first (dropping Walk cancels it), then clear nucleo.
         drop(self.active.take());
@@ -456,6 +486,7 @@ impl Coordinator {
         let walk = spawn_walk(
             Arc::clone(&self.fs),
             WalkSpec {
+                limit: if branch { MAX_BRANCH_ITEMS } else { MAX_ITEMS },
                 root: root.clone(),
                 show_hidden,
                 query: query.clone(),
@@ -466,6 +497,7 @@ impl Coordinator {
             Arc::clone(&self.notify),
         );
         self.active = Some(Active {
+            branch,
             generation,
             root,
             show_hidden,
@@ -575,16 +607,23 @@ fn snapshot(nucleo: &Nucleo<Arc<SearchHit>>, a: &Active, searching: bool) -> Sea
         (Vec::new(), 0)
     } else {
         let mut matched = snap.matched_item_count();
+        // Keep intermediate frames small, even when a slow share has a very large tree.
+        // A completed listing needs all spellings too, to deduplicate Chinese names exactly.
+        let full = a.branch && !searching;
         let spelled = a.walk.progress.spelled.load(Ordering::Relaxed);
         let mut hits: Vec<Arc<SearchHit>> = if spelled > 0 {
             // A hit can match through its own item and its spellings' (`push_hit`): the best
             // one stays, in the same order. A window twice as wide leaves room for those.
-            let take = matched.min(2 * MAX_HITS as u32);
+            let take = if full {
+                matched
+            } else {
+                matched.min(2 * MAX_HITS as u32)
+            };
             let mut seen: std::collections::HashSet<*const SearchHit> =
                 std::collections::HashSet::new();
             let mut hits = Vec::new();
             for item in snap.matched_items(0..take) {
-                if seen.insert(Arc::as_ptr(item.data)) && hits.len() < MAX_HITS {
+                if seen.insert(Arc::as_ptr(item.data)) && (full || hits.len() < MAX_HITS) {
                     hits.push(Arc::clone(item.data));
                 }
             }
@@ -597,7 +636,11 @@ fn snapshot(nucleo: &Nucleo<Arc<SearchHit>>, a: &Active, searching: bool) -> Sea
             };
             hits
         } else {
-            let take = matched.min(MAX_HITS as u32);
+            let take = if full {
+                matched
+            } else {
+                matched.min(MAX_HITS as u32)
+            };
             snap.matched_items(0..take)
                 .map(|item| Arc::clone(item.data))
                 .collect()
@@ -633,6 +676,7 @@ fn snapshot(nucleo: &Nucleo<Arc<SearchHit>>, a: &Active, searching: bool) -> Sea
 
 /// What one walk looks for.
 struct WalkSpec {
+    limit: u64,
     root: PathBuf,
     show_hidden: bool,
     query: Query,
@@ -864,7 +908,7 @@ fn skips_snapshots(spec: &WalkSpec) -> bool {
 
 /// Hands the root's own `items` (as its pane lists them) to `found`, filtered like a walk
 /// filters them, and returns the folders among them that a walk goes on in (relative to the
-/// root). `None` when cancelled or at the [`MAX_ITEMS`] cap: nothing more is to be searched.
+/// root). `None` when cancelled or at the walk limit: nothing more is to be searched.
 fn hand_root_items(
     spec: &WalkSpec,
     items: &[Entry],
@@ -895,7 +939,7 @@ fn hand_root_items(
                 snippet: None,
             });
         }
-        if progress.scanned.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_ITEMS {
+        if progress.scanned.fetch_add(1, Ordering::Relaxed) + 1 >= spec.limit {
             progress.truncated.store(true, Ordering::Relaxed);
             return None;
         }
@@ -914,7 +958,7 @@ enum FromIndex {
     Covered(IndexedTree),
     /// It doesn't cover the root (or can't stand in for a walk): nothing was handed over.
     Uncovered,
-    /// Cancelled, or at the [`MAX_ITEMS`] cap, partway.
+    /// Cancelled, or at the walk limit, partway.
     Stopped,
 }
 
@@ -948,7 +992,7 @@ fn from_index(
                 snippet: None,
             });
         }
-        if progress.scanned.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_ITEMS {
+        if progress.scanned.fetch_add(1, Ordering::Relaxed) + 1 >= spec.limit {
             progress.truncated.store(true, Ordering::Relaxed);
             stopped = true;
             return ControlFlow::Break(());
@@ -1031,7 +1075,7 @@ fn walk_items(
                     snippet: None,
                 });
             }
-            if progress.scanned.fetch_add(1, Ordering::Relaxed) + 1 >= MAX_ITEMS {
+            if progress.scanned.fetch_add(1, Ordering::Relaxed) + 1 >= spec.limit {
                 progress.truncated.store(true, Ordering::Relaxed);
                 break 'walk;
             }
@@ -1186,6 +1230,27 @@ mod tests {
 
     fn rels(r: &SearchResults) -> Vec<String> {
         r.hits.iter().map(|h| h.rel.to_string()).collect()
+    }
+
+    #[test]
+    fn branch_lists_beyond_the_ranking_window_but_a_new_search_is_capped() {
+        let (sink, rx) = collect();
+        let svc = SearchService::new(FakeFs::new(), sink);
+        let items = Arc::new(
+            (0..MAX_HITS + 2)
+                .map(|i| file(&format!("a{i}.txt")))
+                .chain([file("文档.txt")])
+                .collect(),
+        );
+        let query = Query::parse("file:", Clock::default());
+        let root = PathBuf::from("branch");
+        let g = svc.start_branch(root.clone(), false, query.clone(), Some(Arc::clone(&items)));
+        let listing = settle(&rx, g);
+        assert_eq!(listing.hits.len(), MAX_HITS + 3);
+        assert_eq!(listing.matched as usize, listing.hits.len());
+        assert!(!listing.truncated);
+        let g = svc.start_listed(root, false, query, Some(items));
+        assert_eq!(settle(&rx, g).hits.len(), MAX_HITS);
     }
 
     #[test]
@@ -1886,6 +1951,7 @@ mod tests {
         fs.insert_dir(r"\\nas\s", vec![dir("a")]);
         fs.hang(r"\\nas\s");
         let spec = WalkSpec {
+            limit: MAX_ITEMS,
             root: PathBuf::from(r"\\nas\s"),
             show_hidden: false,
             query: Query::parse("x", Clock::default()),

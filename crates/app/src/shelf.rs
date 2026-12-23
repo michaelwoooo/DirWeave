@@ -19,12 +19,29 @@ use serde::{Deserialize, Serialize};
 
 use crate::folder_views::folder_key;
 
+mod paper;
+pub(crate) use paper::PaperError;
+
+pub(crate) fn paper_label(key: &'static str) -> &'static str {
+    let chinese = rust_i18n::locale().starts_with("zh");
+    include_str!("shelf/paper.tsv")
+        .lines()
+        .find_map(|line| {
+            let mut fields = line.split('\t');
+            if fields.next()? != key {
+                return None;
+            }
+            fields.nth(usize::from(!chinese))
+        })
+        .unwrap_or(key)
+}
+
 /// A burst of changes becomes one write.
 const SAVE_DELAY: Duration = Duration::from_millis(400);
 /// Most items kept; adding past this drops the oldest.
 pub(crate) const MAX_ITEMS: usize = 2000;
 /// Written into the file so a later format can tell old files apart.
-const FILE_VERSION: u32 = 1;
+const FILE_VERSION: u32 = 2;
 
 /// One item on the shelf.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,7 +55,7 @@ pub(crate) struct ShelfItem {
 }
 
 /// The items themselves, without GPUI or files.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Shelf {
     items: Vec<ShelfItem>,
 }
@@ -61,6 +78,7 @@ impl Shelf {
         self.items.iter().position(|i| folder_key(&i.path) == key)
     }
 
+    #[cfg(test)]
     pub(crate) fn contains(&self, path: &Path) -> bool {
         self.position(path).is_some()
     }
@@ -68,9 +86,20 @@ impl Shelf {
     /// Adds items in order, skipping ones already there (same path in any case or spelling).
     /// Returns how many were new. Past [`MAX_ITEMS`] the oldest go.
     pub(crate) fn add(&mut self, paths: impl IntoIterator<Item = (PathBuf, bool)>) -> usize {
+        self.collect_paths(paths, true)
+    }
+
+    fn collect_paths(
+        &mut self,
+        paths: impl IntoIterator<Item = (PathBuf, bool)>,
+        evict: bool,
+    ) -> usize {
         let mut seen: HashSet<String> = self.items.iter().map(|i| folder_key(&i.path)).collect();
         let mut added = 0;
         for (path, is_dir) in paths {
+            if !evict && self.items.len() >= MAX_ITEMS {
+                break;
+            }
             if seen.insert(folder_key(&path)) {
                 self.items.push(ShelfItem {
                     path,
@@ -80,8 +109,10 @@ impl Shelf {
                 added += 1;
             }
         }
-        let over = self.items.len().saturating_sub(MAX_ITEMS);
-        self.items.drain(..over);
+        if evict {
+            let over = self.items.len().saturating_sub(MAX_ITEMS);
+            self.items.drain(..over);
+        }
         added
     }
 
@@ -171,6 +202,8 @@ pub(crate) enum ShelfError {
         #[source]
         source: serde_json::Error,
     },
+    #[error("invalid or unsupported shelf file: {}", .0.display())]
+    Invalid(PathBuf),
     /// The items could not be serialized.
     #[error("could not encode the shelf: {0}")]
     Encode(#[source] serde_json::Error),
@@ -185,21 +218,63 @@ pub(crate) enum ShelfError {
     },
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 struct StoredFile {
     version: u32,
-    #[serde(default)]
-    items: Vec<ShelfItem>,
+    #[serde(flatten)]
+    original: Shelf,
+    folders: Vec<paper::Folder>,
+    active: u64,
+    #[serde(skip)]
+    last_id: u64,
 }
 
-/// Parses the file; unreadable items (a mangled hand edit) are skipped one by one.
-fn parse(bytes: &[u8], path: &Path) -> Result<Shelf, ShelfError> {
+impl Default for StoredFile {
+    fn default() -> Self {
+        Self {
+            version: FILE_VERSION,
+            original: Shelf::default(),
+            folders: Vec::new(),
+            active: 0,
+            last_id: 0,
+        }
+    }
+}
+
+/// The v1 shelf tolerated individual malformed items. A damaged v2 collection or an
+/// unknown version must not be silently replaced by the next write.
+fn parse(bytes: &[u8], path: &Path) -> Result<StoredFile, ShelfError> {
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
     let value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|source| ShelfError::Parse {
             path: path.to_path_buf(),
             source,
         })?;
+    let invalid = || ShelfError::Invalid(path.to_path_buf());
+    if value.get("version").and_then(serde_json::Value::as_u64) == Some(u64::from(FILE_VERSION)) {
+        let mut file: StoredFile =
+            serde_json::from_value(value).map_err(|source| ShelfError::Parse {
+                path: path.to_path_buf(),
+                source,
+            })?;
+        let mut ids = HashSet::from([0]);
+        for folder in &file.folders {
+            if !ids.insert(folder.id) {
+                return Err(invalid());
+            }
+            file.last_id = file.last_id.max(folder.id);
+        }
+        if !ids.contains(&file.active) {
+            file.active = 0;
+        }
+        return Ok(file);
+    }
+    if !value.is_object()
+        || value.get("version").is_some_and(|v| v.as_u64() != Some(1))
+        || value.get("folders").is_some()
+    {
+        return Err(invalid());
+    }
     let items: Vec<ShelfItem> = value
         .get("items")
         .and_then(serde_json::Value::as_array)
@@ -210,14 +285,17 @@ fn parse(bytes: &[u8], path: &Path) -> Result<Shelf, ShelfError> {
         });
     let mut shelf = Shelf::default();
     shelf.add(items.into_iter().map(|i| (i.path, i.is_dir)));
-    Ok(shelf)
+    Ok(StoredFile {
+        original: shelf,
+        ..StoredFile::default()
+    })
 }
 
 /// Reads the file; a missing file is an empty shelf.
-pub(crate) fn load(path: &Path) -> Result<Shelf, ShelfError> {
+fn load(path: &Path) -> Result<StoredFile, ShelfError> {
     match std::fs::read(path) {
         Ok(bytes) => parse(&bytes, path),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Shelf::default()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(StoredFile::default()),
         Err(source) => Err(ShelfError::Read {
             path: path.to_path_buf(),
             source,
@@ -226,7 +304,7 @@ pub(crate) fn load(path: &Path) -> Result<Shelf, ShelfError> {
 }
 
 /// Writes through a temporary file and a rename.
-fn save(path: &Path, items: Vec<ShelfItem>) -> Result<(), ShelfError> {
+fn save(path: &Path, file: &StoredFile) -> Result<(), ShelfError> {
     let write_err = |source| ShelfError::Write {
         path: path.to_path_buf(),
         source,
@@ -234,11 +312,7 @@ fn save(path: &Path, items: Vec<ShelfItem>) -> Result<(), ShelfError> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(write_err)?;
     }
-    let file = StoredFile {
-        version: FILE_VERSION,
-        items,
-    };
-    let json = serde_json::to_vec_pretty(&file).map_err(ShelfError::Encode)?;
+    let json = serde_json::to_vec_pretty(file).map_err(ShelfError::Encode)?;
     let tmp = path.with_extension("json.tmp");
     arke_core::fs::replace_file(path, &tmp, json).map_err(write_err)
 }
@@ -250,15 +324,17 @@ pub(crate) fn default_path() -> Option<PathBuf> {
 
 /// The app-wide shelf, shared by every window and tab.
 pub(crate) struct ShelfStore {
-    shelf: Shelf,
+    file: StoredFile,
     path: Option<PathBuf>,
     /// The file has been read
     loaded: bool,
     /// Cleared or removed before the file arrived: those changes win over the file
     edited: bool,
     /// Keys of items being moved out; they leave once gone from their old place
-    moving: HashSet<String>,
-    writer: Option<flume::Sender<Vec<ShelfItem>>>,
+    moving: HashMap<u64, HashSet<String>>,
+    changes: u64,
+    written: Arc<parking_lot::Mutex<u64>>,
+    _quit: Option<gpui::Subscription>,
     save_task: Option<Task<()>>,
     check_task: Option<Task<()>>,
 }
@@ -271,13 +347,17 @@ impl ShelfStore {
     /// Creates the shelf and reads the file in the background. `None` keeps it in memory only
     /// (tests, benchmarks).
     pub(crate) fn init(path: Option<PathBuf>, cx: &mut App) -> Entity<Self> {
-        let store = cx.new(|_| Self {
-            shelf: Shelf::default(),
+        let store = cx.new(|cx| Self {
+            file: StoredFile::default(),
             path: path.clone(),
             loaded: path.is_none(),
             edited: false,
-            moving: HashSet::new(),
-            writer: None,
+            moving: HashMap::new(),
+            changes: 0,
+            written: Arc::default(),
+            _quit: path
+                .is_some()
+                .then(|| cx.on_app_quit(Self::save_before_quit)),
             save_task: None,
             check_task: None,
         });
@@ -285,18 +365,17 @@ impl ShelfStore {
         let Some(path) = path else {
             return store;
         };
-        let (tx, rx) = flume::bounded::<Shelf>(1);
+        let (tx, rx) = flume::bounded(1);
         crate::explorer::spawn_thread("shelf-load", move || {
-            let shelf = load(&path).unwrap_or_else(|err| {
-                log::warn!("{err}");
-                Shelf::default()
-            });
-            let _ = tx.send(shelf);
+            let _ = tx.send(load(&path));
         });
         let weak = store.downgrade();
-        cx.spawn(async move |cx| {
-            let shelf = rx.recv_async().await.unwrap_or_default();
-            let _ = weak.update(cx, |store, cx| store.finish_loading(shelf, cx));
+        cx.spawn(async move |cx| match rx.recv_async().await {
+            Ok(Ok(file)) => {
+                let _ = weak.update(cx, |store, cx| store.finish_loading(file, cx));
+            }
+            Ok(Err(err)) => log::warn!("{err}"),
+            Err(_) => {}
         })
         .detach();
         store
@@ -317,17 +396,41 @@ impl ShelfStore {
 
     /// Items added before the file arrived go after the loaded ones; a clear or removal in the
     /// meantime drops the file's items.
-    fn finish_loading(&mut self, mut loaded: Shelf, cx: &mut Context<Self>) {
-        if !self.edited {
-            loaded.add(self.shelf.items.drain(..).map(|i| (i.path, i.is_dir)));
-            self.shelf = loaded;
+    fn finish_loading(&mut self, mut loaded: StoredFile, cx: &mut Context<Self>) {
+        let pending = self.edited || !self.file.original.is_empty();
+        if pending {
+            // Until loading finishes the only visible collection is the original shelf.
+            loaded.active = 0;
+            if self.edited {
+                loaded.original = std::mem::take(&mut self.file.original);
+            } else {
+                loaded.original.add(
+                    self.file
+                        .original
+                        .items
+                        .drain(..)
+                        .map(|i| (i.path, i.is_dir)),
+                );
+            }
         }
+        self.file = loaded;
         self.loaded = true;
+        if pending {
+            self.schedule_save(cx);
+        }
         cx.notify();
     }
 
-    pub(crate) const fn shelf(&self) -> &Shelf {
-        &self.shelf
+    pub(crate) fn shelf(&self) -> &Shelf {
+        self.file
+            .get(self.file.active)
+            .unwrap_or(&self.file.original)
+    }
+
+    fn shelf_mut(&mut self) -> &mut Shelf {
+        self.file
+            .get_mut(self.file.active)
+            .expect("active collection")
     }
 
     /// Adds items; returns how many were new.
@@ -336,7 +439,8 @@ impl ShelfStore {
         paths: impl IntoIterator<Item = (PathBuf, bool)>,
         cx: &mut Context<Self>,
     ) -> usize {
-        let added = self.shelf.add(paths);
+        let evict = self.active_id() == 0;
+        let added = self.shelf_mut().collect_paths(paths, evict);
         if added > 0 {
             self.schedule_save(cx);
             cx.notify();
@@ -345,7 +449,10 @@ impl ShelfStore {
     }
 
     pub(crate) fn remove(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if self.shelf.remove(path) {
+        if self.shelf_mut().remove(path) {
+            if let Some(moving) = self.moving.get_mut(&self.file.active) {
+                moving.remove(&folder_key(path));
+            }
             self.edited = true;
             self.schedule_save(cx);
             cx.notify();
@@ -353,8 +460,9 @@ impl ShelfStore {
     }
 
     pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
-        if !self.shelf.is_empty() {
-            self.shelf.clear();
+        if !self.shelf().is_empty() {
+            self.shelf_mut().clear();
+            self.moving.remove(&self.file.active);
             self.edited = true;
             self.schedule_save(cx);
             cx.notify();
@@ -364,91 +472,146 @@ impl ShelfStore {
     /// These items are being moved somewhere; once the move is done (and they're gone from the
     /// old place) they leave the shelf.
     pub(crate) fn note_moving(&mut self, paths: &[PathBuf]) {
-        self.moving.extend(
+        let keys: HashSet<_> = self
+            .shelf()
+            .items()
+            .iter()
+            .map(|i| folder_key(&i.path))
+            .collect();
+        self.moving.entry(self.file.active).or_default().extend(
             paths
                 .iter()
-                .filter(|p| self.shelf.contains(p))
-                .map(|p| folder_key(p)),
+                .map(|p| folder_key(p))
+                .filter(|key| keys.contains(key)),
         );
     }
 
-    /// Checks on a background thread which items still exist.
+    /// Never scan idle collections. A transfer started on a different collection still
+    /// needs its own completion check even if the user has since switched folders.
     pub(crate) fn recheck(&mut self, fs: Arc<dyn Fs>, cx: &mut Context<Self>) {
-        if self.shelf.is_empty() {
-            self.moving.clear();
+        let mut ids = vec![self.file.active];
+        ids.extend(
+            self.moving
+                .keys()
+                .copied()
+                .filter(|id| *id != self.file.active),
+        );
+        let checks: Vec<_> = ids
+            .into_iter()
+            .filter_map(|id| {
+                let shelf = self.file.get(id)?;
+                (!shelf.is_empty()).then(|| {
+                    (
+                        id,
+                        shelf
+                            .items
+                            .iter()
+                            .map(|i| i.path.clone())
+                            .collect::<Vec<_>>(),
+                    )
+                })
+            })
+            .collect();
+        if checks.is_empty() {
             return;
         }
-        let paths: Vec<PathBuf> = self.shelf.items.iter().map(|i| i.path.clone()).collect();
         let (tx, rx) = flume::bounded(1);
         crate::explorer::spawn_thread("shelf-check", move || {
-            // The keys are made here too: they are string work, which the UI thread has no need
-            // to do for every item (#1648).
-            let found: Vec<(String, Option<bool>)> = paths
-                .into_iter()
-                .map(|p| {
-                    let state = fs.stat(&p).ok().map(|e| e.is_dir_like());
-                    (folder_key(&p), state)
-                })
-                .collect();
-            let _ = tx.send(found);
+            for (id, paths) in checks {
+                let found: Vec<_> = paths
+                    .into_iter()
+                    .map(|p| {
+                        let state = fs.stat(&p).ok().map(|e| e.is_dir_like());
+                        (folder_key(&p), state)
+                    })
+                    .collect();
+                if tx.send((id, found)).is_err() {
+                    break;
+                }
+            }
         });
         self.check_task = Some(cx.spawn(async move |this, cx| {
-            let Ok(found) = rx.recv_async().await else {
-                return;
-            };
-            let _ = this.update(cx, |store, cx| {
-                let moving = store.moving.clone();
-                // A check can land while a move is still running: only moves whose items are gone
-                // are done; the rest stay pending for a later check.
-                let present: HashSet<&str> = found
-                    .iter()
-                    .filter(|(_, state)| state.is_some())
-                    .map(|(key, _)| key.as_str())
-                    .collect();
-                store.moving.retain(|key| present.contains(key.as_str()));
-                let before = store.shelf.clone();
-                if store.shelf.apply_check(&found, &moving) {
-                    store.edited = true;
-                    store.schedule_save(cx);
-                }
-                if store.shelf != before {
-                    cx.notify();
-                }
-            });
+            while let Ok((id, found)) = rx.recv_async().await {
+                let _ = this.update(cx, |store, cx| store.checked(id, &found, cx));
+            }
         }));
+    }
+
+    fn checked(&mut self, id: u64, found: &[(String, Option<bool>)], cx: &mut Context<Self>) {
+        let Some(shelf) = self.file.get_mut(id) else {
+            return;
+        };
+        let mut moving = self.moving.remove(&id).unwrap_or_default();
+        let before = shelf.clone();
+        let stored = shelf.apply_check(found, &moving);
+        let changed = *shelf != before;
+        // An earlier check can finish before a move. Only paths actually reported
+        // missing can leave the set; unrelated or later transfers stay pending.
+        for (key, state) in found {
+            if state.is_none() {
+                moving.remove(key);
+            }
+        }
+        if !moving.is_empty() {
+            self.moving.insert(id, moving);
+        }
+        if stored {
+            self.edited = true;
+            self.schedule_save(cx);
+        }
+        if changed {
+            cx.notify();
+        }
     }
 
     fn schedule_save(&mut self, cx: &mut Context<Self>) {
-        if self.path.is_none() {
+        if !self.loaded || self.path.is_none() {
             return;
         }
+        self.changes += 1;
         self.save_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
-            let _ = this.update(cx, |store, _| store.send_to_writer());
+            if let Ok(save) = this.read_with(cx, |store, _| store.pending_save()) {
+                cx.background_executor()
+                    .spawn(async move {
+                        save();
+                    })
+                    .await;
+            }
         }));
     }
 
-    fn send_to_writer(&mut self) {
-        let Some(path) = self.path.clone() else {
-            return;
-        };
-        let items = self.shelf.items.clone();
-        let writer = self.writer.get_or_insert_with(|| {
-            let (tx, rx) = flume::unbounded::<Vec<ShelfItem>>();
-            crate::explorer::spawn_thread("shelf-save", move || {
-                while let Ok(mut items) = rx.recv() {
-                    while let Ok(newer) = rx.try_recv() {
-                        items = newer;
-                    }
-                    if let Err(err) = save(&path, items) {
-                        log::warn!("{err}");
-                    }
-                }
-            });
-            tx
-        });
-        if writer.send(items).is_err() {
-            self.writer = None;
+    fn pending_save(&self) -> impl FnOnce() + Send + use<> {
+        let path = self.path.clone();
+        let file = self.file.clone();
+        let change = self.changes;
+        let written = Arc::clone(&self.written);
+        move || {
+            let Some(path) = path else {
+                return;
+            };
+            let mut written = written.lock();
+            if *written >= change {
+                return;
+            }
+            match save(&path, &file) {
+                Ok(()) => *written = change,
+                Err(error) => log::warn!("{error}"),
+            }
+        }
+    }
+
+    fn save_before_quit(&mut self, cx: &mut Context<Self>) -> impl Future<Output = ()> + use<> {
+        let pending = self.save_task.take().map(|_| self.pending_save());
+        let background = cx.background_executor().clone();
+        async move {
+            if let Some(save) = pending {
+                background
+                    .spawn(async move {
+                        save();
+                    })
+                    .await;
+            }
         }
     }
 }
@@ -564,16 +727,20 @@ mod tests {
         let file = dir.join("shelf.json");
         let mut shelf = Shelf::default();
         shelf.add([(p(r"C:\a b\c.txt"), false), (p(r"\\nas\share\d"), true)]);
-        save(&file, shelf.items().to_vec()).unwrap();
-        assert_eq!(load(&file).unwrap(), shelf);
+        let book = StoredFile {
+            original: shelf.clone(),
+            ..StoredFile::default()
+        };
+        save(&file, &book).unwrap();
+        assert_eq!(load(&file).unwrap().original, shelf);
         std::fs::write(
             &file,
             br#"{"version":1,"items":[{"path":"C:\\ok"},{"nope":1},{"path":"C:\\ok"}]}"#,
         )
         .unwrap();
-        let loaded = load(&file).unwrap();
+        let loaded = load(&file).unwrap().original;
         assert_eq!(loaded.len(), 1, "bad and repeated items are skipped");
         assert!(!loaded.items()[0].is_dir);
-        assert!(load(&dir.join("absent.json")).unwrap().is_empty());
+        assert!(load(&dir.join("absent.json")).unwrap().original.is_empty());
     }
 }

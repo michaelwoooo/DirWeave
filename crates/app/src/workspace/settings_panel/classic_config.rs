@@ -1,4 +1,4 @@
-use super::{SettingsStore, Workspace, registry::PageId, set};
+use super::{SettingsStore, Workspace, set};
 use crate::platform::style_editor::{self, Change, Draft};
 use crate::xy_style::Style;
 use gpui::{ClipboardItem, Context, Window};
@@ -71,7 +71,6 @@ impl Workspace {
         };
         let initial = Draft::new(&SettingsStore::global(cx).read(cx).settings, targets);
         let shell = self.services.shell.clone();
-        let mut previous = initial.clone();
         let (tx, rx) = flume::unbounded();
         crate::explorer::spawn_thread("configuration", move || {
             style_editor::run(owner.raw(), initial, page, shell, move |change| {
@@ -81,40 +80,20 @@ impl Workspace {
         cx.spawn_in(window, async move |this, cx| {
             while let Ok(change) = rx.recv_async().await {
                 let _ = this.update_in(cx, |ws, window, cx| match change {
-                    Change::Apply(next) => {
+                    Change::Apply(previous, next) => {
                         set(cx, |s| next.apply(&previous, s));
-                        previous = next;
                     }
-                    Change::Open(key) => {
-                        let target = match key {
-                            "Plugins" => {
-                                ws.plugin_manager("manage", window, cx);
-                                return;
-                            }
-                            "General" => PageId::General,
-                            "Browsing" => PageId::Browsing,
-                            "SidebarHome" => PageId::SidebarHome,
-                            "Layout" => {
-                                if let Some(page) = ws.pages.settings.take() {
-                                    ws.dismiss_page(&page.owner, window, cx);
-                                }
-                                ws.open_layout_editor(window, cx);
-                                return;
-                            }
-                            "ContextMenu" => PageId::ContextMenu,
-                            "Shortcuts" => PageId::Shortcuts,
-                            "Search" => PageId::Search,
-                            "Integration" => PageId::Integration,
-                            "TabsWindows" => PageId::TabsWindows,
-                            "FileOps" => PageId::FileOps,
-                            "About" => PageId::About,
-                            _ => return,
-                        };
-                        ws.settings_tab(window, cx);
-                        if let Some(page) = &ws.pages.settings {
-                            page.panel
-                                .update(cx, |panel, cx| panel.show_category(target.ix(), cx));
+                    Change::Detail(request) => {
+                        ws.configuration_detail(request, window, cx);
+                    }
+                    Change::Plugins => {
+                        ws.plugin_manager("manage", window, cx);
+                    }
+                    Change::Layout => {
+                        if let Some(page) = ws.pages.settings.take() {
+                            ws.dismiss_page(&page.owner, window, cx);
                         }
+                        ws.open_layout_editor(window, cx);
                     }
                     Change::Report(style, notify) => {
                         let view = ws.active_view().read(cx);

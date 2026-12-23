@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use crate::explorer::groups::Grouping;
 use crate::explorer::{IconSize, ViewMode};
 
+pub(crate) mod catalog;
 mod profiles;
 mod read;
 
@@ -999,6 +1000,8 @@ pub(crate) struct Settings {
     /// The active profile's values stay in the regular fields, also for older versions of Arke.
     #[serde(skip_serializing_if = "LayoutProfiles::is_unused")]
     pub(crate) layout_profiles: LayoutProfiles,
+    #[serde(skip_serializing_if = "catalog::Catalog::is_default")]
+    pub(crate) catalog: Arc<catalog::Catalog>,
     pub(crate) xy_style: Arc<crate::xy_style::Style>,
     pub(crate) classic_chrome: bool,
     pub(crate) classic_menu: bool,
@@ -1405,6 +1408,7 @@ impl Default for Settings {
             recycle_pinned: true,
             recent: Vec::new(),
             layout_profiles: LayoutProfiles::default(),
+            catalog: Arc::default(),
             xy_style: Arc::default(),
             classic_chrome: false,
             classic_menu: true,
@@ -2903,6 +2907,7 @@ impl Settings {
         out.session_windows.clear();
         out.window = None;
         out.recent.clear();
+        out.catalog = Arc::default();
         out.redirection_guard_by_policy = false;
         out.taskbar_pins_id = None;
         out.plugins = Arc::default();
@@ -2919,6 +2924,8 @@ impl Settings {
         from.session_windows.clone_from(&self.session_windows);
         from.window.clone_from(&self.window);
         from.recent.clone_from(&self.recent);
+        // Catalog entries may name local programs. An imported theme must never add launchers.
+        from.catalog = Arc::clone(&self.catalog);
         from.redirection_guard_by_policy = self.redirection_guard_by_policy;
         from.taskbar_pins_id.clone_from(&self.taskbar_pins_id);
         from.plugins = Arc::clone(&self.plugins);

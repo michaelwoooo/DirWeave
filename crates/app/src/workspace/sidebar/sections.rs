@@ -52,7 +52,17 @@ impl Sidebar {
         buttons: Vec<AnyElement>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let (id, title) = section_id(section);
+        let (id, mut title) = section_id(section);
+        if section == SidebarSection::ThisPc
+            && theme::classic()
+            && crate::xy_style::current().flag("mini_tree", false)
+        {
+            title = format!(
+                "{title} · {}",
+                crate::workspace::catalog::Quick::Mini.label()
+            )
+            .into();
+        }
         let (cued, cue) = &self.section_cue;
         let turning = (*cued == Some(section) && cue.live_at(std::time::Instant::now()))
             .then(|| cue.serial());

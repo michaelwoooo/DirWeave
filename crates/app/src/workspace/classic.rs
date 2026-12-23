@@ -238,6 +238,10 @@ impl Workspace {
         match (ks.key.as_str(), m.control, m.alt) {
             ("f10", false, false) if self.classic_can_split(cx) => self.toggle_decks(window, cx),
             ("j", true, false) if !self.page_shown() => self.focus_classic_filter(window, cx),
+            ("q", false, true) if !self.page_shown() => self.quick_access_menu(window, cx),
+            ("b", false, true) if !self.page_shown() => {
+                self.run_quick(super::catalog::Quick::Branch, window, cx)
+            }
             ("f", false, true)
                 if crate::settings::SettingsStore::global(cx)
                     .read(cx)

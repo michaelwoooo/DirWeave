@@ -18,10 +18,10 @@ Keep your source folder on the left and the destination on the right. Each pane 
 
 DirWeave supports **Windows 10 version 1809 or later and Windows 11 (x64)**. Choose one executable under **Assets** on the [DirWeave releases page](https://github.com/michaelwoooo/DirWeave/releases).
 
-| Edition | File for 1.2.2 | How to use it |
+| Edition | File for 1.3.0 | How to use it |
 | --- | --- | --- |
-| **Installer (recommended)** | `DirWeave-1.2.2-x64-Setup.exe` | Choose an empty local folder for your account. Repairs and upgrades reuse the installed path. |
-| **Portable** | `DirWeave-1.2.2-x64-Portable.exe` | Run it in its own writable folder. Take the adjacent `DirWeave.data` folder with you when moving it. |
+| **Installer (recommended)** | `DirWeave-1.3.0-x64-Setup.exe` | Choose an empty local folder for your account. Repairs and upgrades reuse the installed path. |
+| **Portable** | `DirWeave-1.3.0-x64-Portable.exe` | Run it in its own writable folder. Take the adjacent `DirWeave.data` folder with you when moving it. |
 
 The two editions store settings separately. Windows File Explorer remains the default unless you opt in.
 
@@ -36,6 +36,14 @@ The two editions store settings separately. Windows File Explorer remains the de
 - **Navigation:** Press `Ctrl+L` to enter a path, `Ctrl+J` to filter the current list, or `Ctrl+F` to search by scope, type, date or size.
 - **Previews:** Hover for half a second to preview supported local text files, images or the first page of a PDF. Press Space for Quick Look and `Esc` to close it.
 - **Layout:** Drag toolbar buttons in the layout editor. In Classic, press `F9` or `Ctrl+,` to search 30 configuration pages in eight groups, switch layouts or turn hover previews off.
+
+## Quick menu (Alt+Q)
+
+- **One-click and saved searches:** Find files modified today or in the last 30 minutes, executables, configuration files or files over 1 GB. Save a `Ctrl+F` search or `Ctrl+J` filter to reuse the conditions and scope, not a snapshot of results.
+- **Mini Tree:** Show current, open and recently visited paths and their ancestors. Turn it off to restore the full tree. History is omitted when folder history is disabled.
+- **Branch View:** Press `Alt+B` to list files from the current folder and all subfolders together, with their locations. Sort or filter with `Ctrl+J`. Press `Alt+B` again to exit. The scan is capped at 100,000 entries including directories and indicates truncation.
+- **Paper folders:** Click + to name a collection. Drag in items or press `Ctrl+Shift+A` to add the selection. Copy, move or ZIP them together. Removing references leaves originals alone; moving files changes their location. For ZIP, separate items with the same name and choose a local destination outside the source folders.
+- **Catalog:** Group shortcuts to folders, files, applications and searches below the sidebar. Click … to rename or reorder. Catalog entries and paper folders stay local and are not part of settings backups.
 
 ## Plugins and dual-pane comparison
 
@@ -57,7 +65,7 @@ The external preview command is triggered by Space, not hover. The selection-cha
 
 ## Updates
 
-Starting with **1.0.0**, DirWeave checks this repository for stable releases about once an hour. It downloads the matching edition, verifies SHA-256 and Minisign signatures, and waits for file operations to finish before restarting or applying the update on normal exit. Check manually or disable automatic updates under **F9 → Features → About and updates**.
+Starting with **1.0.0**, DirWeave checks this repository for stable releases about once an hour. It downloads the matching edition, verifies SHA-256 and Minisign signatures, and waits for file operations to finish before restarting or applying the update on normal exit. Check manually or disable automatic updates under **F9 → Features → Check for updates**.
 
 **Beta 1 and V6.6** require a one-time manual upgrade. Close DirWeave, then run the installer or replace the portable executable. Keep your data folder.
 

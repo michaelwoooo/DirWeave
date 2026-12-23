@@ -30,6 +30,114 @@ fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) 
     (ws, cx)
 }
 
+#[cfg(windows)]
+#[gpui::test]
+fn classic_catalog_manages_groups_links_and_saved_filters(cx: &mut TestAppContext) {
+    use crate::settings::catalog::Target;
+    let (ws, cx) = open(cx);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    let catalog = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| SettingsStore::global(cx).read(cx).settings.catalog.clone())
+    };
+    assert!(cx.debug_bounds("classic-catalog").is_none());
+    cx.simulate_keystrokes("alt-q enter");
+    click_drawn(cx, "catalog-folder-0");
+    assert_eq!(
+        catalog(cx).groups[0].items[0].target,
+        Target::Folder(HERE.into())
+    );
+    click_drawn(cx, "catalog-create");
+    cx.simulate_input("Project");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(catalog(cx).groups[1].name, "Project");
+    view.update(cx, |v, _| {
+        v.selection.select_names([Arc::<str>::from("one.txt")])
+    });
+    click_drawn(cx, "catalog-files-1");
+    assert_eq!(
+        catalog(cx).groups[1].items[0].target,
+        Target::File(Path::new(HERE).join("one.txt"))
+    );
+    cx.simulate_keystrokes("ctrl-j");
+    cx.simulate_input("two");
+    click_drawn(cx, "catalog-save-1");
+    cx.simulate_input("My filter");
+    cx.simulate_keystrokes("enter");
+    assert_eq!(catalog(cx).groups[1].items[1].name, "My filter");
+    click_drawn(cx, "catalog-edit-1-1");
+    click_drawn(cx, "catalog-up");
+    assert!(matches!(
+        catalog(cx).groups[1].items[0].target,
+        Target::Search(_)
+    ));
+    click_drawn(cx, "catalog-searches");
+    assert!(cx.debug_bounds("catalog-open-1-1").is_none());
+    cx.simulate_keystrokes("ctrl-j escape");
+    click_drawn(cx, "catalog-open-1-0");
+    view.update(cx, |v, _| assert_eq!(view_names(v), ["two.txt"]));
+    click_drawn(cx, "catalog-all");
+    click_drawn(cx, "catalog-edit-1-1");
+    click_drawn(cx, "catalog-remove");
+    assert_eq!(catalog(cx).groups[1].items.len(), 2);
+    click_drawn(cx, "catalog-remove");
+    assert_eq!(catalog(cx).groups[1].items.len(), 1);
+    click_drawn(cx, "catalog-close");
+    assert!(cx.debug_bounds("classic-catalog").is_none());
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[cfg(windows)]
+#[gpui::test]
+fn classic_quick_menu_runs_builtin_and_branch_actions(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    click_drawn(cx, "classic-tool-Drop(QuickAccess)");
+    click_drawn(cx, "classic-command-Shortcut(Mini)");
+    cx.update(|_, cx| {
+        assert!(
+            SettingsStore::global(cx)
+                .read(cx)
+                .settings
+                .xy_style
+                .flag("mini_tree", false)
+        )
+    });
+    cx.simulate_keystrokes("alt-q down enter");
+    click_drawn(cx, "catalog-preset-exe");
+    view.update(cx, |v, _| assert_eq!(v.query, "ext:exe"));
+    cx.simulate_keystrokes("alt-b");
+    wait_until(cx, &view, "branch view", |v| {
+        v.branch_view_active()
+            && v.search
+                .results
+                .as_ref()
+                .is_some_and(|r| !r.searching && r.hits.len() == 2)
+    });
+    cx.simulate_keystrokes("ctrl-j");
+    cx.simulate_input("two");
+    wait_until(cx, &view, "branch filter", |v| {
+        v.branch_view_active()
+            && v.search
+                .results
+                .as_ref()
+                .is_some_and(|r| !r.searching && r.hits.len() == 1)
+    });
+    cx.simulate_keystrokes("escape");
+    wait_until(cx, &view, "clear branch filter", |v| {
+        v.branch_view_active()
+            && v.search
+                .results
+                .as_ref()
+                .is_some_and(|r| !r.searching && r.hits.len() == 2)
+    });
+    cx.simulate_keystrokes("alt-b");
+    view.update(cx, |v, _| {
+        assert!(!v.branch_view_active() && !v.search.mode)
+    });
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+    assert!(cx.debug_bounds("classic-catalog").is_none());
+}
+
 #[gpui::test]
 fn classic_settings_and_welcome_share_the_chrome_without_folder_actions(cx: &mut TestAppContext) {
     let (_ws, cx) = open(cx);

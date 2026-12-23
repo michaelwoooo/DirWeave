@@ -1812,6 +1812,11 @@ impl Shell for WinShell {
         crate::platform::windows::dragimage::registered_type_icon(ext, px)
     }
 
+    fn association_icon(&self, ext: Option<&str>, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        debug_assert!(!arke_core::fs::is_ui_thread());
+        dragimage::association_icon(ext, px)
+    }
+
     fn app_icon(&self, ext: &str, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
         debug_assert!(!arke_core::fs::is_ui_thread());
         crate::platform::windows::icons::default_app_icon(ext, px)

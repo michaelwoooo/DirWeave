@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use arke_core::format::format_count;
-use arke_core::search::MAX_HITS;
 use arke_remote::mtp::Access;
 use gpui::{
     AnyElement, App, ClickEvent, Context, MouseButton, MouseDownEvent, Pixels, SharedString,
@@ -980,8 +979,11 @@ impl Explorer {
         if self.search.mode {
             if let Some(r) = &self.search.results {
                 let mut s = tn!("info.matched", r.matched as usize).into_owned();
-                if r.matched as usize > MAX_HITS {
-                    s.push_str(&t!("info.showing_first", count = format_count(MAX_HITS)));
+                if r.matched as usize > r.hits.len() {
+                    s.push_str(&t!(
+                        "info.showing_first",
+                        count = format_count(r.hits.len())
+                    ));
                 }
                 parts.push(s);
                 let scanned = if r.contents {

@@ -1706,9 +1706,21 @@ pub(super) fn draw_page(
     p: &Page<'_>,
     cx: &mut Context<SettingsPanel>,
 ) -> Vec<AnyElement> {
+    draw_rows(page, p, cx, |_| true)
+}
+
+pub(super) fn draw_rows(
+    page: PageId,
+    p: &Page<'_>,
+    cx: &mut Context<SettingsPanel>,
+    include: impl Fn(&Row) -> bool,
+) -> Vec<AnyElement> {
     let mut out = Vec::new();
     for group in GROUPS.iter().filter(|g| g.page == page) {
-        let mut members: Vec<&'static Row> = ROWS.iter().filter(|r| r.group == group.id).collect();
+        let mut members: Vec<&'static Row> = ROWS
+            .iter()
+            .filter(|r| r.group == group.id && include(r))
+            .collect();
         members.sort_by_key(|r| r.order);
         let cards = into_cards(
             members

@@ -381,7 +381,17 @@ impl Sidebar {
             .into_iter();
         asked
             .iter()
-            .map(|folder| folder.and_then(|_| found.next().flatten()))
+            .enumerate()
+            .map(|(pane, folder)| {
+                folder.as_ref()?;
+                found.next().flatten().or_else(|| {
+                    if tab.root(pane).is_none() {
+                        self.system_folder_icon(cx)
+                    } else {
+                        None
+                    }
+                })
+            })
             .collect()
     }
 

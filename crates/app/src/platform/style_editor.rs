@@ -10,10 +10,46 @@ pub(crate) mod text_diff;
 pub(crate) use config::Draft;
 
 pub(crate) enum Change {
-    Apply(Draft),
-    Open(&'static str),
+    Apply(Draft, Draft),
+    Detail(DetailRequest),
+    Plugins,
+    Layout,
     Report(Style, Box<dyn FnOnce(bool) + Send>),
 }
+
+enum DetailResult {
+    Back(Draft),
+    Navigate,
+    Failed,
+}
+
+pub(crate) struct DetailRequest {
+    pub(crate) action: &'static str,
+    pub(crate) owner: isize,
+    pub(crate) title: String,
+    targets: Vec<String>,
+    result: flume::Sender<DetailResult>,
+}
+
+impl DetailRequest {
+    pub(crate) fn finish(mut self, settings: &crate::settings::Settings, navigate: bool) {
+        let result = if navigate {
+            DetailResult::Navigate
+        } else {
+            DetailResult::Back(Draft::new(settings, std::mem::take(&mut self.targets)))
+        };
+        let _ = self.result.try_send(result);
+    }
+}
+
+impl Drop for DetailRequest {
+    fn drop(&mut self) {
+        // A failed window creation or a dropped workspace must not leave the editor disabled.
+        let _ = self.result.try_send(DetailResult::Failed);
+        wake(self.owner);
+    }
+}
+
 mod native;
 
 use arke_core::wide;
@@ -108,6 +144,7 @@ struct Editor {
     saved: Draft,
     picker: Option<adapters::Picker>,
     report: Option<flume::Receiver<bool>>,
+    detail: Option<(usize, flume::Receiver<DetailResult>)>,
     shell: std::sync::Arc<dyn crate::shell::Shell>,
     defaults: Style,
     apply: Box<dyn Fn(Change)>,
@@ -125,6 +162,20 @@ fn labels(chinese: bool) -> BTreeMap<&'static str, &'static str> {
         })
         .chain(forms::titles(chinese))
         .collect()
+}
+
+pub(crate) fn own_detail(child: isize, owner: isize) {
+    let child = HWND(child as *mut _);
+    let owner = HWND(owner as *mut _);
+    let mut pid = 0;
+    // SAFETY: the child is a top-level GPUI window on this thread. Its owner is an
+    // in-process window, not a child control or an HWND from an external caller.
+    unsafe {
+        GetWindowThreadProcessId(owner, Some(&raw mut pid));
+        if pid == std::process::id() {
+            SetWindowLongPtrW(child, GWLP_HWNDPARENT, owner.0 as isize);
+        }
+    }
 }
 
 pub(crate) fn report_titles() -> [&'static str; 3] {
@@ -278,6 +329,7 @@ pub(crate) fn run(
         saved: initial,
         picker: None,
         report: None,
+        detail: None,
         defaults: config::snapshot(&crate::settings::Settings::fresh_profile()),
         apply: Box::new(apply),
         last_match: None,
@@ -342,8 +394,9 @@ impl Editor {
         let switching = ["cfg_layout", "cfg_language"]
             .into_iter()
             .any(|key| self.saved.style.values.get(key) != self.draft.values.get(key));
+        let previous = self.saved.clone();
         self.saved.style = self.draft.clone();
-        (self.apply)(Change::Apply(self.saved.clone()));
+        (self.apply)(Change::Apply(previous, self.saved.clone()));
         self.dirty(false);
         switching
     }
@@ -448,6 +501,42 @@ impl Editor {
         }
     }
     fn message(&mut self, msg: &MSG) -> bool {
+        if let Some((id, rx)) = &self.detail {
+            if let Ok(result) = rx.try_recv() {
+                let id = *id;
+                self.detail = None;
+                if matches!(result, DetailResult::Navigate) {
+                    destroy(self.root);
+                    return true;
+                }
+                // SAFETY: the editor thread owns this window throughout the message loop.
+                unsafe {
+                    let _ =
+                        windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(self.root, true);
+                    let _ = SetForegroundWindow(self.root);
+                }
+                if let DetailResult::Back(fresh) = result {
+                    if ["cfg_language", "cfg_layout"]
+                        .iter()
+                        .any(|k| self.saved.style.values.get(*k) != fresh.style.values.get(*k))
+                    {
+                        destroy(self.root);
+                        return true;
+                    }
+                    if self.saved.style != fresh.style {
+                        self.draft = fresh.style.clone();
+                        self.saved = fresh;
+                        self.build();
+                        self.dirty(false);
+                    }
+                } else {
+                    alert(self.root, self.tr("more_failed"), MB_ICONWARNING);
+                }
+                focus(self.control(id));
+            } else if matches!(msg.message, EVENT | WM_KEYDOWN | WM_CLOSE) {
+                return true;
+            }
+        }
         if let Some(report) = &self.report
             && let Ok(ready) = report.try_recv()
         {
@@ -653,10 +742,33 @@ impl Editor {
                 ) {
                     return;
                 }
-                let _ = self.save();
+                if self.save() {
+                    destroy(self.root);
+                    return;
+                }
             }
-            (self.apply)(Change::Open(action));
-            destroy(self.root);
+            if matches!(action, "Layout" | "Plugins") {
+                (self.apply)(if action == "Layout" {
+                    Change::Layout
+                } else {
+                    Change::Plugins
+                });
+                destroy(self.root);
+                return;
+            }
+            let (result, rx) = flume::bounded(1);
+            self.detail = Some((id, rx));
+            // SAFETY: only this editor is disabled, not the application's main window.
+            unsafe {
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow(self.root, false);
+            }
+            (self.apply)(Change::Detail(DetailRequest {
+                action,
+                title: text(self.control(id)).trim_end_matches('…').to_owned(),
+                owner: self.root.0 as isize,
+                targets: self.saved.targets.clone(),
+                result,
+            }));
             return;
         }
         if (ACCENT..=CLEAR_IMAGE).contains(&id)

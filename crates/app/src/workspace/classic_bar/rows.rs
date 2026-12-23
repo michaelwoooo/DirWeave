@@ -72,6 +72,23 @@ impl Workspace {
         }
     }
 
+    pub(in crate::workspace) fn quick_access_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = self.classic_bar.as_ref().and_then(|bar| {
+            bar.buttons
+                .iter()
+                .position(|b| b.action == Action::Drop(buttons::Menu::QuickAccess))
+        });
+        if let Some(at) = at {
+            self.classic_pick(at, true, window, cx);
+        } else {
+            self.run_quick(crate::workspace::catalog::Quick::Catalog, window, cx);
+        }
+    }
+
     fn classic_pick(&mut self, at: usize, open: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(button) = self
             .classic_bar
@@ -494,6 +511,7 @@ impl Popup {
                     let mark = ix == self.at;
                     let item = div()
                         .id(("classic-command", ix))
+                        .debug_selector(move || format!("classic-command-{action:?}"))
                         .a11y_menu_item(label.clone(), enabled, checked, mark)
                         .flex()
                         .items_center()

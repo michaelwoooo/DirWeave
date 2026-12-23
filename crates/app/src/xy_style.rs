@@ -70,6 +70,10 @@ impl Default for Style {
     }
 }
 
+pub(crate) fn windows_icons() -> bool {
+    cfg!(windows) && crate::theme::classic() && current().flag("windows_icons", true)
+}
+
 impl Style {
     pub(crate) fn text<'a>(&'a self, key: &str, default: &'a str) -> &'a str {
         self.values.get(key).map_or(default, String::as_str)

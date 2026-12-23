@@ -27,6 +27,9 @@ use crate::settings::SidebarSection;
 use crate::shelf::{ShelfItem, ShelfStore};
 use crate::theme;
 
+mod paper;
+pub(super) use paper::PaperPanel;
+
 /// The empty shelf's tooltip: what it is for, and the key that adds the selection to it when it
 /// has one (it can be changed or cleared in Settings).
 fn shelf_tip(cx: &gpui::App) -> String {
@@ -78,6 +81,21 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let origin = self.sidebar.read(cx).paper.menu_origin.take();
+        self.run_shelf_in(origin, action, window, cx);
+    }
+
+    fn run_shelf_in(
+        &mut self,
+        origin: Option<u64>,
+        action: &SidebarAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Another window can change the shared shelf while this menu is up.
+        if origin.is_some_and(|id| ShelfStore::global(cx).read(cx).active_id() != id) {
+            return;
+        }
         match action {
             SidebarAction::ShelfToHere { is_move } => {
                 if self.shelf_destination(cx).is_none() {
@@ -88,7 +106,11 @@ impl Workspace {
                     .update(cx, |e, cx| e.shelf_to_here(is_move, cx));
             }
             SidebarAction::ShelfClear => {
-                ShelfStore::global(cx).update(cx, ShelfStore::clear);
+                if ShelfStore::global(cx).read(cx).active_id() == 0 {
+                    ShelfStore::global(cx).update(cx, ShelfStore::clear);
+                } else {
+                    self.ask_remove_paper(false, cx);
+                }
             }
             SidebarAction::ShelfRemove(path) => {
                 ShelfStore::global(cx).update(cx, |s, cx| s.remove(path, cx));
@@ -111,9 +133,13 @@ impl Workspace {
 
     /// Shows or hides the items; opening rechecks which ones still exist.
     pub(super) fn toggle_shelf(&mut self, cx: &mut Context<Self>) {
-        self.sidebar.update(cx, |s, _| {
+        self.sidebar.update(cx, |s, cx| {
             s.shelf_open = !s.shelf_open;
+            if !s.shelf_open {
+                s.paper = PaperPanel::default();
+            }
             s.shelf_cue.fire();
+            cx.notify();
         });
         if self.sidebar.read(cx).shelf_open {
             let fs = Arc::clone(&self.services.fs);
@@ -186,7 +212,15 @@ impl Sidebar {
         reason = "The row is one element chain (look, drop target, drag source, menu); split up it reads worse"
     )]
     pub(super) fn render_shelf(&self, indent: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let held = ShelfStore::global(cx).read(cx).shelf().clone();
+        let store = ShelfStore::global(cx);
+        let store = store.read(cx);
+        let show_paper = theme::classic() || store.paper_folders().next().is_some();
+        let title = store.active_name().map_or_else(
+            || t!("shelf.title").into_owned(),
+            |name| format!("{} · {name}", crate::shelf::paper_label("title")),
+        );
+        let held = store.shelf();
+        let folder_id = store.active_id();
         let present: Vec<PathBuf> = held.present();
         let open = self.shelf_open;
         let Some(source) = self.props.view.as_ref().map(gpui::Entity::downgrade) else {
@@ -224,7 +258,7 @@ impl Sidebar {
         let mut header = div()
             .id("shelf-row")
             .debug_selector(|| "shelf-row".to_owned())
-            .a11y(gpui::Role::Button, t!("shelf.title"))
+            .a11y(gpui::Role::Button, title.clone())
             .a11y_open_close(open, self.workspace.clone(), |this: &mut Workspace, _, cx| {
                 this.toggle_shelf(cx);
             })
@@ -276,7 +310,7 @@ impl Sidebar {
                         div()
                             .min_w_0()
                             .truncate()
-                            .child(t!("shelf.title").into_owned()),
+                            .child(title),
                     )
                     // The chevron follows the name, as on a heading: seen on hover, and always
                     // while the shelf is closed.
@@ -311,6 +345,7 @@ impl Sidebar {
                 MouseButton::Right,
                 self.on_window(move |this, e: &MouseDownEvent, _, cx| {
                     // Its own actions, then Hide and the sections to show again (#323).
+                    this.sidebar.read(cx).paper.menu_origin.set(Some(folder_id));
                     let mut items = this.shelf_menu(cx);
                     items.extend(section_menu(SidebarSection::Shelf, cx));
                     this.open_sidebar_menu(e.position, items, cx);
@@ -342,7 +377,11 @@ impl Sidebar {
         if !open {
             return out;
         }
-        let mut rows = Vec::new();
+        let mut rows = if show_paper {
+            self.paper_rows(store, cx)
+        } else {
+            Vec::new()
+        };
         if held.is_empty() {
             rows.push(
                 div()
@@ -354,14 +393,18 @@ impl Sidebar {
                     .pr(theme::s_8())
                     .text_size(theme::fs_12())
                     .text_color(theme::text_subtle())
-                    .child(t!("shelf.empty").into_owned())
+                    .child(if store.active_id() == 0 {
+                        t!("shelf.empty").into_owned()
+                    } else {
+                        crate::shelf::paper_label("empty").to_owned()
+                    })
                     .into_any_element(),
             );
         } else {
             for (ix, item) in held.items().iter().enumerate() {
-                rows.push(self.shelf_item_row(ix, item, &source));
+                rows.push(self.shelf_item_row(folder_id, ix, item, &source));
             }
-            rows.push(self.shelf_actions(&held, cx));
+            rows.push(self.shelf_actions(folder_id, held, cx));
         }
         match self.cue_progress(&self.shelf_cue) {
             Some(t) => out.extend(crate::motion::drop_in(rows, t)),
@@ -376,6 +419,7 @@ impl Sidebar {
     )]
     fn shelf_item_row(
         &self,
+        folder_id: u64,
         ix: usize,
         item: &ShelfItem,
         source: &gpui::WeakEntity<crate::explorer::Explorer>,
@@ -483,7 +527,9 @@ impl Sidebar {
                 .tooltip(crate::workspace::tooltip(t!("shelf.remove").into_owned()))
                 .on_click(move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
                     cx.stop_propagation();
-                    ShelfStore::global(cx).update(cx, |s, cx| s.remove(&remove, cx));
+                    ShelfStore::global(cx).update(cx, |s, cx| {
+                        if s.active_id() == folder_id { s.remove(&remove, cx); }
+                    });
                 }),
             )
             .tooltip(crate::workspace::tooltip(tip))
@@ -493,6 +539,7 @@ impl Sidebar {
             .on_mouse_down(
                 MouseButton::Right,
                 self.on_window(move |this, e: &MouseDownEvent, _, cx| {
+                    this.sidebar.read(cx).paper.menu_origin.set(Some(folder_id));
                     this.open_sidebar_menu(e.position, menu.clone(), cx);
                 }),
             );
@@ -516,10 +563,10 @@ impl Sidebar {
     /// "Copy here", "Move here" and "Clear" under the items: small subtle buttons with icons in
     /// one group, their icons lined up with the items' icons above, Clear (just its ×) quieter and
     /// a little apart.
-    fn shelf_actions(&self, held: &crate::shelf::Shelf, cx: &App) -> AnyElement {
+    fn shelf_actions(&self, folder_id: u64, held: &crate::shelf::Shelf, cx: &App) -> AnyElement {
         use crate::components::{Button, ButtonVariant, IconButton, IconButtonSize};
         let target = self.shelf_destination(cx);
-        let can = target.is_some() && !held.present().is_empty();
+        let can = target.is_some() && held.items().iter().any(|item| !item.missing);
         let here = target.as_deref().map(file_name);
         let button = |id: &'static str, icon: Icon, label: String, tip: Option<String>| {
             Button::new(id, label)
@@ -551,8 +598,8 @@ impl Sidebar {
                     Some(to_here(false)),
                 )
                 .when(can, |d| {
-                    d.on_click(self.on_window(|this, _: &ClickEvent, window, cx| {
-                        this.run_shelf_action(
+                    d.on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+                        this.run_shelf_in(Some(folder_id),
                             &SidebarAction::ShelfToHere { is_move: false },
                             window,
                             cx,
@@ -568,8 +615,8 @@ impl Sidebar {
                     Some(to_here(true)),
                 )
                 .when(can, |d| {
-                    d.on_click(self.on_window(|this, _: &ClickEvent, window, cx| {
-                        this.run_shelf_action(
+                    d.on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+                        this.run_shelf_in(Some(folder_id),
                             &SidebarAction::ShelfToHere { is_move: true },
                             window,
                             cx,
@@ -587,8 +634,8 @@ impl Sidebar {
                     .tooltip(crate::workspace::tooltip(t!("shelf.clear_short").into_owned()))
                 // Set a little apart from the two that act on the folder.
                 .ml(theme::s_8())
-                .on_click(self.on_window(|this, _: &ClickEvent, window, cx| {
-                    this.run_shelf_action(&SidebarAction::ShelfClear, window, cx);
+                .on_click(self.on_window(move |this, _: &ClickEvent, window, cx| {
+                    this.run_shelf_in(Some(folder_id), &SidebarAction::ShelfClear, window, cx);
                 })),
             )
             .into_any_element()

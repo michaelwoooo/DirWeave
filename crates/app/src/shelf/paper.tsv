@@ -1,0 +1,21 @@
+title	纸文件夹	Paper folders
+new	新建纸文件夹	New paper folder
+rename	重命名纸文件夹	Rename paper folder
+remove	移除纸文件夹	Remove paper folder
+confirm	仅移除集合，原文件不变。	Remove collection only. Originals stay.
+clear	清空引用，原文件不变。	Clear references only. Originals stay.
+add	加入所选	Add selection
+add_tip	把当前窗格选中项加入集合，不复制文件	Add the current selection without copying files
+zip	打包 ZIP	Create ZIP
+zip_tip	将集合中所有项目打包到当前文件夹	Create a ZIP in this folder from all collected items
+zip_folder	请先退出搜索并打开本地目标文件夹	Leave search and open a local destination folder first
+added	已加入纸文件夹	Added to paper folder
+name	纸文件夹名称	Paper folder name
+save	确定	OK
+cancel	取消	Cancel
+invalid	请输入 1–80 个字符的名称。	Enter a name of 1–80 characters.
+duplicate	名称已存在，请换一个名称。	That name is already in use.
+limit	最多可建 64 个纸文件夹。	You can create up to 64 paper folders.
+full	已达 2,000 项上限，部分项目未加入。	2,000-item limit reached; some items were not added.
+unavailable	暂时无法修改纸文件夹。	Paper folder unavailable.
+empty	拖入文件，仅保存路径。	Drop files to keep their paths.

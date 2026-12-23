@@ -258,6 +258,40 @@ impl Explorer {
         );
     }
 
+    /// A paper folder can span unrelated directories, but ZIP entries share one root.
+    pub(crate) fn compress_paper(&mut self, targets: &[(PathBuf, bool)], cx: &mut Context<Self>) {
+        let mut names = std::collections::HashSet::new();
+        let supported = !targets.is_empty()
+            && !self.search.mode
+            && self.current_path().is_some_and(|dest| {
+                use arke_core::path::{key, key_within};
+                let destination = key(dest);
+                dest.is_absolute()
+                    && !arke_core::site::off_disk(dest)
+                    && !in_archive(dest)
+                    && targets.iter().all(|(path, dir)| {
+                        path.is_absolute()
+                            && !arke_core::site::off_disk(path)
+                            && !in_archive(path)
+                            && !(*dir && key_within(&destination, &key(path)))
+                            && path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|name| names.insert(name.to_lowercase()))
+                    })
+            });
+        if supported {
+            self.start_compress(targets, cx);
+        } else {
+            self.notice.text = Some(if rust_i18n::locale().starts_with("zh") {
+                "请在源目录外的本地文件夹中打包，集合中的同名项请先分开。"
+            } else {
+                "Use a local folder outside the sources and separate items with duplicate names before zipping."
+            }.into());
+            cx.notify();
+        }
+    }
+
     /// Zips into the same folder, named after the first item, or after the folder for several
     /// items (made unique). Runs in the background with cancellable progress in the banner, after
     /// this tab's extraction or compression running now, if any (#407). Items in an archive are

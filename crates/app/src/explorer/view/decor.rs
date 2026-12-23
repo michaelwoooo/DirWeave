@@ -48,6 +48,8 @@ pub(in crate::explorer) struct Marks {
     pub(in crate::explorer) shares: bool,
     /// Their thumbnails and own icons, once loaded.
     pub(in crate::explorer) images: Vec<Option<Arc<RenderImage>>>,
+    /// Shared Windows type images are fallbacks, not thumbnails or folder pictures.
+    pub(in crate::explorer) shell_icons: Vec<Option<Arc<RenderImage>>>,
     /// The icons of the apps that open them ([`Explorer::badges_for`]); none where the icons are
     /// too small to carry one.
     pub(in crate::explorer) apps: Vec<Option<Arc<RenderImage>>>,
@@ -154,11 +156,22 @@ impl Explorer {
         icon: Pixels,
         cx: &mut Context<Self>,
     ) -> Marks {
-        let apps = self.badges_for(entries, items.clone(), &images, icon, cx);
+        let (shell_icons, apps) = if crate::xy_style::windows_icons() {
+            (
+                self.shell_icons(entries, items.clone(), icon, cx),
+                Vec::new(),
+            )
+        } else {
+            (
+                Vec::new(),
+                self.badges_for(entries, items.clone(), &images, icon, cx),
+            )
+        };
         let here = self.current_path();
         Marks {
             shares: lists_shares(here),
             images,
+            shell_icons,
             apps,
             targets: self.link_targets(here, entries, items.clone(), cx),
             known: self.known_folders(here, entries, items, cx),
@@ -171,6 +184,49 @@ impl Explorer {
             locked: self.locked_flags(names),
             words: self.searched_words(),
         }
+    }
+
+    pub(in crate::explorer) fn shell_icons(
+        &self,
+        entries: &[Entry],
+        items: impl Iterator<Item = usize>,
+        icon: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Vec<Option<Arc<RenderImage>>> {
+        if !crate::xy_style::windows_icons() {
+            return Vec::new();
+        }
+        let px = crate::media::icon_source_px(f32::from(icon), self.measured.ui_scale);
+        let mut types = std::collections::HashMap::new();
+        let mut wanted = Vec::new();
+        let store = self.media.read(cx);
+        let icons = items
+            .map(|ix| {
+                let entry = entries.get(ix)?;
+                // Unknown formats already request their registered icon and only need a blank
+                // document when unregistered. Other types need their association, not an app badge.
+                let ext = (!entry.is_dir_like()).then(|| {
+                    if arke_core::filetype::wants_type_icon(entry) {
+                        ""
+                    } else {
+                        entry.extension()
+                    }
+                });
+                types
+                    .entry(ext)
+                    .or_insert_with(|| {
+                        let key = MediaKey::shell_type(ext, px);
+                        let image = store.get(&key);
+                        wanted.push(key);
+                        image
+                    })
+                    .clone()
+            })
+            .collect();
+        let owner = cx.entity_id();
+        self.media
+            .update(cx, |store, cx| store.want(owner, wanted, cx));
+        icons
     }
 
     /// The words typed in the search box, as they are looked for in names: in the folder's own
@@ -195,6 +251,7 @@ impl Explorer {
         let here = self.current_path() == Some(root);
         Marks {
             images: self.hit_icons(root, hits, cx),
+            shell_icons: self.shell_icons(hits, 0..hits.len(), theme::icon(), cx),
             targets: self.link_targets(Some(root), hits, 0..hits.len(), cx),
             known: self.known_folders(Some(root), hits, 0..hits.len(), cx),
             cut: self.hits_cut(root, hits, cx),
@@ -276,12 +333,17 @@ impl Explorer {
             }
             (Some(own), _) => ItemIcon::Own(own),
             (None, Some(kind)) if known_glyph(kind).is_some() => ItemIcon::Known(kind),
-            (None, _) => marks
-                .targets
-                .get(k)
-                .cloned()
-                .flatten()
-                .map_or(ItemIcon::Type, ItemIcon::Target),
+            (None, _) => marks.targets.get(k).cloned().flatten().map_or_else(
+                || {
+                    marks
+                        .shell_icons
+                        .get(k)
+                        .cloned()
+                        .flatten()
+                        .map_or(ItemIcon::Type, ItemIcon::Own)
+                },
+                ItemIcon::Target,
+            ),
         };
         let cut_off = marks.cut_off.get(k).copied().unwrap_or(false);
         let mut name = self.shown_name_of(entry);

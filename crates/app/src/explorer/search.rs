@@ -25,6 +25,10 @@ pub(crate) struct Search {
     pub(crate) waiting: Option<super::scope::Scope>,
     /// Search scope is the whole PC (`mode` is also true; results come from the index).
     pub(super) global: bool,
+    /// A flat file listing with an optional live query over the current subtree.
+    pub(super) branch: bool,
+    /// Branch results can be much larger than the ordinary ranked window.
+    sort_task: Option<gpui::Task<()>>,
     /// Root and include-hidden flag of the running walk. If neither changes, only the query is
     /// updated.
     pub(super) root: Option<(PathBuf, bool)>,
@@ -55,6 +59,8 @@ impl Search {
             mode: false,
             waiting: None,
             global: false,
+            branch: false,
+            sort_task: None,
             root: None,
             within: None,
             results: None,
@@ -78,6 +84,8 @@ impl Search {
         self.gone.clear();
         self.cursor = None;
         self.global = false;
+        self.branch = false;
+        self.sort_task = None;
     }
 }
 
@@ -104,6 +112,7 @@ impl Explorer {
     /// hidden setting changes.
     pub(super) fn update_search(&mut self, cx: &mut Context<Self>) {
         // A new query starts a new selection.
+        self.search.sort_task = None;
         self.reset_search_pick();
         if self.search.global {
             self.run_global(cx);
@@ -138,9 +147,15 @@ impl Explorer {
         if self.search.root.as_ref() == Some(&key) {
             self.search.service.set_listed(query, listing);
         } else {
-            self.search
-                .service
-                .start_listed(root, self.display.show_hidden, query, listing);
+            if self.branch_view_active() {
+                self.search
+                    .service
+                    .start_branch(root, self.display.show_hidden, query, listing);
+            } else {
+                self.search
+                    .service
+                    .start_listed(root, self.display.show_hidden, query, listing);
+            }
             self.search.root = Some(key);
             self.search.gone.clear();
         }
@@ -182,9 +197,55 @@ impl Explorer {
             return;
         }
         let results = self.without_gone(results);
-        let results = self.arrange_results(results);
-        self.show_search_results(results);
+        if results.hits.len() > arke_core::search::MAX_HITS && self.search.sort.is_some() {
+            self.search.relevance = None;
+            self.show_search_results(results);
+            self.sort_large_listing(cx);
+        } else {
+            let results = self.arrange_results(results);
+            self.show_search_results(results);
+        }
         cx.notify();
+    }
+
+    /// Branch View can show an entire tree rather than the small window of ranked hits.
+    /// A later sort or query cancels this task; a file operation may also replace the hits.
+    fn sort_large_listing(&mut self, cx: &mut Context<Self>) -> bool {
+        self.search.sort_task = None;
+        let (Some(results), Some(sort)) = (&self.search.results, self.search.sort) else {
+            return false;
+        };
+        if results.hits.len() <= arke_core::search::MAX_HITS {
+            return false;
+        }
+        let relevance = self
+            .search
+            .relevance
+            .get_or_insert_with(|| Arc::clone(&results.hits));
+        let source = Arc::clone(relevance);
+        let shown = Arc::clone(&results.hits);
+        let similar = results.similar;
+        self.search.sort_task = Some(cx.spawn(async move |this, cx| {
+            let sorted = cx
+                .background_executor()
+                .spawn(async move { similar::sort_hits(&source, similar, sort) })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(results) = this.search.results.as_mut() else {
+                    return;
+                };
+                if !Arc::ptr_eq(&results.hits, &shown) || this.search.sort != Some(sort) {
+                    return;
+                }
+                let at = this.search.cursor.and_then(|ix| shown.get(ix).cloned());
+                results.hits = Arc::new(sorted);
+                if this.search_pick.picked {
+                    this.restore_search_cursor(at);
+                }
+                cx.notify();
+            });
+        }));
+        true
     }
 
     /// Fresh results in the order the header chose (they arrive in relevance order). Sorting a
@@ -207,6 +268,10 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         self.search.sort = arke_core::SearchSort::after_click(self.search.sort, column);
+        if self.sort_large_listing(cx) {
+            cx.notify();
+            return;
+        }
         let Some(results) = self.search.results.as_mut() else {
             cx.notify();
             return;
@@ -227,7 +292,13 @@ impl Explorer {
             }
             None => results.hits = relevance,
         }
+        self.restore_search_cursor(at);
+        cx.notify();
+    }
+
+    fn restore_search_cursor(&mut self, at: Option<Arc<SearchHit>>) {
         if let Some(hit) = at
+            && let Some(results) = &self.search.results
             && let Some(ix) = results.hits.iter().position(|h| Arc::ptr_eq(h, &hit))
         {
             self.search.cursor = Some(ix);
@@ -235,7 +306,6 @@ impl Explorer {
         } else {
             self.search.scroll.scroll_to_item(0, ScrollStrategy::Top);
         }
-        cx.notify();
     }
 
     /// Whether the hit (below `root`) was deleted or moved away.

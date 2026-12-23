@@ -1192,6 +1192,76 @@ fn list_settings(cx: &mut VisualTestContext, edit: impl FnOnce(&mut crate::setti
     cx.run_until_parked();
 }
 
+#[cfg(windows)]
+#[gpui::test]
+fn classic_windows_icons_are_shared_by_type_and_size(cx: &mut TestAppContext) {
+    use crate::settings::LayoutProfile;
+
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        r"C:\icons",
+        vec![
+            dir("a"),
+            dir("b"),
+            file("a.html", 1),
+            file("b.HTML", 2),
+            file("plain", 3),
+        ],
+    );
+    let shell = Arc::new(FakeShell::default());
+    let (view, cx) = setup(cx, fs, Arc::clone(&shell), r"C:\icons");
+    wait_until(cx, &view, "load", loaded(r"C:\icons"));
+    list_settings(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+    assert!(!crate::xy_style::windows_icons());
+    assert!(shell.associations.lock().is_empty());
+    list_settings(cx, |s| s.select_layout_profile(LayoutProfile::Classic));
+    assert!(crate::xy_style::windows_icons());
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while loaded_media(&view, cx)
+        .iter()
+        .filter(|(_, kind)| *kind == MediaKind::ShellType)
+        .count()
+        < 3
+    {
+        assert!(Instant::now() < deadline, "{:?}", shell.associations.lock());
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut requests = shell.associations.lock().clone();
+    requests.sort();
+    let px = requests[0].1;
+    assert!((16..=64).contains(&px));
+    assert_eq!(
+        requests,
+        [
+            (None, px),
+            (Some(String::new()), px),
+            (Some("html".into()), px)
+        ]
+    );
+    assert_ne!(
+        MediaKey::shell_type(None, px),
+        MediaKey::shell_type(None, px * 2)
+    );
+    assert!(shell.icons.lock().is_empty());
+    list_settings(cx, |s| {
+        Arc::make_mut(&mut s.xy_style)
+            .values
+            .insert("windows_icons".into(), "0".into());
+    });
+    assert!(!crate::xy_style::windows_icons());
+    list_settings(cx, |s| {
+        Arc::make_mut(&mut s.xy_style)
+            .values
+            .remove("windows_icons");
+    });
+    assert!(crate::xy_style::windows_icons());
+    assert_eq!(shell.associations.lock().len(), 3);
+    list_settings(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+    assert!(!crate::xy_style::windows_icons());
+}
+
 #[gpui::test]
 fn classic_global_view_follows_navigation_without_replacing_saved_folders(cx: &mut TestAppContext) {
     use crate::settings::LayoutProfile;

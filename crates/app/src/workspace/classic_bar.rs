@@ -86,7 +86,7 @@ impl Bar {
         let e = view.read(cx);
         let shown = e.display_path().map_or_default(arke_core::path::shown_text);
         let moved = self.owner != view.entity_id() || shown != self.shown;
-        let query = if e.scope() == Scope::Here {
+        let query = if e.scope() == Scope::Here || e.branch_view_active() {
             e.query.as_str()
         } else {
             ""
@@ -254,7 +254,8 @@ impl Workspace {
         if let Some(bar) = &self.classic_bar {
             bar.filter.update(cx, |input, cx| input.set_text("", cx));
         }
-        if self.active_view().read(cx).scope() == Scope::Here {
+        let e = self.active_view().read(cx);
+        if e.scope() == Scope::Here || e.branch_view_active() {
             self.active_view()
                 .update(cx, |e, cx| e.classic_set_filter(String::new(), window, cx));
         }

@@ -162,7 +162,7 @@ impl ListStyle {
             } else {
                 "mark1"
             }),
-            grid_style: style.number("grid_style", 1).clamp(0, 3),
+            grid_style: style.number("grid_style", 0).clamp(0, 3),
             vertical: style.flag("vertical_grid", true),
             translucent: on("translucent_grid"),
             selection: mode("selection_style"),
@@ -366,6 +366,20 @@ mod tests {
                     0x010203
                 }))
             );
+        }
+    }
+
+    #[test]
+    fn classic_rows_are_plain_unless_stripes_are_selected() {
+        for place in [Place::Browse, Place::Search, Place::Recycle] {
+            let plain = ListStyle::read(settings(&[]), place);
+            assert!((0..6).all(|ix| plain.stripe(ix).is_none()));
+            assert!(plain.horizontal().is_none());
+            assert!(plain.vertical);
+
+            let striped = ListStyle::read(settings(&[("grid_style", "1")]), place);
+            assert!(striped.stripe(0).is_none());
+            assert!(striped.stripe(1).is_some());
         }
     }
 

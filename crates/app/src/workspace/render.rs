@@ -78,10 +78,14 @@ impl Render for Workspace {
         let horizontal = Self::horizontal_tabs(cx);
         // The tabs on top and every section hidden: the sidebar has nothing to show, and its
         // column goes (the layout editor brings it back while open, the hidden ones faded).
-        let gone = horizontal && self.edit.is_none() && !theme::sidebar_collapsed() && {
-            let runs = super::sidebar::SectionRuns::of(true, cx);
-            !runs.sticky_home && !runs.above_drawn && !runs.below_drawn
-        };
+        let gone = horizontal
+            && self.edit.is_none()
+            && !theme::sidebar_collapsed()
+            && !self.catalog_visible(cx)
+            && {
+                let runs = super::sidebar::SectionRuns::of(true, cx);
+                !runs.sticky_home && !runs.above_drawn && !runs.below_drawn
+            };
         if theme::set_sidebar_gone(gone) {
             for pane in &self.tabs[self.active].panes {
                 pane.view.update(cx, |_, cx| cx.notify());
@@ -427,7 +431,12 @@ impl Workspace {
             .relative()
             .flex()
             .flex_col()
-            .child(self.sidebar.clone());
+            .map(|d| match self.render_catalog(window, cx) {
+                Some(panel) => d
+                    .child(div().flex_1().min_h_0().child(self.sidebar.clone()))
+                    .child(panel),
+                None => d.child(self.sidebar.clone()),
+            });
         // Settings and Recycle Bin pages replace the panes; the sidebar stays.
         let content = match self.render_settings_page(window, cx) {
             Some(page) => self.over_covered_pane(page, cx),

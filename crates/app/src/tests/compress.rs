@@ -95,6 +95,40 @@ fn selected(view: &Entity<Explorer>, cx: &mut VisualTestContext) -> Vec<String> 
 }
 
 #[gpui::test]
+fn classic_paper_zip_rejects_collisions_and_combines_separate_folders(cx: &mut TestAppContext) {
+    let (dir, guard) = sandbox("paper");
+    let other = guard.path().join("Source");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("A.txt"), "additional").unwrap();
+    let (_, view, cx) = open(cx, &dir, Vec::new());
+    view.update(cx, |v, cx| {
+        v.compress_paper(
+            &[(dir.join("a.txt"), false), (other.join("A.txt"), false)],
+            cx,
+        );
+        assert!(v.archives.jobs.is_empty());
+        assert!(v.notice.text.is_some());
+        v.compress_paper(
+            &[(dir.join("b.txt"), false), (other.join("A.txt"), false)],
+            cx,
+        );
+    });
+    wait_until(cx, &view, "paper zip", |v| v.archives.jobs.is_empty());
+    // Mixed source directories use the first item's stem, just like the Compress menu.
+    let file = std::fs::File::open(dir.join("b.zip")).unwrap();
+    let mut archive = zip::ZipArchive::new(file).unwrap();
+    assert_eq!(archive.len(), 2);
+    for (name, expected) in [("b.txt", "b.txt"), ("A.txt", "additional")] {
+        let entry = archive.by_name(name).unwrap();
+        assert_eq!(std::io::read_to_string(entry).unwrap(), expected);
+    }
+    assert_eq!(
+        std::fs::read_to_string(other.join("A.txt")).unwrap(),
+        "additional"
+    );
+}
+
+#[gpui::test]
 fn several_items_are_named_after_their_folder(cx: &mut TestAppContext) {
     let (dir, _guard) = sandbox("folder-name");
     let (_fs, view, cx) = open(cx, &dir, Vec::new());

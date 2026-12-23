@@ -32,6 +32,7 @@ use crate::workspace::sidebar_keys::{Expand, NavRow};
 use crate::workspace::{Tooltip, TooltipBelowExt as _, Workspace};
 
 mod guides;
+mod mini;
 
 /// One tree indent level.
 fn tree_indent() -> gpui::Pixels {
@@ -113,6 +114,7 @@ impl Hiding {
 /// reads or changes it; tests read it through its methods.
 #[derive(Default)]
 pub(crate) struct Tree {
+    mini: Option<mini::MiniTree>,
     metadata: std::collections::HashMap<PathBuf, arke_core::Entry>,
     /// Folders open under This PC and Network.
     open: HashSet<PathBuf>,
@@ -142,6 +144,12 @@ impl Tree {
 
     /// Whether `path` is open in the tree under the favorites list (`favorite`) or under This PC.
     pub(crate) fn is_open(&self, path: &Path, favorite: bool) -> bool {
+        if !favorite
+            && let Some(mini) = &self.mini
+            && let Some(children) = mini.children.get(path)
+        {
+            return !children.is_empty() && !mini.folded.contains(path);
+        }
         self.open_in(favorite).contains(path)
     }
 
@@ -352,6 +360,14 @@ impl Sidebar {
     /// closes. Returns whether it opened without its subfolders listed yet.
     pub(super) fn toggle_folder(&mut self, path: &Path, favorite: bool) -> bool {
         if !favorite {
+            if let Some(mini) = &mut self.tree.mini
+                && mini.children.contains_key(path)
+            {
+                if !mini.folded.remove(path) {
+                    mini.folded.insert(path.to_owned());
+                }
+                return false;
+            }
             self.tree_auto.remove(path);
         }
         self.tree.toggle(path, favorite)
@@ -481,11 +497,16 @@ impl Sidebar {
             self.here_row.set(Some(out.len()));
         }
         // Shared, not borrowed: the rows under it are drawn with the window's context.
-        let children = self.tree.children(path).cloned();
-        // No chevron when the node was listed with no children, or a background check found no subfolders,
-        // so users do not expand a folder only to find it empty.
-        let leaf =
-            matches!(&children, Some(Some(list)) if list.is_empty()) || self.tree.is_leaf(path);
+        let (children, leaf) = if !favorite
+            && let Some(list) = self.tree.mini.as_ref().and_then(|m| m.children.get(path))
+        {
+            (Some(Some(Rc::clone(list))), list.is_empty())
+        } else {
+            let children = self.tree.children(path).cloned();
+            let leaf =
+                matches!(&children, Some(Some(list)) if list.is_empty()) || self.tree.is_leaf(path);
+            (children, leaf)
+        };
         // An expanded folder can draw hundreds of rows on every frame: the row's handlers share
         // one copy of its path, and copy it again only when they fire.
         let shared: Rc<Path> = Rc::from(path);
@@ -574,6 +595,10 @@ impl Sidebar {
             Some((text.into(), Some(fill.into())))
         } else {
             crate::xy_style::tree_color(self.tree.metadata.get(path), &label, ink)
+        };
+        let icon = match (icon, &self.system_folder) {
+            (TreeIcon::Folder, Some(image)) => TreeIcon::Custom(Arc::clone(image)),
+            (icon, _) => icon,
         };
         let row = div()
                 .id(key.clone())
@@ -992,6 +1017,12 @@ impl Sidebar {
         let visible = places
             .iter()
             .filter(|p| !collapsed && in_this_pc(p.kind, mapped) && !place_hidden(&p.path, cx))
+            .filter(|p| {
+                self.tree
+                    .mini
+                    .as_ref()
+                    .is_none_or(|mini| mini.children.contains_key(&p.path))
+            })
             .collect::<Vec<_>>();
         let root = self.root_guides(cx);
         let target = current
@@ -1619,6 +1650,9 @@ impl Workspace {
     /// folders the user opened stay. Only the folders on the way are listed, one after another on
     /// a background thread, and a newer folder stops an older listing.
     fn follow_tree(&mut self, here: Option<PathBuf>, cx: &mut Context<Self>) {
+        if self.sidebar.read(cx).tree.mini.is_some() {
+            return;
+        }
         let Some(here) = here else {
             // A page covers the folder: the tree stays as it is.
             return;
@@ -1769,6 +1803,9 @@ impl Sidebar {
         places: &[Place],
         cx: &mut Context<Self>,
     ) {
+        if self.tree.mini.is_some() {
+            return;
+        }
         let Some(here) = current else {
             return;
         };

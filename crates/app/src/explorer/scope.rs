@@ -342,6 +342,9 @@ impl Explorer {
     /// subfolders and this PC wait for the first character and the list stays the folder's, as
     /// File Explorer's search box does: the keyboard goes on from the box to the files (#795).
     pub(crate) fn set_scope(&mut self, scope: Scope, cx: &mut Context<Self>) {
+        if scope != Scope::Subfolders {
+            self.search.branch = false;
+        }
         let waited = self.search.waiting.take();
         if scope != Scope::Here && !self.search.mode && self.nothing_to_search() {
             self.search.waiting = Some(scope);
@@ -934,6 +937,9 @@ impl Explorer {
     /// The scope chip's text: the folder searched (this pane's, or the one searched with its
     /// subfolders), or "This PC".
     pub(super) fn scope_chip_label(&self) -> String {
+        if self.branch_view_active() {
+            return self.branch_label().to_owned();
+        }
         let scope = self.scope();
         let folder = match scope {
             Scope::Here => self.folder_label(),

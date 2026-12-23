@@ -654,6 +654,7 @@ impl Explorer {
         let marks = Marks {
             shares: super::view::cells::lists_shares(Some(&dir)),
             images: self.level_images(&entries, &dir, range.clone(), cx),
+            shell_icons: self.shell_icons(&entries, range.clone(), theme::icon(), cx),
             targets: self.link_targets(Some(&dir), &entries, range.clone(), cx),
             known: self.known_folders(Some(&dir), &entries, range.clone(), cx),
             // Items cut from the level stay faded here after going into a folder beside them, as

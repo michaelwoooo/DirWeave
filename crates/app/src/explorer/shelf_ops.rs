@@ -12,7 +12,7 @@ use crate::shelf::ShelfStore;
 
 impl Explorer {
     /// Selected items (or search results) with whether each is a folder.
-    fn shelf_targets(&self) -> Vec<(PathBuf, bool)> {
+    pub(crate) fn shelf_targets(&self) -> Vec<(PathBuf, bool)> {
         if self.search.mode {
             return self.selected_hit_items();
         }
@@ -45,12 +45,23 @@ impl Explorer {
             return;
         }
         let count = targets.len();
-        let added = ShelfStore::global(cx).update(cx, |s, cx| s.add(targets, cx));
-        self.notice.text = Some(if added == 0 {
-            tn!("shelf.already", count).into_owned()
-        } else {
-            tn!("shelf.added", added).into_owned()
-        });
+        let store = ShelfStore::global(cx);
+        let added = store.update(cx, |s, cx| s.add(targets, cx));
+        let store = store.read(cx);
+        self.notice.text = Some(
+            if store.active_id() != 0
+                && added < count
+                && store.shelf().len() >= crate::shelf::MAX_ITEMS
+            {
+                crate::shelf::paper_label("full").to_owned()
+            } else if added == 0 {
+                tn!("shelf.already", count).into_owned()
+            } else if let Some(name) = store.active_name() {
+                format!("{} · {name} (+{added})", crate::shelf::paper_label("added"))
+            } else {
+                tn!("shelf.added", added).into_owned()
+            },
+        );
         cx.notify();
     }
 

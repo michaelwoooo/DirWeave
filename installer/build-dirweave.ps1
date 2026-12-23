@@ -40,9 +40,15 @@ try {
     python -I -X utf8 "$PSScriptRoot\winmerge.py"
     if ($LASTEXITCODE) { throw 'Verified WinMerge binary and matching sources are required.' }
     $env:DIRWEAVE_WINMERGE = '1'
-    cargo build --locked --offline --profile release-fast -p arke-app --features standalone --bin arke -j 5
+    $buildDir = Join-Path $root 'target/dirweave-dev'
+    if ($Release) {
+        $buildDir = Join-Path $root "target/dirweave-dist-$version"
+        # Never replace a previous candidate or a running portable executable.
+        New-Item -ItemType Directory -Path $buildDir -ErrorAction Stop | Out-Null
+    }
+    cargo build --locked --offline --target-dir $buildDir --profile release-fast -p arke-app --features standalone --bin arke -j 5
     if ($LASTEXITCODE) { throw 'DirWeave build failed.' }
-    $exe = Get-Item 'target/release-fast/arke.exe'
+    $exe = Get-Item (Join-Path $buildDir 'release-fast/arke.exe')
     python -I -X utf8 "$PSScriptRoot\winmerge.py" --verify-payload $exe.FullName
     if ($LASTEXITCODE) { throw 'Missing WinMerge payload; packaging stopped before signing.' }
     $info = $exe.VersionInfo

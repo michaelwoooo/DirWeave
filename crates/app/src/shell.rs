@@ -1543,6 +1543,11 @@ pub(crate) trait Shell: Send + Sync + 'static {
         None
     }
 
+    /// Background only. None requests the standard folder, Some("") a document without an extension.
+    fn association_icon(&self, ext: Option<&str>, px: u32) -> Option<arke_core::thumbs::Thumbnail> {
+        self.type_icon(ext?, px)
+    }
+
     /// The icon of the app that opens files of type `ext` (lowercase, no dot) by default, about
     /// `px` physical pixels wide, for the badge on Arke's own type icons (#280); `None` when no
     /// app is associated or its icon can't be read. Reads no file of that type. Background thread.

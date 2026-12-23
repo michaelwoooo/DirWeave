@@ -115,6 +115,8 @@ pub(crate) fn thumb_cache() -> &'static ThumbCache {
 pub(crate) enum MediaKind {
     Thumbnail,
     SystemIcon,
+    /// Windows folder or file association, shared by type and display size, never a file path.
+    ShellType,
     /// A video's thumbnail: a frame, from Windows, made in a separate process (`thumb_host.rs`);
     /// for an audio file its cover art, the same way.
     Video,
@@ -771,6 +773,19 @@ impl MediaKey {
         (wants_type_icon(entry)
             && (entry.is_cloud_placeholder() || !icon_is_per_file(entry.extension())))
         .then(|| Self::of_type(entry.extension(), MediaKind::SystemIcon, 0))
+    }
+
+    pub(crate) fn shell_type(ext: Option<&str>, px: u32) -> Self {
+        match ext {
+            Some(ext) => Self::of_type(ext, MediaKind::ShellType, px),
+            None => Self {
+                path: PathBuf::new(),
+                modified: None,
+                size: 0,
+                kind: MediaKind::ShellType,
+                px,
+            },
+        }
     }
 
     /// A key shared by every file with extension `ext` (no file is read for it).
@@ -1606,6 +1621,9 @@ impl MediaStore {
                             None => None,
                         }
                     }
+                    MediaKind::ShellType => {
+                        shell.association_icon(key.type_icon_extension(), key.px)
+                    }
                     MediaKind::AppBadge => key.type_icon_extension().and_then(|ext| {
                         let px = icon_request_px(key.px);
                         app_icons.get(ext, key.px, || shell.app_icon(ext, px))
@@ -1782,7 +1800,10 @@ impl MediaStore {
                 // again).
                 match key.kind {
                     MediaKind::Thumbnail | MediaKind::Preview => self.thumbs.acknowledge(&key),
-                    MediaKind::SystemIcon | MediaKind::FolderIcon | MediaKind::AppBadge => {
+                    MediaKind::SystemIcon
+                    | MediaKind::FolderIcon
+                    | MediaKind::AppBadge
+                    | MediaKind::ShellType => {
                         self.icons.acknowledge(&key);
                     }
                     MediaKind::Video => self.videos.acknowledge(&key),
@@ -2414,7 +2435,10 @@ impl MediaStore {
             }
             match key.kind {
                 MediaKind::Thumbnail | MediaKind::Preview => thumbs.push(key.clone()),
-                MediaKind::SystemIcon | MediaKind::FolderIcon | MediaKind::AppBadge => {
+                MediaKind::SystemIcon
+                | MediaKind::FolderIcon
+                | MediaKind::AppBadge
+                | MediaKind::ShellType => {
                     icons.push(key.clone());
                 }
                 MediaKind::Video => videos.push(key.clone()),

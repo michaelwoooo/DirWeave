@@ -191,10 +191,37 @@ pub fn registered_type_icon(ext: &str, px: u32) -> Option<Thumbnail> {
     if index == blank {
         return None;
     }
+    type_image(index, ext, px)
+}
+
+/// A shared Shell image, including Explorer's default document for unregistered types.
+/// `None` represents the ordinary folder. No path from the listing reaches the Shell.
+pub fn association_icon(ext: Option<&str>, px: u32) -> Option<Thumbnail> {
+    let _com = Com::init().ok()?;
+    let index = match ext {
+        None => icon_index(std::ffi::OsStr::new("folder"), FILE_ATTRIBUTE_DIRECTORY.0)?,
+        Some("") => icon_index(std::ffi::OsStr::new("file"), FILE_ATTRIBUTE_NORMAL.0)?,
+        Some(ext) => icon_index(
+            std::ffi::OsStr::new(&format!("file.{ext}")),
+            FILE_ATTRIBUTE_NORMAL.0,
+        )?,
+    };
+    type_image(index, ext.unwrap_or_default(), px)
+}
+
+fn type_image(index: i32, ext: &str, px: u32) -> Option<Thumbnail> {
+    // The nominal 16px list is DPI-scaled (e.g. 20px at 125%). Prefer its detailed
+    // small glyph over shrinking a large one when it already fits the row.
+    let small = (16 < px && px <= 32)
+        .then(|| list_icon(SHIL_SMALL, index))
+        .flatten()
+        .filter(|icon| icon.width == px && icon.height == px);
     let mut icon = pick_icon(
-        list_sizes_for(px)
-            .into_iter()
-            .map(|side| list_icon(list_of_size(side), index)),
+        std::iter::once(small).chain(
+            list_sizes_for(px)
+                .into_iter()
+                .map(|side| list_icon(list_of_size(side), index)),
+        ),
     )?;
     if crate::windows::icons::is_link_extension(std::ffi::OsStr::new(ext)) {
         crate::windows::icons::add_link_arrow(&mut icon, px);

@@ -8,7 +8,7 @@
 //! | `ext:pdf`, `ext:pdf;docx`, `*.pdf` | extension |
 //! | `size:>10mb`, `size:<1kb`, `size:1mb..10mb`, `size:large` | size (files only); `empty` `tiny` `small` `medium` `large` `huge` `gigantic` as in Everything |
 //! | `dm:today`, `dm:yesterday`, `dm:thisweek`, `dm:thismonth`, `dm:thisyear` | modified date (local time; UI-language words also work, see `locales/core.yml`) |
-//! | `dm:7d`, `dm:24h`, `dm:2w` | last N days / hours / weeks |
+//! | `dm:30min`, `dm:7d`, `dm:24h`, `dm:2w` | last N minutes / days / hours / weeks |
 //! | `dm:2026`, `dm:2026-11`, `dm:2026-11-08`, `dm:>2026-01-01`, `dm:2026-01..2026-03` | date range |
 //! | `*.*`, `report*`, `a*b`, `??.txt` | name patterns as in File Explorer: `*` any run of characters, `?` one character, the whole name ([`Wildcard`]) |
 //! | `file:`, `folder:` | files only / folders only |
@@ -735,6 +735,13 @@ fn parse_date_span(s: &str, clock: Clock) -> Option<(i64, i64)> {
             start(days_from_civil(y, 1, 1)),
             start(days_from_civil(y + 1, 1, 1)),
         ),
+        other if other.ends_with("min") => {
+            let minutes: u32 = other.strip_suffix("min")?.parse().ok()?;
+            (
+                clock.now.saturating_sub(i64::from(minutes) * 60),
+                clock.now.saturating_add(1),
+            )
+        }
         other => {
             // 7d, 24h, 2w: a recent period.
             let unit = match other.chars().last()? {
@@ -1016,6 +1023,8 @@ mod tests {
             dm("2026/1/31"),
             Some((local(2026, 1, 31), local(2026, 2, 1)))
         );
+        assert_eq!(dm("30min"), Some((tw().now - 1800, tw().now + 1)));
+        assert_eq!(dm("-5min"), None);
         assert_eq!(dm("7d"), Some((tw().now - 7 * DAY, i64::MAX)));
         assert_eq!(dm(">2026-01-01"), Some((local(2026, 1, 2), i64::MAX)));
         assert_eq!(

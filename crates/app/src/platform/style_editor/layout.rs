@@ -260,7 +260,7 @@ impl Editor {
     }
     fn highlights(&mut self) -> i32 {
         for (i, (key, options, initial)) in [
-            ("grid_style", "grid_choices", 1),
+            ("grid_style", "grid_choices", 0),
             ("border_style", "appearance_choices", 0),
             ("selection_style", "appearance_choices", 0),
             ("focus_style", "focus_choices", 0),

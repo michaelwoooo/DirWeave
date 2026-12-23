@@ -43,7 +43,11 @@ pub(super) enum BackupNote {
 
 impl Workspace {
     /// Exports to Downloads, falling back to the user profile folder.
-    pub(super) fn export_settings(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn export_settings(
+        &mut self,
+        panel: WeakEntity<SettingsPanel>,
+        cx: &mut Context<Self>,
+    ) {
         let explorer = self.active_view().read(cx);
         let places = Arc::clone(&explorer.places);
         let shell = Arc::clone(&explorer.services.shell);
@@ -57,7 +61,9 @@ impl Workspace {
             })
             .map(|p| p.path.clone());
         let Some(folder) = folder else {
-            self.note_backup(BackupNote::Failed(t!("backup.no_folder").into_owned()), cx);
+            let _ = panel.update(cx, |p, cx| {
+                p.set_backup_note(BackupNote::Failed(t!("backup.no_folder").into_owned()), cx)
+            });
             return;
         };
         let settings = SettingsStore::global(cx).read(cx).settings.clone();
@@ -84,29 +90,21 @@ impl Workspace {
             })();
             let _ = tx.send(result);
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn(async move |_, cx| {
             let Ok(result) = rx.recv_async().await else {
                 return;
             };
-            let _ = this.update(cx, |this, cx| {
+            let _ = panel.update(cx, |panel, cx| {
                 let note = match result {
                     Ok(path) => BackupNote::Exported(path),
                     Err(e) => {
                         BackupNote::Failed(t!("backup.export_failed", error = e).into_owned())
                     }
                 };
-                this.note_backup(note, cx);
+                panel.set_backup_note(note, cx);
             });
         })
         .detach();
-    }
-
-    /// Shows `note` in the backup card, while Settings is open.
-    fn note_backup(&self, note: BackupNote, cx: &mut Context<Self>) {
-        if let Some(page) = &self.pages.settings {
-            page.panel
-                .update(cx, |panel, cx| panel.set_backup_note(note, cx));
-        }
     }
 
     /// Context menu "Import Arke settings" on a `.json`: opens Settings > General and imports it.
@@ -116,6 +114,19 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(windows)]
+        if self.native_configuration(window, cx) {
+            if let Some(panel) = self.open_detail(
+                super::classic_detail::Detail::Backup,
+                t!("backup.title").into_owned(),
+                None,
+                window,
+                cx,
+            ) {
+                import_settings(path, Some(panel.downgrade()), cx);
+            }
+            return;
+        }
         self.settings_tab(window, cx);
         let panel = self.pages.settings.as_ref().map(|page| {
             page.panel.update(cx, |panel, cx| {

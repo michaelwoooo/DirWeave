@@ -79,6 +79,7 @@ pub(crate) mod restore_undo;
 pub(crate) use refresh_flash::TINT as REFRESH_TINT;
 pub(crate) mod scope;
 mod search;
+mod search_presets;
 pub(crate) mod search_select;
 mod search_tokens;
 mod selection;
