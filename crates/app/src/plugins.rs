@@ -471,14 +471,15 @@ pub(crate) trait IndexSource: Send + Sync {
     fn name(&self) -> &'static str;
     fn roots(&self) -> &[PathBuf];
     fn count(&self) -> usize;
+    /// Presence is independent of whether the server can currently answer a query.
+    fn running(&self) -> bool;
     fn search(
         &self,
         query: &Query,
-        hits: Vec<IndexHit>,
         limit: usize,
         hidden: bool,
         cancel: &AtomicBool,
-    ) -> Option<Vec<IndexHit>>;
+    ) -> Result<Vec<IndexHit>, &'static str>;
 }
 
 impl IndexPlugin {

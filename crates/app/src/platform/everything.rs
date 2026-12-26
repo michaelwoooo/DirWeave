@@ -108,7 +108,7 @@ fn request(
     limit: u32,
     sort: u32,
     cancel: &AtomicBool,
-) -> Option<Vec<u8>> {
+) -> Result<Vec<u8>, &'static str> {
     let slot = Reply {
         from: server,
         bytes: Cell::new(None),
@@ -136,7 +136,7 @@ fn request(
                 None,
                 None,
             )
-            .ok()?,
+            .map_err(|_| "cannot create IPC reply window")?,
         )
     };
     // SAFETY: `window` is dropped before `slot`, and its procedure only runs on this worker.
@@ -156,7 +156,7 @@ fn request(
     packet.extend(query.encode_utf16().chain([0]).flat_map(u16::to_le_bytes));
     let data = COPYDATASTRUCT {
         dwData: QUERY2W,
-        cbData: u32::try_from(packet.len()).ok()?,
+        cbData: u32::try_from(packet.len()).map_err(|_| "IPC query too large")?,
         lpData: packet.as_mut_ptr().cast(),
     };
     let mut accepted = 0;
@@ -172,8 +172,11 @@ fn request(
             Some(&raw mut accepted),
         )
     };
-    if sent.0 == 0 || accepted == 0 {
-        return None;
+    if sent.0 == 0 {
+        return Err("IPC send failed or timed out");
+    }
+    if accepted == 0 {
+        return Err("IPC query rejected");
     }
     let start = Instant::now();
     while !cancel.load(Ordering::Relaxed) && start.elapsed() < Duration::from_secs(4) {
@@ -183,12 +186,16 @@ fn request(
             let _ = PeekMessageW(&mut MSG::default(), Some(window.0), 0, 0, PM_NOREMOVE);
         }
         if let Some(bytes) = slot.bytes.take() {
-            return Some(bytes);
+            return Ok(bytes);
         }
         // SAFETY: no handles, only a bounded wait for sent messages.
         unsafe { MsgWaitForMultipleObjectsEx(None, 25, QS_SENDMESSAGE, MWMO_INPUTAVAILABLE) };
     }
-    None
+    Err(if cancel.load(Ordering::Relaxed) {
+        "cancelled"
+    } else {
+        "IPC reply timed out"
+    })
 }
 
 fn word(data: &[u8], at: usize) -> Option<u32> {
@@ -320,7 +327,7 @@ impl Source {
         if roots.is_empty() {
             return None;
         }
-        let data = request(hwnd, &scope(&roots), 0, 0, 1, &AtomicBool::new(false))?;
+        let data = request(hwnd, &scope(&roots), 0, 0, 1, &AtomicBool::new(false)).ok()?;
         let (count, _) = header(&data, 0, 0)?;
         (count != 0).then_some(Self {
             roots,
@@ -378,17 +385,19 @@ impl crate::plugins::IndexSource for Source {
     fn count(&self) -> usize {
         self.count
     }
+    fn running(&self) -> bool {
+        server().is_some()
+    }
     fn search(
         &self,
         query: &Query,
-        mut hits: Vec<IndexHit>,
         limit: usize,
         show_hidden: bool,
         cancel: &AtomicBool,
-    ) -> Option<Vec<IndexHit>> {
-        let hwnd = server()?;
-        if info(hwnd, 401, 0)? != 1 {
-            return None;
+    ) -> Result<Vec<IndexHit>, &'static str> {
+        let hwnd = server().ok_or("IPC server not found")?;
+        if info(hwnd, 401, 0).ok_or("database status request failed or timed out")? != 1 {
+            return Err("database not ready");
         }
         let text = expression(&self.roots, query);
         let sort = if query.text.is_empty() && info(hwnd, 410, 14) == Some(1) {
@@ -397,25 +406,33 @@ impl crate::plugins::IndexSource for Source {
             1
         };
         let mut offset = 0;
-        let mut matched = 0;
-        while !cancel.load(Ordering::Relaxed) {
+        let mut hits = Vec::new();
+        loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("cancelled");
+            }
             let data = request(hwnd, &text, offset, PAGE, sort, cancel)?;
-            let (total, n) = header(&data, offset, PAGE)?;
+            let (total, n) = header(&data, offset, PAGE).ok_or("invalid IPC reply header")?;
             if n == 0 {
                 break;
             }
             let mut candidates = Overlay::default();
             for i in 0..n {
                 if cancel.load(Ordering::Relaxed) {
-                    return None;
+                    return Err("cancelled");
                 }
-                let (path, size, time, attributes) = item(&data, i, n)?;
+                let (path, size, time, attributes) =
+                    item(&data, i, n).ok_or("invalid IPC result row")?;
                 if attributes == u32::MAX || !self.covers(&path) {
                     continue;
                 }
                 let entry = Listed {
                     parent: arke_core::journal::LISTED_ROOT,
-                    name: path.file_name()?.to_string_lossy().into_owned(),
+                    name: path
+                        .file_name()
+                        .ok_or("missing result name")?
+                        .to_string_lossy()
+                        .into_owned(),
                     attributes,
                     size: if size == u64::MAX { 0 } else { size },
                     mtime: if time == u64::MAX {
@@ -429,18 +446,13 @@ impl crate::plugins::IndexSource for Source {
                 .to_entry();
                 candidates.record(path, Some(Seen::of(&entry)));
             }
-            let batch = candidates.apply(Vec::new(), query, limit, show_hidden);
-            matched += batch.len();
-            hits.extend(batch);
-            offset = offset.checked_add(n)?;
-            if offset >= total || matched >= limit {
+            hits.extend(candidates.apply(Vec::new(), query, limit, show_hidden));
+            offset = offset.checked_add(n).ok_or("IPC result offset overflow")?;
+            if offset >= total || hits.len() >= limit {
                 break;
             }
         }
-        hits.sort_by_key(|h| std::cmp::Reverse(h.score()));
-        hits.dedup_by(|a, b| a.path == b.path);
-        hits.truncate(limit);
-        Some(hits)
+        Ok(hits)
     }
 }
 
@@ -502,7 +514,7 @@ mod tests {
             ..Query::parse(text, Default::default())
         };
         let hits = source
-            .search(&query, Vec::new(), 1000, false, &AtomicBool::new(false))
+            .search(&query, 1000, false, &AtomicBool::new(false))
             .unwrap();
         assert!(hits.iter().any(|h| h.path == path
             && h.size == path.metadata().unwrap().len()

@@ -150,6 +150,18 @@ pub(super) struct RowName<'a> {
     pub(super) selection: Option<NameSelection<'a>>,
 }
 
+impl RowName<'_> {
+    pub(super) fn column_ink(
+        &self,
+        style: &crate::xy_style::list::ListStyle,
+    ) -> Option<gpui::Hsla> {
+        // A name badge may use white ink on otherwise white paper.
+        self.color
+            .filter(|(_, bg)| !style.name_only && bg.is_none())
+            .map(|c| c.0)
+    }
+}
+
 pub(super) struct NameSelection<'a> {
     pub(super) style: &'a crate::xy_style::list::ListStyle,
     pub(super) cursor: bool,
@@ -291,15 +303,16 @@ pub(super) fn name_cell(
                     .into_any_element(),
             }
         }
-        None => name_label(entry, shown, row, box_h),
+        None => name_label(entry, shown, row, box_h, false),
     }
 }
 
-fn name_label(
+pub(super) fn name_label(
     entry: &Entry,
     shown: impl IntoElement,
     row: Option<RowName<'_>>,
     box_h: Pixels,
+    has_snippet: bool,
 ) -> AnyElement {
     let mut label = div()
         .debug_selector({
@@ -309,7 +322,13 @@ fn name_label(
         .min_w_0()
         .truncate()
         .child(shown);
-    let slot = div().flex_1().min_w_0().flex();
+    let slot = div().min_w_0().flex().map(|d| {
+        if has_snippet {
+            d.flex_none().max_w(theme::scaled_px(240.))
+        } else {
+            d.flex_1()
+        }
+    });
     if let Some(row) = row {
         label = label
             .on_mouse_down(MouseButton::Left, row.press)

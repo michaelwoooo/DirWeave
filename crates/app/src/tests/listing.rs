@@ -1648,14 +1648,64 @@ fn classic_modified_colors_only_recent_names_and_keeps_type_fallback(cx: &mut Te
     wait_until(cx, &view, "filtered", |v| view_names(v) == ["docs"]);
     let marks = frame(cx);
     assert!(marks["docs"].contains("found: docs"));
-    assert!(!marks["docs"].contains("classic background"));
+    assert!(marks["docs"].contains("classic background"));
     cx.simulate_keystrokes("escape");
     list_settings(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
     assert!(!frame(cx)["docs"].contains("classic background"));
 }
 
 #[gpui::test]
-fn classic_extension_and_color_yield_to_rename_selection_and_filter(cx: &mut TestAppContext) {
+#[cfg(windows)]
+fn classic_search_hits_keep_type_and_date_colors_under_match_highlights(cx: &mut TestAppContext) {
+    use crate::explorer::drawn;
+    use crate::settings::{FileColors, LayoutProfile};
+    let fs = FakeFs::new();
+    fs.insert_dir(r"C:\hits", vec![dir("sub")]);
+    fs.insert_dir(
+        r"C:\hits\sub",
+        vec![
+            file("a-match.bin", 1),
+            file("b-match.TXT", 1),
+            file("c-match.dll", 1),
+            Entry::new(
+                "d-match.exe",
+                EntryKind::File,
+                1,
+                Some(SystemTime::now()),
+                0,
+            ),
+        ],
+    );
+    let (view, cx) = setup(cx, fs, Arc::default(), r"C:\hits");
+    wait_until(cx, &view, "load", loaded(r"C:\hits"));
+    list_settings(cx, |s| {
+        s.select_layout_profile(LayoutProfile::Classic);
+        s.classic_colors = FileColors::Modified;
+    });
+    cx.dispatch_action(FocusSearch);
+    cx.simulate_input("match");
+    wait_until(cx, &view, "hits", |v| final_hits(v).len() == 4);
+    let frame = |cx: &mut VisualTestContext| {
+        drawn::take();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        drawn::take()
+    };
+    let marks = frame(cx);
+    for file in ["b-match.TXT", "c-match.dll", "d-match.exe"] {
+        assert!(marks[file].contains("found: match"));
+        assert!(marks[file].contains("classic color"), "{file}: {marks:?}");
+    }
+    assert!(marks["d-match.exe"].contains("classic background"));
+    list_settings(cx, |s| s.classic_colors = FileColors::Off);
+    let marks = frame(cx);
+    assert!(marks["b-match.TXT"].contains("found: match"));
+    assert!(marks.values().all(|m| !m.contains("classic color")));
+    list_settings(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[gpui::test]
+fn classic_colors_yield_to_rename_and_selection_but_keep_filter_matches(cx: &mut TestAppContext) {
     use crate::explorer::drawn;
     use crate::settings::{FileColors, LayoutProfile};
     use gpui::Modifiers;
@@ -1705,6 +1755,7 @@ fn classic_extension_and_color_yield_to_rename_selection_and_filter(cx: &mut Tes
     let marks = frame(cx);
     assert!(marks["tool.EXE"].contains("found: tool.EXE"));
     assert!(marks["tool.EXE"].contains("found extension: EXE"));
+    assert!(cx.debug_bounds("name-selection:tool.EXE").is_some());
     assert!(!marks["tool.EXE"].contains("classic color"));
     cx.simulate_keystrokes("escape");
     list_settings(cx, |s| s.show_extensions = false);

@@ -966,6 +966,17 @@ fn search_box_scopes_reach_the_whole_computer(cx: &mut TestAppContext) {
         std::thread::sleep(Duration::from_millis(5));
     }
 
+    #[cfg(windows)]
+    view.update(cx, |v, cx| {
+        use crate::explorer::scope::PanelItem;
+        let controls: Vec<_> = v.panel_rows(cx).into_iter().flatten().collect();
+        assert!(controls.contains(&PanelItem::IndexRebuild));
+        assert_eq!(
+            controls.contains(&PanelItem::IndexService),
+            !crate::paths::is_portable()
+        );
+    });
+
     // Enter opens with the default app.
     cx.simulate_keystrokes("enter");
     let file = PathBuf::from(r"C:\deep\reports\quarterly-report-2026.pdf");

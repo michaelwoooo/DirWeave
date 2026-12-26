@@ -18,10 +18,10 @@
 
 支持 **Windows 10 1809 及以上版本和 Windows 11（x64）**。打开 [DirWeave 发布页](https://github.com/michaelwoooo/DirWeave/releases)，在最新版的 **Assets（附件）** 中选择一个 EXE。
 
-| 版本 | 1.4.1 文件名 | 使用方式 |
+| 版本 | 1.4.2 文件名 | 使用方式 |
 | --- | --- | --- |
-| **安装版（推荐）** | `DirWeave-1.4.1-x64-Setup.exe` | 首次安装可选择本地空文件夹，无需管理员权限。升级和修复沿用原目录。 |
-| **便携版** | `DirWeave-1.4.1-x64-Portable.exe` | 放在可写的独立文件夹中直接运行。移动时带上旁边的 `DirWeave.data` 文件夹。 |
+| **安装版（推荐）** | `DirWeave-1.4.2-x64-Setup.exe` | 首次安装可选择本地空文件夹，无需管理员权限。升级和修复沿用原目录。 |
+| **便携版** | `DirWeave-1.4.2-x64-Portable.exe` | 放在可写的独立文件夹中直接运行。移动时带上旁边的 `DirWeave.data` 文件夹。 |
 
 DirWeave 默认保留 Windows 文件资源管理器。安装版和便携版分别保存配置；首次启动时，选择默认的「经典」并点击「开始使用」即可。
 

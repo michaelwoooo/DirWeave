@@ -284,7 +284,7 @@ fn to_results(found: Found, generation: arke_core::service::Gen) -> SearchResult
         matched: u32::try_from(hits.len()).unwrap_or(u32::MAX),
         hits: Arc::new(hits),
         scanned: 0,
-        errors: 0,
+        errors: u32::from(found.incomplete),
         searching: false,
         truncated: false,
         contents: false,
@@ -761,6 +761,9 @@ impl Explorer {
     pub(super) fn computer_info(&self, cx: &App) -> Vec<String> {
         let mut parts = Vec::new();
         if let Some(r) = &self.search.results {
+            if r.errors > 0 {
+                parts.push(t!("scope.provider_unavailable").into_owned());
+            }
             // The index returns only the top matches, so the total is unknown. Exact and similar
             // matches are capped apart.
             let exact = r.hits.len() - r.similar;
@@ -821,6 +824,18 @@ impl Explorer {
                     .into_any_element(),
                 t!("scope.computer_prompt").into_owned(),
                 Some(t!("search.syntax").into_owned()),
+            ));
+        }
+        if self
+            .search
+            .results
+            .as_ref()
+            .is_some_and(|r| r.errors > 0 && r.hits.is_empty())
+        {
+            return Some(self.no_match_state(
+                t!("scope.provider_unavailable").into_owned(),
+                None,
+                cx,
             ));
         }
         if self.shows_building_state(cx) {
@@ -1461,7 +1476,10 @@ fn index_control_state(cx: &App) -> (Option<(bool, bool)>, bool) {
     }
     let status = g.status;
     (
+        // GlobalSearch::set_service refuses service changes in isolated builds,
+        // including both DirWeave editions. Omit the action from keyboard navigation too.
         g.service_installed
+            .filter(|_| !crate::paths::is_portable())
             .map(|installed| (installed, g.service_busy)),
         status.scanning.is_none() && status.count.is_some(),
     )

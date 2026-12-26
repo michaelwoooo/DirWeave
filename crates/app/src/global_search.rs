@@ -184,22 +184,67 @@ impl LocalIndex {
         hidden: bool,
         cancel: &AtomicBool,
     ) -> Option<Vec<IndexHit>> {
-        let hits = match &self.native {
+        self.search_with_status(text, clock, names, limit, hidden, cancel)
+            .map(|(hits, _)| hits)
+    }
+
+    /// A failed provider makes the results incomplete, not a successful search for zero hits.
+    fn search_with_status(
+        &self,
+        text: &str,
+        clock: iq::Clock,
+        names: NameMatch,
+        limit: usize,
+        hidden: bool,
+        cancel: &AtomicBool,
+    ) -> Option<(Vec<IndexHit>, bool)> {
+        let mut hits = match &self.native {
             Some(s) => s.search_until(text, clock, names, limit, hidden, cancel)?,
             None => Vec::new(),
         };
-        if let Some(fast) = &self.fast {
-            let q = iq::Query {
-                names,
-                ..iq::Query::parse(text, clock)
-            };
-            let result = fast.search(&q, hits, limit, hidden, cancel);
-            if result.is_none() && !cancel.load(Ordering::Relaxed) {
-                self.signal(LocalChange::Fallback);
+        let Some(fast) = &self.fast else {
+            return Some((hits, false));
+        };
+        let q = iq::Query {
+            names,
+            ..iq::Query::parse(text, clock)
+        };
+        let mut missing = false;
+        for attempt in 1..=2 {
+            if cancel.load(Ordering::Relaxed) {
+                return None;
             }
-            return result;
+            match fast.search(&q, limit, hidden, cancel) {
+                Ok(found) => {
+                    hits.extend(found);
+                    hits.sort_by_key(|h| std::cmp::Reverse(h.score()));
+                    hits.dedup_by(|a, b| a.path == b.path);
+                    hits.truncate(limit);
+                    return Some((hits, false));
+                }
+                Err(_) if cancel.load(Ordering::Relaxed) => return None,
+                Err(reason) => {
+                    log::warn!(
+                        "global search: {} query attempt {attempt}: {reason}",
+                        fast.name()
+                    );
+                }
+            }
+            // A slow query or a busy database is not evidence that the server exited.
+            if attempt == 1 {
+                missing = !fast.running();
+                std::thread::sleep(Duration::from_millis(150));
+            } else if missing && !fast.running() && !cancel.load(Ordering::Relaxed) {
+                log::info!(
+                    "global search: {} offline, switching to native",
+                    fast.name()
+                );
+                self.signal(LocalChange::Fallback);
+                return None;
+            }
         }
-        Some(hits)
+        // Keep results from uncovered volumes and allow network indexes to answer.
+        Some((hits, true))
     }
 }
 
@@ -888,31 +933,44 @@ impl GlobalSearch {
         let net: Vec<Arc<IndexService>> =
             self.net.iter().filter_map(|n| n.service.clone()).collect();
         let history = crate::search_history::SearchHistory::snapshot_for_search(cx);
-        // Set when the returned task is dropped: the caller replaced it with a newer query, so
-        // this one stops scanning instead of finishing for nobody.
-        let cancel = Arc::new(AtomicBool::new(false));
-        // Its own thread rather than the executor's pool: reading visited items from disk blocks.
-        let (tx, rx) = flume::bounded(1);
-        let flag = Arc::clone(&cancel);
-        crate::explorer::spawn_thread("global-search", move || {
-            if let Some(found) = query_indexes(
-                &Indexes {
-                    local: &service,
-                    net: &net,
-                    history,
-                },
-                &query,
-                limit,
-                similar,
-                flag.as_ref(),
-            ) {
-                let _ = tx.send(found);
+        let accelerated = service.accelerated();
+        let launch = move || {
+            let flag = Arc::new(AtomicBool::new(false));
+            let guard = CancelOnDrop(flag.clone());
+            // Its own thread rather than the executor's pool: reading visited items from disk blocks.
+            let (tx, rx) = flume::bounded(1);
+            crate::explorer::spawn_thread("global-search", move || {
+                if let Some(found) = query_indexes(
+                    &Indexes {
+                        local: &service,
+                        net: &net,
+                        history,
+                    },
+                    &query,
+                    limit,
+                    similar,
+                    flag.as_ref(),
+                ) {
+                    let _ = tx.send(found);
+                }
+            });
+            async move {
+                let _cancel_on_drop = guard;
+                rx.recv_async().await.unwrap_or_default()
             }
-        });
-        Some(cx.background_executor().spawn(async move {
-            let _cancel_on_drop = CancelOnDrop(cancel);
-            rx.recv_async().await.unwrap_or_default()
-        }))
+        };
+        // Everything can't cancel work once it has accepted WM_COPYDATA. Coalesce edits
+        // before sending queries there; native searches can still start immediately.
+        let executor = cx.background_executor();
+        Some(if accelerated {
+            let delay = executor.timer(Duration::from_millis(100));
+            executor.spawn(async move {
+                delay.await;
+                launch().await
+            })
+        } else {
+            executor.spawn(launch())
+        })
     }
 
     /// Install or remove the background service (Windows: UAC's prompt, Linux: `pkexec`'s).
@@ -1063,6 +1121,7 @@ fn service_outdated(installed: Option<String>) -> Option<String> {
 #[derive(Default)]
 pub(crate) struct Found {
     pub(crate) exact: Vec<IndexHit>,
+    pub(crate) incomplete: bool,
     /// `None` when similar names weren't looked for.
     pub(crate) similar: Option<Vec<IndexHit>>,
 }
@@ -1094,8 +1153,9 @@ fn query_indexes(
     let clock = crate::platform::sys::clock();
     // Top hits from each index, merged and ordered by match quality, then by what the user opens
     // and where it is (`arke_core::rank`).
-    let pass = |names: NameMatch| -> Option<Vec<IndexHit>> {
-        let mut hits = service.search(query, clock, names, limit, false, cancel)?;
+    let pass = |names: NameMatch| {
+        let (mut hits, incomplete) =
+            service.search_with_status(query, clock, names, limit, false, cancel)?;
         for service in *net {
             hits.extend(service.search_until(query, clock, names, limit, false, cancel)?);
         }
@@ -1113,19 +1173,27 @@ fn query_indexes(
             names,
             ..iq::Query::parse(query, clock)
         };
-        Some(arke_core::rank::merge(
-            hits, extra, &parsed, &signals, limit,
+        Some((
+            arke_core::rank::merge(hits, extra, &parsed, &signals, limit),
+            incomplete,
         ))
     };
-    let exact = pass(NameMatch::Exact)?;
-    let wanted =
-        (similar || exact.is_empty()) && iq::has_similar(&iq::Query::parse(query, clock).text);
+    let (exact, mut incomplete) = pass(NameMatch::Exact)?;
+    let wanted = !incomplete
+        && (similar || exact.is_empty())
+        && iq::has_similar(&iq::Query::parse(query, clock).text);
     let similar = if wanted {
-        Some(pass(NameMatch::Similar)?)
+        let (hits, failed) = pass(NameMatch::Similar)?;
+        incomplete = failed;
+        Some(hits)
     } else {
         None
     };
-    Some(Found { exact, similar })
+    Some(Found {
+        exact,
+        similar,
+        incomplete,
+    })
 }
 
 /// Why [`search_published`] has nothing to search.
@@ -1135,6 +1203,7 @@ pub(crate) enum NotSearchable {
     Off,
     /// The first index is still being built.
     Building,
+    Unavailable,
     /// Stopped by the caller.
     Cancelled,
 }
@@ -1145,6 +1214,7 @@ impl NotSearchable {
         match self {
             Self::Off => "the computer index is off",
             Self::Building => "the computer index is still being built",
+            Self::Unavailable => "the search provider did not return results; try again",
             Self::Cancelled => "the search was stopped",
         }
     }
@@ -1175,9 +1245,12 @@ pub(crate) fn search_published(
         net: &net,
         history: crate::search_history::published_for_search(),
     };
-    query_indexes(&indexes, query, limit, false, cancel)
-        .map(|found| found.exact)
-        .ok_or(NotSearchable::Cancelled)
+    let found =
+        query_indexes(&indexes, query, limit, false, cancel).ok_or(NotSearchable::Cancelled)?;
+    if found.incomplete && found.similar.is_none() {
+        return Err(NotSearchable::Unavailable);
+    }
+    Ok(found.exact)
 }
 
 /// Sets the flag when dropped (a search task dropped before its result arrived).

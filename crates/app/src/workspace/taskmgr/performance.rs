@@ -162,16 +162,19 @@ impl Manager {
             .px(theme::s_12())
             .child(row(tr("时间", "Time").into(), None))
             .child(
-                div()
-                    .id("task-history")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .children(
-                        self.history
-                            .iter()
-                            .rev()
-                            .map(|&(t, m)| row(elapsed(t), Some(m))),
-                    ),
+                self.scroll_body(
+                    div()
+                        .id("task-history")
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll.0.borrow().base_handle)
+                        .children(
+                            self.history
+                                .iter()
+                                .rev()
+                                .map(|&(t, m)| row(elapsed(t), Some(m))),
+                        ),
+                ),
             )
             .into_any_element()
     }

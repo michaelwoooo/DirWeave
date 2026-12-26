@@ -599,6 +599,22 @@ scope.computer_prompt:
   it: Digita un nome per cercare in Questo PC
   pl: Wpisz nazwę, aby szukać na tym komputerze
   uk: Введіть ім’я для пошуку на цьому ПК
+scope.provider_unavailable:
+  en: Everything did not return results. Try again.
+  zh-TW: Everything 未能傳回結果，請重試。
+  zh-CN: Everything 未能返回结果，请重试。
+  de: Everything konnte keine Ergebnisse liefern. Bitte erneut versuchen.
+  es: Everything no pudo devolver resultados. Vuelva a intentarlo.
+  pt-BR: O Everything não conseguiu retornar resultados. Tente novamente.
+  ja: Everything から結果を取得できませんでした。再試行してください。
+  ru: Не удалось получить результаты от Everything. Повторите попытку.
+  fr: Impossible d’obtenir les résultats d’Everything. Réessayez.
+  ko: Everything에서 결과를 가져오지 못했습니다. 다시 시도하세요.
+  th: ไม่ได้รับผลลัพธ์จาก Everything โปรดลองอีกครั้ง
+  vi: Không nhận được kết quả từ Everything. Vui lòng thử lại.
+  it: Impossibile ottenere i risultati da Everything. Riprova.
+  pl: Nie udało się pobrać wyników z Everything. Spróbuj ponownie.
+  uk: Не вдалося отримати результати від Everything. Спробуйте ще раз.
 scope.results_incomplete:
   en: results may be incomplete while indexing
   zh-TW: 索引建立中，結果可能不完整

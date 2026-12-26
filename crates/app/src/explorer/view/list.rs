@@ -31,7 +31,7 @@ use super::super::{
 use super::accept_drops_into;
 use super::cells::{
     KnownHere, NameSelection, RenamePlace, RowName, copy_flash, date_cell, hit_location, kind_icon,
-    lists_shares, location_box, name_cell, names_in, rename_box_h, row_wash, size_cell,
+    lists_shares, location_box, name_cell, name_label, names_in, rename_box_h, row_wash, size_cell,
     video_badge,
 };
 use super::decor::{Decoration, Marks};
@@ -522,6 +522,28 @@ impl Explorer {
         })
     }
 
+    fn row_name<'a>(
+        &'a self,
+        ix: usize,
+        decor: &Decoration,
+        color: Option<(gpui::Hsla, Option<gpui::Hsla>)>,
+        selection: Option<NameSelection<'a>>,
+        cx: &Context<Self>,
+    ) -> RowName<'a> {
+        let style = self.details.style.name;
+        RowName {
+            style: crate::xy_style::list::NameStyle {
+                middle: style.middle && decor.can_shorten_middle(),
+                ..style
+            },
+            color: color.filter(|(_, bg)| selection.is_none() || bg.is_some_and(|c| c.a >= 1.)),
+            selection,
+            press: Box::new(cx.listener(move |this, _: &MouseDownEvent, _, _| {
+                this.on_name_pressed(ix);
+            })),
+        }
+    }
+
     /// The name and badges in a Details row's Name column. The compare badge and the cloud glyph
     /// (OneDrive online-only, syncing) are part of this column so they don't push the later
     /// columns out of line.
@@ -606,9 +628,8 @@ impl Explorer {
         let columns = self.columns_active();
         // The List view's rows are the name alone.
         let cells = !columns && !self.flow_active();
-        let colors =
-            (theme::classic() && self.view_mode == ViewMode::Details && !self.is_filtering())
-                .then(|| crate::prefs::classic_color(cx));
+        let colors = (theme::classic() && self.view_mode == ViewMode::Details)
+            .then(|| crate::prefs::classic_color(cx));
         let rows = range
             .filter_map(|ix| entries.get(ix).map(|entry| (ix, entry)))
             .enumerate()
@@ -623,24 +644,12 @@ impl Explorer {
                 let color = colors
                     .as_ref()
                     .filter(|_| !entry.dimmed() && rename_input.is_none())
-                    .and_then(|color| color(entry, cx))
-                    .filter(|(_, bg)| !is_selected || bg.is_some_and(|c| c.a >= 1.));
+                    .and_then(|color| color(entry, cx));
                 let style = &self.details.style;
                 let is_cursor = cursor == Some(ix) && (!(single && is_selected) || style.ring_on_single());
-                let name = RowName {
-                    style: crate::xy_style::list::NameStyle {
-                        middle: style.name.middle && decor.can_shorten_middle(),
-                        ..style.name
-                    },
-                    color,
-                    selection: self.name_selection(is_selected, is_cursor, focused),
-                    press: Box::new(cx.listener(move |this, _: &gpui::MouseDownEvent, _, _| {
-                        this.on_name_pressed(ix);
-                    })),
-                };
+                let name = self.row_name(ix, &decor, color, self.name_selection(is_selected, is_cursor, focused), cx);
                 let ink = style.ink(false, focused);
-                // A rule with a painted name badge may use white ink on white paper elsewhere.
-                let cell_ink = color.filter(|(_, bg)| !style.name_only && bg.is_none()).map(|c| c.0).or(ink);
+                let cell_ink = name.column_ink(style).or(ink);
                 let marked = decor.cut() || clipboard.as_ref().is_some_and(|marks| marks[k]);
                 let visual = decor.visual(entry, theme::icon(), theme::icon(), self.measured.ui_scale);
                 let visual = if marked && style.dim_icons {
@@ -1615,6 +1624,7 @@ impl Explorer {
             .map(|hit| rel_entry(hit))
             .collect();
         let marks = self.hit_marks(&results.root, &entries, cx);
+        let colors = theme::classic().then(|| crate::prefs::classic_color(cx));
         let mut drawn = entries.iter().enumerate();
         let mut rows = Vec::with_capacity(range.len());
         for row in range {
@@ -1627,7 +1637,19 @@ impl Explorer {
                 Some(ix) => {
                     if let Some((hit, (k, entry))) = results.hits.get(ix).zip(drawn.next()) {
                         let decor = self.decoration(k, entry, &marks);
-                        rows.push(self.search_row(ix, hit, &decor, base.as_deref(), focused, cx));
+                        let color = colors
+                            .as_ref()
+                            .filter(|_| !hit.entry.dimmed())
+                            .and_then(|color| color(&hit.entry, cx));
+                        rows.push(self.search_row(
+                            ix,
+                            hit,
+                            &decor,
+                            color,
+                            base.as_deref(),
+                            focused,
+                            cx,
+                        ));
                     }
                 }
             }
@@ -1641,6 +1663,7 @@ impl Explorer {
         ix: usize,
         hit: &SearchHit,
         decor: &Decoration,
+        color: Option<(gpui::Hsla, Option<gpui::Hsla>)>,
         base: Option<&Path>,
         focused: bool,
         cx: &mut Context<Self>,
@@ -1655,6 +1678,19 @@ impl Explorer {
         let ink = style.ink(false, focused);
         let is_cursor = cursor == Some(ix)
             && (!(is_selected && self.search_selected_count() <= 1) || style.ring_on_single());
+        let row_name = theme::classic().then(|| {
+            self.row_name(
+                ix,
+                decor,
+                color,
+                self.name_selection(is_selected, is_cursor, focused),
+                cx,
+            )
+        });
+        let cell_ink = row_name
+            .as_ref()
+            .and_then(|row| row.column_ink(style))
+            .or(ink);
         let check = self
             .display
             .show_checkboxes
@@ -1683,27 +1719,13 @@ impl Explorer {
                             .flex()
                             .items_center()
                             .gap(theme::s_12())
-                            .child(
-                                div()
-                                    .debug_selector({
-                                        let name = Arc::clone(&entry.name);
-                                        move || format!("name:{name}")
-                                    })
-                                    .when(hit.snippet.is_some(), |d| {
-                                        d.flex_none().max_w(crate::theme::scaled_px(240.))
-                                    })
-                                    .min_w_0()
-                                    .truncate()
-                                    .when(style.name.middle && decor.can_shorten_middle(), |d| d.text_ellipsis_middle())
-                                    .child(decor.list_name(entry, style))
-                                    .when(theme::classic(), |d| d.on_mouse_down(
-                                        MouseButton::Left,
-                                        cx.listener(move |this, _: &MouseDownEvent, _, _| this.on_name_pressed(ix)),
-                                    ))
-                                    .when_some(self.name_selection(is_selected, is_cursor, focused), |d, selection| {
-                                        selection.paint(entry, d)
-                                    }),
-                            )
+                            .child(name_label(
+                                entry,
+                                decor.list_name(entry, style),
+                                row_name,
+                                rename_box_h(self.row_height()),
+                                hit.snippet.is_some(),
+                            ))
                             .children(hit.snippet.clone().map(|line| {
                                 div()
                                     .flex_1()
@@ -1718,19 +1740,19 @@ impl Explorer {
                     )
                     .map(|d| self.hover_zone(d, ix, entry, cx)),
             )
-            .child(self.location_cell(ix, &hit.rel, location, cx).when_some(ink, |d,c| d.text_color(c)))
+            .child(self.location_cell(ix, &hit.rel, location, cx).when_some(cell_ink, |d,c| d.text_color(c)))
             .child(
                 date_cell(
                     self.date_text(entry.modified, true),
                     self.col_width(Col::Modified),
                 )
-                .when_some(ink, |d,c| d.text_color(c))
+                .when_some(cell_ink, |d,c| d.text_color(c))
                 .debug_selector({
                     let rel = Arc::clone(&hit.rel);
                     move || format!("date:{rel}")
                 }),
             )
-            .child(size_cell(entry, self.hit_size(hit), self.col_width(Col::Size), &style.cell_size).when_some(ink, |d,c| d.text_color(c)))
+            .child(size_cell(entry, self.hit_size(hit), self.col_width(Col::Size), &style.cell_size).when_some(cell_ink, |d,c| d.text_color(c)))
             .into_any_element()
     }
 

@@ -63,6 +63,12 @@ impl Page {
             Self::Handles => tr("句柄", "Handles"),
         }
     }
+    fn shows_process_names(self) -> bool {
+        matches!(
+            self,
+            Self::Processes | Self::Related | Self::Holders | Self::Network
+        )
+    }
     fn live(self) -> bool {
         matches!(
             self,
@@ -154,8 +160,9 @@ impl Workspace {
             }),
             ..Default::default()
         };
+        let media = self.active_view().read(cx).media.clone();
         let opened = cx.open_window(options, move |child, cx| {
-            cx.new(|cx| Manager::new(&owner, page, target, child, cx))
+            cx.new(|cx| Manager::new(&owner, media, page, target, child, cx))
         });
         let handle = match opened {
             Ok(h) => h,
@@ -223,7 +230,9 @@ struct Manager {
     table: Table,
     visible: Vec<(usize, usize)>,
     selected: Option<Key>,
+    media: Entity<crate::media::MediaStore>,
     scroll: UniformListScrollHandle,
+    scrollbar_drag: crate::scrollbar::ScrollbarDrag,
     sort: usize,
     descending: bool,
     tree: bool,
@@ -236,6 +245,7 @@ struct Manager {
 impl Manager {
     fn new(
         owner: &Entity<Workspace>,
+        media: Entity<crate::media::MediaStore>,
         page: Page,
         target: Option<PathBuf>,
         window: &mut Window,
@@ -293,7 +303,16 @@ impl Manager {
             owner: owner.entity_id(),
             focus,
             search,
-            subscriptions: vec![input, released],
+            subscriptions: vec![
+                input,
+                released,
+                cx.observe(&media, |this, _, cx| {
+                    if this.page.shows_process_names() {
+                        cx.notify();
+                    }
+                }),
+            ],
+            media,
             _worker: worker,
             _timer: timer,
             requests,
@@ -311,6 +330,7 @@ impl Manager {
             visible: Vec::new(),
             selected: None,
             scroll: UniformListScrollHandle::new(),
+            scrollbar_drag: Default::default(),
             sort: 0,
             descending: false,
             tree: false,

@@ -18,10 +18,10 @@ Keep your source folder on the left and the destination on the right. Each pane 
 
 DirWeave supports **Windows 10 version 1809 or later and Windows 11 (x64)**. Choose one executable under **Assets** on the [DirWeave releases page](https://github.com/michaelwoooo/DirWeave/releases).
 
-| Edition | File for 1.4.1 | How to use it |
+| Edition | File for 1.4.2 | How to use it |
 | --- | --- | --- |
-| **Installer (recommended)** | `DirWeave-1.4.1-x64-Setup.exe` | Choose an empty local folder for your account. Repairs and upgrades reuse the installed path. |
-| **Portable** | `DirWeave-1.4.1-x64-Portable.exe` | Run it in its own writable folder. Take the adjacent `DirWeave.data` folder with you when moving it. |
+| **Installer (recommended)** | `DirWeave-1.4.2-x64-Setup.exe` | Choose an empty local folder for your account. Repairs and upgrades reuse the installed path. |
+| **Portable** | `DirWeave-1.4.2-x64-Portable.exe` | Run it in its own writable folder. Take the adjacent `DirWeave.data` folder with you when moving it. |
 
 The two editions store settings separately. Windows File Explorer remains the default unless you opt in.
 

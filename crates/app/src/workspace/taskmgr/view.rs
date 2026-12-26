@@ -1,11 +1,27 @@
 use super::{Change, Context, Focusable, Manager, Page, Reveal, Window, theme, tm, tr};
 use crate::a11y::A11yExt as _;
+use crate::media::{MediaKey, icon_source_px};
 use crate::theme::UiFont as _;
 use gpui::{
     AnyElement, ClickEvent, ClipboardItem, KeyDownEvent, MouseButton, MouseDownEvent, div,
     prelude::*, px, relative, uniform_list,
 };
 use std::ops::Range;
+use std::path::Path;
+
+fn process_icon_key(path: &Path, px: u32) -> Option<MediaKey> {
+    if !path.is_absolute() || !path.extension()?.eq_ignore_ascii_case("exe") {
+        return None;
+    }
+    let entry = arke_core::Entry::new(
+        path.file_name()?.to_str()?,
+        arke_core::EntryKind::File,
+        0,
+        None,
+        0,
+    );
+    MediaKey::at(path.to_owned(), &entry, None).map(|key| key.with_icon_px(px))
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Op {
@@ -284,7 +300,57 @@ impl Manager {
             .into_any_element()
     }
 
-    fn rows(&self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn process_icons(
+        &self,
+        range: Range<usize>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        if !self.page.shows_process_names() {
+            return Vec::new();
+        }
+        let side = theme::scaled_px(16.);
+        let px = icon_source_px(f32::from(side), window.scale_factor());
+        let view = cx.entity_id();
+        self.media.update(cx, |store, cx| {
+            let mut wanted = Vec::new();
+            let icons = range
+                .map(|n| {
+                    let row = &self.table.rows[self.visible[n].0];
+                    let image = row
+                        .path
+                        .as_deref()
+                        .map(Path::new)
+                        .filter(|p| store.media_allowed(p))
+                        .and_then(|p| process_icon_key(p, px))
+                        .and_then(|key| {
+                            let image = store.get(&key);
+                            wanted.push(key);
+                            image
+                        });
+                    match image {
+                        Some(image) => gpui::img(image).flex_none().size(side).into_any_element(),
+                        None => gpui::svg()
+                            .path(crate::assets::Icon::Window.path())
+                            .text_color(theme::text_muted())
+                            .flex_none()
+                            .size(side)
+                            .into_any_element(),
+                    }
+                })
+                .collect();
+            store.want(view, wanted, cx);
+            icons
+        })
+    }
+
+    fn rows(
+        &self,
+        range: Range<usize>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let mut icons = self.process_icons(range.clone(), window, cx).into_iter();
         range
             .map(|n| {
                 let (i, depth) = self.visible[n];
@@ -333,25 +399,48 @@ impl Manager {
                     row.cells.iter().zip(&self.table.columns).enumerate()
                 {
                     let text = cell.text.replace(['\r', '\n', '\t'], " ");
+                    let field = div()
+                        .id(("task-cell", column))
+                        .flex_none()
+                        .w(relative(*width / 100.))
+                        .px(theme::s_6())
+                        .tooltip(super::super::tooltip(text.clone()));
                     line = line.child(
-                        div()
-                            .id(("task-cell", column))
-                            .flex_none()
-                            .w(relative(*width / 100.))
-                            .px(theme::s_6())
-                            .truncate()
-                            .when(depth > 0 && column == 0, |d| {
-                                d.pl(theme::scaled_px(6. + 12. * depth.min(10) as f32))
-                                    .child("└ ")
-                            })
-                            .tooltip(super::super::tooltip(text.clone()))
-                            .child(text),
+                        if column == 0
+                            && let Some(icon) = icons.next()
+                        {
+                            field
+                                .flex()
+                                .items_center()
+                                .gap(theme::s_4())
+                                .overflow_hidden()
+                                .when(depth > 0, |d| {
+                                    d.pl(theme::scaled_px(6. + 12. * depth.min(8) as f32))
+                                        .child("└")
+                                })
+                                .child(icon)
+                                .child(div().min_w_0().truncate().child(text))
+                        } else {
+                            field.truncate().child(text)
+                        },
                     );
                 }
                 line.into_any_element()
             })
             .collect()
     }
+    pub(super) fn scroll_body(&self, body: impl IntoElement) -> gpui::Div {
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(body)
+            .child(crate::scrollbar::scrollbar(
+                self.scroll.0.borrow().base_handle.clone(),
+                std::rc::Rc::clone(&self.scrollbar_drag),
+            ))
+    }
+
     fn list(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.visible.is_empty() {
             let msg = if self.loading && self.table.columns.is_empty() {
@@ -417,7 +506,7 @@ impl Manager {
         let list = uniform_list(
             "task-table",
             self.visible.len(),
-            cx.processor(|this, range: Range<usize>, _, cx| this.rows(range, cx)),
+            cx.processor(|this, range: Range<usize>, window, cx| this.rows(range, window, cx)),
         )
         .track_scroll(&self.scroll)
         .size_full();
@@ -427,7 +516,7 @@ impl Manager {
             .flex_1()
             .min_h_0()
             .child(header)
-            .child(div().flex_1().min_h_0().child(list))
+            .child(self.scroll_body(list))
             .into_any_element()
     }
     fn context(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -623,6 +712,9 @@ impl Manager {
 }
 impl Render for Manager {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (window_id, view) = (window.window_handle().window_id(), cx.entity_id());
+        self.media
+            .update(cx, |store, cx| store.drawing(window_id, view, cx));
         let mut main = div()
             .id("task-manager")
             .relative()
@@ -693,5 +785,27 @@ impl Render for Manager {
             );
         }
         main
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn program_icons_are_shared_by_path_and_physical_size_not_name() {
+        let path = Path::new(r"C:\One\程序.EXE");
+        let key = process_icon_key(path, 16).unwrap();
+        assert_eq!(key.kind, crate::media::MediaKind::SystemIcon);
+        assert_eq!(key.path, path);
+        assert_eq!(Some(key.clone()), process_icon_key(path, 16));
+        assert_ne!(Some(key.clone()), process_icon_key(path, 24));
+        assert_ne!(
+            Some(key),
+            process_icon_key(Path::new(r"C:\Two\程序.EXE"), 16)
+        );
+        for path in ["", "tool.exe", r"C:tool.exe", r"C:\tool.exe.url"] {
+            assert!(process_icon_key(Path::new(path), 16).is_none());
+        }
     }
 }
