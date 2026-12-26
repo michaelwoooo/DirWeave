@@ -43,18 +43,22 @@ fn bounds(cx: &mut VisualTestContext, selector: &str) -> Bounds<Pixels> {
 }
 
 fn click(cx: &mut VisualTestContext, at: gpui::Point<Pixels>) {
+    click_counted(cx, at, 1);
+}
+
+fn click_counted(cx: &mut VisualTestContext, at: gpui::Point<Pixels>, click_count: usize) {
     cx.simulate_event(MouseDownEvent {
         button: MouseButton::Left,
         position: at,
         modifiers: Modifiers::none(),
-        click_count: 1,
+        click_count,
         first_mouse: false,
     });
     cx.simulate_event(MouseUpEvent {
         button: MouseButton::Left,
         position: at,
         modifiers: Modifiers::none(),
-        click_count: 1,
+        click_count,
     });
     cx.run_until_parked();
     refresh(cx);
@@ -79,6 +83,102 @@ fn window(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext
     cx.simulate_resize(gpui::size(px(1200.), px(900.)));
     refresh(cx);
     (ws, cx)
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn custom_groups_edit_fold_and_reveal_from_home(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    for (parent, name, action) in [
+        ("this-pc-header", "Work", "sidebar.new_group"),
+        ("group Work", "Projects", "sidebar.new_subgroup"),
+        ("group Projects", "Drafts", "sidebar.new_subgroup"),
+        ("group Drafts", "Notes", "sidebar.new_subgroup"),
+    ] {
+        side_menus::right_click(cx, parent);
+        pick(&ws, cx, &t!(action));
+        assert!(drawn(cx, "place-rename-box"));
+        cx.simulate_input(name);
+        cx.simulate_keystrokes("enter");
+        refresh(cx);
+        assert!(drawn(cx, &format!("group {name}")));
+    }
+    side_menus::right_click(cx, "group Notes");
+    pick(&ws, cx, &t!("menu.rename"));
+    cx.simulate_input("Archive");
+    cx.simulate_keystrokes("enter");
+    refresh(cx);
+    assert!(drawn(cx, "group Archive"));
+    side_menus::right_click(cx, "group Archive");
+    pick(&ws, cx, &t!("sidebar.new_subgroup"));
+    cx.simulate_input("Cancelled");
+    cx.simulate_keystrokes("escape");
+    refresh(cx);
+    assert_eq!(current(cx).sidebar_groups.sidebar().count(), 4);
+    side_menus::right_click(cx, "group Archive");
+    pick(&ws, cx, &t!("sidebar.group_current"));
+    assert!(drawn(cx, "group w"));
+    click_drawn(cx, "group Projects");
+    refresh(cx);
+    assert!(!drawn(cx, "group Drafts"));
+    click_drawn(cx, "group Work");
+    refresh(cx);
+    assert!(!drawn(cx, "group Projects"));
+    click_drawn(cx, "open-home");
+    refresh(cx);
+    assert!(drawn(cx, "home-group Work"));
+    assert!(drawn(cx, "home-group-item Projects"));
+    assert!(!drawn(cx, "home-group-item Drafts"));
+    let card = bounds(cx, "home-group-item Projects").center();
+    click(cx, card);
+    click_counted(cx, card, 2);
+    assert!(drawn(cx, "group Archive"));
+    assert!(drawn(cx, "group w"));
+    cx.simulate_keystrokes("f2");
+    refresh(cx);
+    assert!(drawn(cx, "place-rename-box"));
+    cx.simulate_keystrokes("escape left");
+    refresh(cx);
+    assert!(!drawn(cx, "group Drafts"));
+    cx.simulate_keystrokes("right");
+    refresh(cx);
+    click_drawn(cx, "group w");
+    refresh(cx);
+    assert!(!drawn(cx, "home-group Work"));
+    side_menus::right_click(cx, "group w");
+    pick(&ws, cx, &t!("sidebar.group_remove"));
+    assert!(!drawn(cx, "group w"));
+    assert!(drawn(cx, "group Archive"));
+}
+
+#[gpui::test]
+#[cfg_attr(not(windows), ignore = "written with Windows paths")]
+fn custom_group_folder_picker_and_removal_on_home(cx: &mut TestAppContext) {
+    let (ws, cx) = window(cx);
+    change(cx, |s| {
+        Arc::make_mut(&mut s.sidebar_groups).new_group(None, "Work");
+        s.set_hidden(SidebarSection::ThisPc, true);
+    });
+    open_home(cx, false);
+    refresh(cx);
+    side_menus::right_click(cx, "group Work");
+    pick(&ws, cx, &t!("sidebar.group_pick"));
+    cx.cx.simulate_path_prompt_response(|options| {
+        assert!(options.multiple && options.directories && !options.files);
+        Some(vec![p("a"), p("b"), p("a")])
+    });
+    refresh(cx);
+    assert_eq!(current(cx).sidebar_groups.home().count(), 3);
+    assert!(drawn(cx, "home-group-item a"));
+    assert!(drawn(cx, "home-group-item b"));
+    for (label, remains) in [("confirm.cancel", true), ("sidebar.group_remove", false)] {
+        side_menus::right_click(cx, "group Work");
+        pick(&ws, cx, &t!("sidebar.group_remove"));
+        cx.cx.simulate_prompt_answer(&t!(label));
+        refresh(cx);
+        assert_eq!(drawn(cx, "home-group Work"), remains);
+        assert_eq!(drawn(cx, "group b"), remains);
+    }
 }
 
 /// Favorites collapses to its heading, which owns the tiles as well as the list (#648): both go
@@ -569,6 +669,7 @@ fn heading_menu(hide: &str, up: bool, down: bool) -> Vec<String> {
     }
     rows.push("-".to_owned());
     rows.push(t!("sidebar.follow_folder").into_owned());
+    rows.push(t!("sidebar.new_group").into_owned());
     rows
 }
 
@@ -644,6 +745,7 @@ fn sections_hide_from_their_heading_and_come_back(cx: &mut TestAppContext) {
             t!("layout.reset_sidebar").into_owned(),
             "-".to_owned(),
             t!("sidebar.follow_folder").into_owned(),
+            t!("sidebar.new_group").into_owned(),
             "-".to_owned(),
             t!("layout.edit_menu").into_owned(),
         ])

@@ -180,8 +180,13 @@ impl SectionRuns {
         }
         // With every section hidden the lists aren't drawn (no empty room above the tabs); while
         // the layout editor is open the hidden sections are drawn too, faded, where they are.
-        let below_drawn = below.iter().any(shown) || (editing && !below.is_empty());
-        let above_drawn = above.iter().any(shown) || (editing && !above.is_empty());
+        let draw = |items: &[Item]| {
+            items.iter().any(shown)
+                || (editing && !items.is_empty())
+                || (!s.sidebar_groups.is_empty() && items.contains(&Item::ThisPc))
+        };
+        let below_drawn = draw(&below);
+        let above_drawn = draw(&above);
         Self {
             sticky_home,
             above,
@@ -268,6 +273,11 @@ impl Sidebar {
         // theirs, without a rule between, as before they were sections of their own (#1026).
         let mut last: Option<Item> = None;
         for section in sections {
+            if *section == Item::ThisPc
+                && self.render_groups(&mut items, current, below_tabs || home_above, cx)
+            {
+                last = None;
+            }
             starts.push((*section, items.len()));
             let drawn_before = items.len();
             let rule = !items.is_empty() || below_tabs;
@@ -516,7 +526,11 @@ impl Sidebar {
         // fall below the fold, where nothing showed they were there. With room to spare, nothing
         // changes: the places take their height and the tabs follow right under them.
         let horizontal = Workspace::horizontal_tabs(cx);
-        let runs = SectionRuns::of(horizontal, cx);
+        let mut runs = SectionRuns::of(horizontal, cx);
+        if self.group_edit.is_some() {
+            runs.above_drawn |= runs.above.contains(&Item::ThisPc);
+            runs.below_drawn |= runs.below.contains(&Item::ThisPc);
+        }
         // The favorites, their list and the Shelf.
         self.favorite_drag
             .tiles

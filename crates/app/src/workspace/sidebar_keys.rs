@@ -766,6 +766,7 @@ impl Workspace {
                 action,
                 super::sidebar::SidebarAction::RenameFavorite(_)
                     | super::sidebar::SidebarAction::RenamePlace(_)
+                    | super::sidebar::SidebarAction::Group(super::sidebar::GroupAction::Rename(_))
             )
             .then_some(action)
         });

@@ -105,6 +105,7 @@ enum Spot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Section {
     Favorites,
+    Group(usize),
     Drives,
     Network,
     Recent,
@@ -351,11 +352,15 @@ pub(crate) struct RecentFile {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum HomeEvent {
+    ShowGroup(usize),
     /// Open the folder in the current tab (drive, network location)
     OpenFolder(PathBuf),
     /// Open the folder in a new tab (middle click or Ctrl+click), in the background unless
     /// `activate` (Ctrl+Shift+click); Home stays then.
-    OpenInNewTab { path: PathBuf, activate: bool },
+    OpenInNewTab {
+        path: PathBuf,
+        activate: bool,
+    },
     /// Go to the file's folder and select it
     Reveal(PathBuf),
     /// Open the Recycle Bin page (listed here only while it is unpinned from the sidebar).
@@ -377,9 +382,15 @@ pub(crate) enum HomeEvent {
     RenameFavorite(PathBuf),
     /// A favorite card dragged over another: the favorite goes to slot `to` of the favorites, as
     /// a tile dragged in the sidebar (Home shows the same favorites).
-    MoveFavorite { path: PathBuf, to: usize },
+    MoveFavorite {
+        path: PathBuf,
+        to: usize,
+    },
     /// Something was typed in Home's search box: the tab searches `scope` for it (#559).
-    Search { scope: Scope, text: String },
+    Search {
+        scope: Scope,
+        text: String,
+    },
     /// The page with every part hidden asks for the setting that shows them (#1551).
     OpenSettings,
 }
@@ -933,6 +944,74 @@ impl HomePage {
             .text_size(theme::fs_15())
             .font_weight(theme::FW_STRONG)
             .child(title)
+    }
+
+    fn group_sections(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let groups = Arc::clone(&SettingsStore::global(cx).read(cx).settings.sidebar_groups);
+        let mut sections = Vec::new();
+        let mut rows = groups.home().peekable();
+        while let Some(root) = rows.next() {
+            let id = root.id;
+            let title = root.name.clone();
+            sections.push(
+                div()
+                    .id(("home-group-heading", id))
+                    .debug_selector(move || format!("home-group {title}"))
+                    .a11y(gpui::Role::Heading, root.name.clone())
+                    .aria_level(2)
+                    .pt(theme::s_24())
+                    .pb(theme::s_8())
+                    .px(theme::s_4())
+                    .text_size(theme::fs_15())
+                    .font_weight(theme::FW_STRONG)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(HomeEvent::ShowGroup(id))))
+                    .child(root.name.clone())
+                    .into_any_element(),
+            );
+            let mut cards = div().flex().flex_wrap().gap(theme::s_12());
+            while let Some(child) = rows.next_if(|row| row.depth == 1) {
+                let key = ("home-group-item", child.id);
+                let (icon, event, detail) = match &child.folder {
+                    Some(path) => (
+                        Icon::Folder,
+                        HomeEvent::OpenFolder(path.clone()),
+                        Some(path.display().to_string()),
+                    ),
+                    None => (
+                        Icon::Workspaces,
+                        HomeEvent::ShowGroup(child.id),
+                        Some(t!("sidebar.group_reveal").into_owned()),
+                    ),
+                };
+                let label = child.name.clone();
+                let card = Self::place_card(
+                    key,
+                    self.card_picked(key),
+                    icon,
+                    CardName::Text(label.clone()),
+                    detail,
+                    None,
+                    event.clone(),
+                    cx,
+                )
+                .debug_selector(move || format!("home-group-item {label}"));
+                cards = cards.child(self.key_spot(
+                    card,
+                    || {
+                        KeySpot::new(
+                            Spot::Card(card_key(key)),
+                            Section::Group(id),
+                            Open::Event(event),
+                            child.folder.clone().map(|path| (MenuOf::Place, path)),
+                        )
+                    },
+                    cx,
+                ));
+            }
+            sections.push(cards.into_any_element());
+        }
+        sections
     }
 
     /// The page while every part is hidden (#1551): one line and the way to the setting, as the
@@ -1877,7 +1956,6 @@ impl Render for HomePage {
             )
         };
         let show_recent = self.show_recent && recent_wanted;
-        self.nothing_shown = !(favorites_shown || drives_shown || network_shown || show_recent);
         let quick: Vec<AnyElement> = if favorites_shown {
             self.favorites
                 .iter()
@@ -1887,6 +1965,9 @@ impl Render for HomePage {
         } else {
             Vec::new()
         };
+        let groups = self.group_sections(cx);
+        self.nothing_shown =
+            groups.is_empty() && !(favorites_shown || drives_shown || network_shown || show_recent);
         // Network hidden in the sidebar (#584) hides the block here too, as for Favorites (#539);
         // the mapped drives then stay in reach among the drives, as the sidebar keeps them under
         // This PC (#387). Collapsed is not hidden.
@@ -2074,6 +2155,7 @@ impl Render for HomePage {
                                 d.child(Self::section(title, HomePart::Favorites, cx))
                                     .child(cards(quick))
                             })
+                            .children(groups)
                             .when(drives_shown, |d| {
                                 d.child(Self::section(t!("home.drives"), HomePart::Drives, cx))
                                     .child(cards(drives))

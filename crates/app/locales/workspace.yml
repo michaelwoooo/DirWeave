@@ -360,6 +360,150 @@ palette.hint_close:
   pl: Zamknij
   uk: Закрити
 # ─── Sidebar：釘選、最愛、右鍵選單
+sidebar.new_group:
+  en: New group
+  zh-TW: 新增群組
+  zh-CN: 新建分组
+  de: Neue Gruppe
+  es: Nuevo grupo
+  pt-BR: Novo grupo
+  ja: 新しいグループ
+  ru: Новая группа
+  fr: Nouveau groupe
+  ko: 새 그룹
+  th: กลุ่มใหม่
+  vi: Nhóm mới
+  it: Nuovo gruppo
+  pl: Nowa grupa
+  uk: Нова група
+sidebar.new_subgroup:
+  en: New subgroup
+  zh-TW: 新增子群組
+  zh-CN: 新建子分组
+  de: Neue Untergruppe
+  es: Nuevo subgrupo
+  pt-BR: Novo subgrupo
+  ja: 新しいサブグループ
+  ru: Новая подгруппа
+  fr: Nouveau sous-groupe
+  ko: 새 하위 그룹
+  th: กลุ่มย่อยใหม่
+  vi: Nhóm con mới
+  it: Nuovo sottogruppo
+  pl: Nowa podgrupa
+  uk: Нова підгрупа
+sidebar.group_pick:
+  en: Add folders…
+  zh-TW: 加入資料夾…
+  zh-CN: 添加文件夹…
+  de: Ordner hinzufügen…
+  es: Añadir carpetas…
+  pt-BR: Adicionar pastas…
+  ja: フォルダーを追加…
+  ru: Добавить папки…
+  fr: Ajouter des dossiers…
+  ko: 폴더 추가…
+  th: เพิ่มโฟลเดอร์…
+  vi: Thêm thư mục…
+  it: Aggiungi cartelle…
+  pl: Dodaj foldery…
+  uk: Додати папки…
+sidebar.group_current:
+  en: Add current folder
+  zh-TW: 加入目前資料夾
+  zh-CN: 添加当前文件夹
+  de: Aktuellen Ordner hinzufügen
+  es: Añadir carpeta actual
+  pt-BR: Adicionar pasta atual
+  ja: 現在のフォルダーを追加
+  ru: Добавить текущую папку
+  fr: Ajouter le dossier actuel
+  ko: 현재 폴더 추가
+  th: เพิ่มโฟลเดอร์ปัจจุบัน
+  vi: Thêm thư mục hiện tại
+  it: Aggiungi cartella corrente
+  pl: Dodaj bieżący folder
+  uk: Додати поточну папку
+sidebar.group_selection:
+  en: Add selected folders
+  zh-TW: 加入選取的資料夾
+  zh-CN: 添加选中的文件夹
+  de: Ausgewählte Ordner hinzufügen
+  es: Añadir carpetas seleccionadas
+  pt-BR: Adicionar pastas selecionadas
+  ja: 選択したフォルダーを追加
+  ru: Добавить выбранные папки
+  fr: Ajouter les dossiers sélectionnés
+  ko: 선택한 폴더 추가
+  th: เพิ่มโฟลเดอร์ที่เลือก
+  vi: Thêm các thư mục đã chọn
+  it: Aggiungi cartelle selezionate
+  pl: Dodaj zaznaczone foldery
+  uk: Додати вибрані папки
+sidebar.group_remove:
+  en: Remove from sidebar
+  zh-TW: 從側邊欄移除
+  zh-CN: 从侧栏移除
+  de: Aus Seitenleiste entfernen
+  es: Quitar de la barra lateral
+  pt-BR: Remover da barra lateral
+  ja: サイドバーから削除
+  ru: Убрать с боковой панели
+  fr: Retirer de la barre latérale
+  ko: 사이드바에서 제거
+  th: นำออกจากแถบด้านข้าง
+  vi: Xóa khỏi thanh bên
+  it: Rimuovi dalla barra laterale
+  pl: Usuń z paska bocznego
+  uk: Прибрати з бічної панелі
+sidebar.group_confirm:
+  en: Remove “%{name}” and its subgroups from the sidebar? Folders on disk will not be deleted.
+  zh-TW: 從側邊欄移除「%{name}」和所有子群組？不會刪除磁碟上的資料夾。
+  zh-CN: 从侧栏移除“%{name}”及其所有子分组？不会删除磁盘上的文件夹。
+  de: „%{name}“ und alle Untergruppen entfernen? Ordner auf dem Datenträger bleiben erhalten.
+  es: ¿Quitar «%{name}» y sus subgrupos? No se eliminarán las carpetas del disco.
+  pt-BR: Remover “%{name}” e seus subgrupos? As pastas no disco não serão excluídas.
+  ja: 「%{name}」とそのサブグループを削除しますか？ディスク上のフォルダーは削除されません。
+  ru: Убрать «%{name}» и все подгруппы? Папки на диске не будут удалены.
+  fr: Retirer « %{name} » et ses sous-groupes ? Les dossiers sur le disque seront conservés.
+  ko: “%{name}” 및 하위 그룹을 제거할까요? 디스크의 폴더는 삭제되지 않습니다.
+  th: นำ “%{name}” และกลุ่มย่อยออกหรือไม่ โฟลเดอร์ในดิสก์จะไม่ถูกลบ
+  vi: Xóa “%{name}” và các nhóm con? Các thư mục trên đĩa sẽ không bị xóa.
+  it: Rimuovere “%{name}” e i sottogruppi? Le cartelle sul disco non verranno eliminate.
+  pl: Usunąć „%{name}” i podgrupy? Foldery na dysku nie zostaną usunięte.
+  uk: Прибрати «%{name}» і всі підгрупи? Папки на диску не буде видалено.
+sidebar.group_not_added:
+  en: No new folders to add to this group.
+  zh-TW: 沒有可加入此群組的新資料夾。
+  zh-CN: 没有可添加到此分组的新文件夹。
+  de: Keine neuen Ordner für diese Gruppe.
+  es: No hay carpetas nuevas para este grupo.
+  pt-BR: Não há novas pastas para este grupo.
+  ja: このグループに追加できる新しいフォルダーはありません。
+  ru: Нет новых папок для этой группы.
+  fr: Aucun nouveau dossier à ajouter à ce groupe.
+  ko: 이 그룹에 추가할 새 폴더가 없습니다.
+  th: ไม่มีโฟลเดอร์ใหม่ที่จะเพิ่มในกลุ่มนี้
+  vi: Không có thư mục mới để thêm vào nhóm này.
+  it: Nessuna nuova cartella per questo gruppo.
+  pl: Brak nowych folderów do dodania do tej grupy.
+  uk: Немає нових папок для цієї групи.
+sidebar.group_reveal:
+  en: Expand in sidebar
+  zh-TW: 在側邊欄展開
+  zh-CN: 在侧栏展开
+  de: In Seitenleiste aufklappen
+  es: Expandir en la barra lateral
+  pt-BR: Expandir na barra lateral
+  ja: サイドバーで展開
+  ru: Развернуть на боковой панели
+  fr: Développer dans la barre latérale
+  ko: 사이드바에서 펼치기
+  th: ขยายในแถบด้านข้าง
+  vi: Mở rộng trong thanh bên
+  it: Espandi nella barra laterale
+  pl: Rozwiń na pasku bocznym
+  uk: Розгорнути на бічній панелі
 sidebar.favorites:
   en: Favorites
   zh-TW: 最愛

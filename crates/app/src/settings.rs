@@ -18,6 +18,7 @@ use crate::explorer::groups::Grouping;
 use crate::explorer::{IconSize, ViewMode};
 
 pub(crate) mod catalog;
+pub(crate) mod groups;
 mod profiles;
 mod read;
 
@@ -1002,6 +1003,8 @@ pub(crate) struct Settings {
     pub(crate) layout_profiles: LayoutProfiles,
     #[serde(skip_serializing_if = "catalog::Catalog::is_default")]
     pub(crate) catalog: Arc<catalog::Catalog>,
+    #[serde(skip_serializing_if = "groups::Groups::is_empty")]
+    pub(crate) sidebar_groups: Arc<groups::Groups>,
     pub(crate) xy_style: Arc<crate::xy_style::Style>,
     pub(crate) classic_chrome: bool,
     pub(crate) classic_menu: bool,
@@ -1409,6 +1412,7 @@ impl Default for Settings {
             recent: Vec::new(),
             layout_profiles: LayoutProfiles::default(),
             catalog: Arc::default(),
+            sidebar_groups: Arc::default(),
             xy_style: Arc::default(),
             classic_chrome: false,
             classic_menu: true,
@@ -2042,6 +2046,7 @@ impl Settings {
     /// already (of an item long gone), one stays.
     pub(crate) fn follow_renames(&mut self, renames: &crate::workspace::Renames) {
         use crate::place_names::key;
+        Arc::make_mut(&mut self.sidebar_groups).follow_renames(renames);
         let mut names = Vec::new();
         let mut moved = false;
         let tiles = self.favorites.iter_mut().flatten();
@@ -2681,7 +2686,8 @@ impl Settings {
     /// nothing opens it any more: what would opens the user folder instead.
     pub(crate) fn home_on(&self) -> bool {
         !self.hidden_sections.contains(&SidebarSection::Home)
-            && HomePart::ALL.iter().any(|&part| self.home_shows(part))
+            && (!self.sidebar_groups.is_empty()
+                || HomePart::ALL.iter().any(|&part| self.home_shows(part)))
     }
 
     /// Whether the user took `part` off Home themselves: its own choice, not the sidebar's.
@@ -3456,6 +3462,12 @@ mod tests {
             s.set_home_shows(part, false);
         }
         assert!(!s.home_on() && s.is_hidden(SidebarSection::Home));
+        let root = Arc::make_mut(&mut s.sidebar_groups)
+            .new_group(None, "Work")
+            .unwrap();
+        assert!(s.home_on(), "custom groups can be the only part of Home");
+        Arc::make_mut(&mut s.sidebar_groups).remove(root);
+        assert!(!s.home_on());
         s.set_hidden(SidebarSection::Home, false);
         assert!(HomePart::ALL.iter().all(|&part| s.home_shows(part)));
 

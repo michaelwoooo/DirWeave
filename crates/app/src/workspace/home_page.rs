@@ -412,6 +412,10 @@ impl Workspace {
                 self.open_sidebar_menu(*position, items, cx);
                 return;
             }
+            HomeEvent::ShowGroup(id) => {
+                self.show_group(*id, window, cx);
+                return;
+            }
             HomeEvent::RenameFavorite(path) => {
                 let action = super::sidebar::SidebarAction::RenameFavorite(path.clone());
                 self.run_sidebar_action(action, window, cx);
@@ -466,6 +470,7 @@ impl Workspace {
             HomeEvent::OpenInNewTab { .. }
             | HomeEvent::Menu { .. }
             | HomeEvent::PartMenu { .. }
+            | HomeEvent::ShowGroup(_)
             | HomeEvent::RenameFavorite(_)
             | HomeEvent::MoveFavorite { .. }
             | HomeEvent::OpenSettings
@@ -517,6 +522,7 @@ impl Workspace {
             | HomeEvent::OpenInNewTab { .. }
             | HomeEvent::Menu { .. }
             | HomeEvent::PartMenu { .. }
+            | HomeEvent::ShowGroup(_)
             | HomeEvent::RenameFavorite(_)
             | HomeEvent::MoveFavorite { .. }
             | HomeEvent::OpenSettings

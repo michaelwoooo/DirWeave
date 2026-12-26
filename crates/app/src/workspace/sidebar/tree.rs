@@ -35,7 +35,7 @@ mod guides;
 mod mini;
 
 /// One tree indent level.
-fn tree_indent() -> gpui::Pixels {
+pub(super) fn tree_indent() -> gpui::Pixels {
     crate::theme::scaled_px(if theme::classic() { 11. } else { 16. })
 }
 /// Drive usage bar: a hairline under the label, inside the row (a drive's row is a little taller,
@@ -929,7 +929,7 @@ impl Sidebar {
     }
 
     /// Expand chevron: right when collapsed, down when expanded. `cue`: just toggled, so it turns.
-    fn chevron_glyph(expanded: bool, cue: Option<u64>) -> AnyElement {
+    pub(super) fn chevron_glyph(expanded: bool, cue: Option<u64>) -> AnyElement {
         let turn = move |t: f32| {
             gpui::Transformation::rotate(gpui::percentage(if expanded {
                 0.25 * t

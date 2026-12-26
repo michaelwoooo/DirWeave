@@ -321,6 +321,7 @@ impl Workspace {
             t!("sidebar.follow_folder"),
             SidebarAction::ToggleFollow(follow),
         ));
+        items.push(super::GroupAction::New(None).row());
         items
     }
 

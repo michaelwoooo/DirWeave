@@ -47,6 +47,7 @@ use gpui::px;
 
 mod actions;
 mod favorites;
+mod groups;
 mod layout;
 mod menu;
 mod pin_drag;
@@ -57,6 +58,7 @@ mod tiles;
 mod tree;
 
 pub(super) use favorites::home_favorites;
+pub(super) use groups::GroupAction;
 pub(super) use layout::{SectionRuns, TABS_GIVE_WAY, scrolling};
 pub(super) use menu::{MenuFor, SidebarMenu, file_menu};
 pub(super) use sections::{section_hidden, section_menu};
@@ -67,6 +69,7 @@ pub(super) use tree::place_default_name;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum SidebarAction {
+    Group(GroupAction),
     OpenInNewTab(PathBuf),
     /// A folder in a window of its own (#940).
     OpenInNewWindow(PathBuf),
@@ -494,6 +497,8 @@ pub(crate) struct Sidebar {
     pub(super) place_rename: Option<super::place_rename::PlaceRename>,
     /// The favorite being renamed in place (#259).
     pub(super) favorite_rename: Option<FavoriteRename>,
+    group_edit: Option<groups::Edit>,
+    reveal_group: std::cell::Cell<Option<usize>>,
     /// The pinned tab being renamed in place.
     pub(super) tab_rename: Option<super::tab_rename::TabRename>,
     /// Folders the tree expanded by itself to show the current folder (#241). They collapse again
@@ -588,6 +593,8 @@ impl Sidebar {
             rail_below_scroll: ScrollHandle::new(),
             place_rename: None,
             favorite_rename: None,
+            group_edit: None,
+            reveal_group: std::cell::Cell::new(None),
             tab_rename: None,
             tree_auto: HashSet::new(),
             followed: None,
