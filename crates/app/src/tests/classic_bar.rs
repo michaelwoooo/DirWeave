@@ -432,6 +432,37 @@ fn keyboard_menu_runs_a_list_command_and_rows_follow_layout_settings(cx: &mut Te
 }
 
 #[gpui::test]
+fn classic_task_manager_is_a_windows_tool_and_a_customizable_command(cx: &mut TestAppContext) {
+    let (_ws, cx) = open(cx);
+    let command = crate::commands::find("open_task_manager");
+    assert_eq!(command.is_some(), cfg!(windows));
+    let button = "classic-tool-open_task_manager";
+    assert_eq!(cx.debug_bounds(button).is_some(), cfg!(windows));
+    click_drawn(cx, "classic-tool-Drop(Tools)");
+    assert_eq!(
+        cx.debug_bounds(r#"classic-command-Command("open_task_manager")"#)
+            .is_some(),
+        cfg!(windows)
+    );
+    cx.simulate_keystrokes("escape");
+    cx.run_until_parked();
+    if let Some(command) = command {
+        // Check the workspace listener without opening a native window in the test.
+        assert!(command.default_keys().is_empty());
+        assert!(cx.update(|window, cx| window.is_action_available(&*command.action(), cx)));
+        change(cx, |s| s.pane_bar_hidden.push("task_manager".into()));
+        assert!(cx.debug_bounds(button).is_none());
+        click_drawn(cx, "classic-tool-edit_layout");
+        // Layout handles use the preceding frame's control bounds.
+        cx.update(|window, _| window.refresh());
+        click_drawn(cx, "layout-piece-task_manager");
+        click_drawn(cx, "layout-done");
+        assert!(cx.debug_bounds(button).is_some());
+    }
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[gpui::test]
 fn classic_plugins_follow_tools_and_search_requires_a_live_provider(cx: &mut TestAppContext) {
     let (_ws, cx) = open(cx);
     screen::connect(cx);

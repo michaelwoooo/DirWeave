@@ -2129,6 +2129,10 @@ cmd.open_terminal:
   it: Apri nel Terminale
   pl: Otwórz w terminalu
   uk: Відкрити в терміналі
+cmd.open_task_manager:
+  en: Task Manager
+  zh-TW: 工作管理員
+  zh-CN: 任务管理器
 cmd.new_window:
   en: New window
   zh-TW: 新增視窗

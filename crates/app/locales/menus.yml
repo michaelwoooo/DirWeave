@@ -279,6 +279,38 @@ menu.import_settings:
   it: Importa come impostazioni di Arke
   pl: Importuj jako ustawienia Arke
   uk: Імпортувати як налаштування Arke
+menu.holding_processes:
+  en: Show processes using this item
+  zh-TW: 查看占用處理程序
+  zh-CN: 查看占用进程
+  de: Prozesse anzeigen, die dieses Element verwenden
+  es: Mostrar procesos que usan este elemento
+  pt-BR: Mostrar processos que usam este item
+  ja: この項目を使用中のプロセスを表示
+  ru: Показать процессы, использующие этот объект
+  fr: Afficher les processus utilisant cet élément
+  ko: 이 항목을 사용 중인 프로세스 보기
+  th: แสดงกระบวนการที่ใช้รายการนี้
+  vi: Xem các tiến trình đang dùng mục này
+  it: Mostra i processi che usano questo elemento
+  pl: Pokaż procesy używające tego elementu
+  uk: Показати процеси, які використовують цей об’єкт
+menu.related_processes:
+  en: Show related processes
+  zh-TW: 查看相關處理程序
+  zh-CN: 查看关联进程
+  de: Zugehörige Prozesse anzeigen
+  es: Mostrar procesos relacionados
+  pt-BR: Mostrar processos relacionados
+  ja: 関連するプロセスを表示
+  ru: Показать связанные процессы
+  fr: Afficher les processus associés
+  ko: 관련 프로세스 보기
+  th: แสดงกระบวนการที่เกี่ยวข้อง
+  vi: Xem các tiến trình liên quan
+  it: Mostra i processi correlati
+  pl: Pokaż powiązane procesy
+  uk: Показати пов’язані процеси
 openwith.title:
   en: Open with
   zh-TW: 「以…開啟」的程式

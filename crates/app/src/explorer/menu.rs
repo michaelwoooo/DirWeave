@@ -298,6 +298,10 @@ pub(crate) enum MenuCommand {
     FreeUpSpace,
     /// Put the targets on the shelf.
     AddToShelf,
+    #[cfg(windows)]
+    HoldingProcesses,
+    #[cfg(windows)]
+    RelatedProcesses,
     /// Split view, from the pane row's "⋯": synchronized browsing on or off.
     ToggleSync,
     /// Split view, from the pane row's "⋯": compare the two folders, or stop.
@@ -379,6 +383,10 @@ pub(crate) const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::ToggleSearchNetwork | C::SearchInFolder => Icon::Search,
         C::FreeUpSpace => Icon::Cloud,
         C::AddToShelf => Icon::Shelf,
+        #[cfg(windows)]
+        C::HoldingProcesses => Icon::Lock,
+        #[cfg(windows)]
+        C::RelatedProcesses => Icon::Window,
         C::ToggleSync => Icon::Link,
         C::ToggleCompare => Icon::Compare,
         _ => return None,

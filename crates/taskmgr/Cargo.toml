@@ -1,0 +1,15 @@
+[package]
+name = "arke-taskmgr"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+serde.workspace = true
+serde_json.workspace = true
+argus-core = { git = "https://github.com/Ray-lea/Argus.git", rev = "44461ebd2980238940e4406cdfa9691e69db6ed2" }
+
+[lints]
+workspace = true

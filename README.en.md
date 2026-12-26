@@ -45,6 +45,15 @@ The two editions store settings separately. Windows File Explorer remains the de
 - **Paper folders:** Click + to name a collection. Drag in items or press `Ctrl+Shift+A` to add the selection. Copy, move or ZIP them together. Removing references leaves originals alone; moving files changes their location. For ZIP, separate items with the same name and choose a local destination outside the source folders.
 - **Catalog:** Group shortcuts to folders, files, applications and searches below the sidebar. Click … to rename or reorder. Catalog entries and paper folders stay local and are not part of settings backups.
 
+## Built-in Task Manager (Windows, source builds)
+
+Open **Tools → Task Manager** in Classic or search the command palette. The native DirWeave window uses [Argus Core 0.9.2](https://github.com/Ray-lea/Argus/tree/v0.9.2/crates/argus-core) without replacing Windows Task Manager, installing a service or elevating automatically. Upstream supports Windows 10 22H2 and newer.
+
+- Right-click one local file or folder to find processes using it, or an EXE to match running instances by full path. Protected processes and timeouts can limit results. Press `F5` to retry.
+- Search with `Ctrl+F`, sort by column, or switch to the process tree. Double-click for command line and file signature. Right-click to inspect handles or open files, or reveal the program in either pane. Where per-process disk counters are unavailable, **I/O** includes network and device traffic.
+- Performance shows the last 60 samples as charts or a table. Right-click the status bar to opt into system counters. Click the readings to open Task Manager.
+- Ending a process or tree, toggling startup entries and controlling services require confirmation. Save work first. Only process instances in the confirmed snapshot are targeted.
+
 ## Plugins and dual-pane comparison
 
 Both Windows releases include **WinMerge 2.16.60.2**. No additional installation or download is required. To change tools, open Plugins → Plugin Manager, select a tool, click **Set default**, then Apply. The built-in **DirWeave Text** compares two UTF-8 files in read-only mode and highlights added, removed and changed lines. For folder comparison, choose a ready **WinMerge** or **Beyond Compare** integration.

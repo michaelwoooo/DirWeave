@@ -430,16 +430,28 @@ fn moving_rows() -> [MenuEntry; 5] {
 
 /// The rows every menu of items ends with: the shelf, the paths, File Explorer, Properties, "More
 /// options" and the icon row.
-fn closing_rows(rows: &mut Vec<MenuEntry>, new_folder: bool, rename: bool) {
+fn closing_rows(rows: &mut Vec<MenuEntry>, kind: MenuKind) {
     use MenuCommand as C;
+    let new_folder = kind == MenuKind::Folder;
+    let rename = kind != MenuKind::Search;
+    rows.push(item(
+        lab("shelf", t!("menu.add_to_shelf")),
+        KEYED,
+        C::AddToShelf,
+    ));
     rows.extend([
-        item(lab("shelf", t!("menu.add_to_shelf")), KEYED, C::AddToShelf),
         item(lab("copy_path", t!("menu.copy_path")), None, C::CopyPath),
         item(
             lab("copy_rel", t!("menu.copy_relative_path")),
             None,
             C::CopyRelativePath,
         ),
+    ]);
+    #[cfg(windows)]
+    if kind != MenuKind::Several {
+        super::build::add_process_items(rows, !new_folder);
+    }
+    rows.extend([
         item(
             lab("reveal", super::reveal_in_file_manager_label()),
             None,
@@ -517,7 +529,14 @@ fn file(search: bool) -> Vec<MenuEntry> {
     }
     rows.push(open_with_submenu(&[]));
     rows.push(item(file_pin_label(false), None, C::TogglePin));
-    closing_rows(&mut rows, false, !search);
+    closing_rows(
+        &mut rows,
+        if search {
+            MenuKind::Search
+        } else {
+            MenuKind::File
+        },
+    );
     rows
 }
 
@@ -565,7 +584,7 @@ fn folder() -> Vec<MenuEntry> {
             C::GoToLinkTarget,
         ),
     ]);
-    closing_rows(&mut rows, true, true);
+    closing_rows(&mut rows, MenuKind::Folder);
     rows
 }
 
@@ -602,7 +621,7 @@ fn several() -> Vec<MenuEntry> {
             C::OpenInNewWindow,
         ),
     ]);
-    closing_rows(&mut rows, false, true);
+    closing_rows(&mut rows, MenuKind::Several);
     rows
 }
 

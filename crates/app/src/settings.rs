@@ -1236,6 +1236,8 @@ pub(crate) struct Settings {
     /// The item count and the selection's summary in a thin status row under the list (#528).
     /// On by default; files from before it load with it on.
     pub(crate) status_chip: bool,
+    /// Opt in to system-wide performance counters on the Windows status bar.
+    pub(crate) status_system: bool,
     /// Group the folders that have no grouping of their own (the default grouping, #1748,
     /// #1749). Kept as the switch it was, so an older version reads it: on groups by the sort
     /// column there, whatever [`group_by`](Self::group_by) says. Off: no groups.
@@ -1567,6 +1569,7 @@ impl Default for Settings {
             open_with_extra: Vec::new(),
             show_checkboxes: false,
             status_chip: true,
+            status_system: false,
             group_rows: false,
             group_by: None,
             group_folders_own: false,
@@ -4038,6 +4041,19 @@ mod tests {
         };
         let back: Settings = serde_json::from_str(&serde_json::to_string(&off).unwrap()).unwrap();
         assert!(!back.status_chip);
+    }
+
+    #[test]
+    fn status_system_counters_are_opt_in() {
+        let mut settings: Settings = serde_json::from_str(r#"{"status_chip":true}"#).unwrap();
+        assert!(!settings.status_system);
+        settings.status_system = true;
+        let saved = serde_json::to_string(&settings).unwrap();
+        assert!(
+            serde_json::from_str::<Settings>(&saved)
+                .unwrap()
+                .status_system
+        );
     }
 
     #[test]

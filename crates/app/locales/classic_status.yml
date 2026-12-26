@@ -17,3 +17,55 @@ classic_status.drive:
   it: "%{drive}  %{used} usati (%{percent}%) · %{free} liberi"
   pl: "%{drive}  Zajęte: %{used} (%{percent}%) · Wolne: %{free}"
   uk: "%{drive}  Зайнято %{used} (%{percent} %) · Вільно %{free}"
+
+status.system_toggle:
+  en: Show system performance
+  zh-TW: 顯示系統效能
+  zh-CN: 显示系统性能
+  de: Systemleistung anzeigen
+  es: Mostrar rendimiento del sistema
+  pt-BR: Mostrar desempenho do sistema
+  ja: システムのパフォーマンスを表示
+  ru: Показывать производительность системы
+  fr: Afficher les performances du système
+  ko: 시스템 성능 표시
+  th: แสดงประสิทธิภาพของระบบ
+  vi: Hiển thị hiệu suất hệ thống
+  it: Mostra prestazioni del sistema
+  pl: Pokaż wydajność systemu
+  uk: Показувати продуктивність системи
+
+status.open_task_manager:
+  en: Open Task Manager
+  zh-TW: 開啟工作管理員
+  zh-CN: 打开任务管理器
+  de: Task-Manager öffnen
+  es: Abrir el Administrador de tareas
+  pt-BR: Abrir o Gerenciador de Tarefas
+  ja: タスク マネージャーを開く
+  ru: Открыть диспетчер задач
+  fr: Ouvrir le Gestionnaire des tâches
+  ko: 작업 관리자 열기
+  th: เปิดตัวจัดการงาน
+  vi: Mở Trình quản lý tác vụ
+  it: Apri Gestione attività
+  pl: Otwórz Menedżera zadań
+  uk: Відкрити диспетчер завдань
+
+# Disk read/write, network download/upload. Each rate includes its own unit.
+status.system_values:
+  en: "CPU %{cpu}%   RAM %{ram}%   Disk R %{read} W %{write}   Net ↓%{down} ↑%{up}"
+  zh-TW: "CPU %{cpu}%   記憶體 %{ram}%   磁碟 讀 %{read} 寫 %{write}   網路 ↓%{down} ↑%{up}"
+  zh-CN: "CPU %{cpu}%   内存 %{ram}%   磁盘 读 %{read} 写 %{write}   网络 ↓%{down} ↑%{up}"
+  de: "CPU %{cpu}%   RAM %{ram}%   Disk L %{read} S %{write}   Netz ↓%{down} ↑%{up}"
+  es: "CPU %{cpu}%   RAM %{ram}%   Disco L %{read} E %{write}   Red ↓%{down} ↑%{up}"
+  pt-BR: "CPU %{cpu}%   RAM %{ram}%   Disco L %{read} G %{write}   Rede ↓%{down} ↑%{up}"
+  ja: "CPU %{cpu}%   メモリ %{ram}%   ディスク 読 %{read} 書 %{write}   通信 ↓%{down} ↑%{up}"
+  ru: "ЦП %{cpu}%   ОЗУ %{ram}%   Диск Ч %{read} З %{write}   Сеть ↓%{down} ↑%{up}"
+  fr: "CPU %{cpu}%   RAM %{ram}%   Disque L %{read} É %{write}   Réseau ↓%{down} ↑%{up}"
+  ko: "CPU %{cpu}%   메모리 %{ram}%   디스크 읽기 %{read} 쓰기 %{write}   네트워크 ↓%{down} ↑%{up}"
+  th: "CPU %{cpu}%   RAM %{ram}%   ดิสก์ อ่าน %{read} เขียน %{write}   เครือข่าย ↓%{down} ↑%{up}"
+  vi: "CPU %{cpu}%   RAM %{ram}%   Đĩa đọc %{read} ghi %{write}   Mạng ↓%{down} ↑%{up}"
+  it: "CPU %{cpu}%   RAM %{ram}%   Disco L %{read} S %{write}   Rete ↓%{down} ↑%{up}"
+  pl: "CPU %{cpu}%   RAM %{ram}%   Dysk O %{read} Z %{write}   Sieć ↓%{down} ↑%{up}"
+  uk: "ЦП %{cpu}%   ОЗП %{ram}%   Диск Ч %{read} З %{write}   Мережа ↓%{down} ↑%{up}"

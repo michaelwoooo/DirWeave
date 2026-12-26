@@ -47,6 +47,9 @@ pub(super) enum LayoutAction {
     Reset(Area),
     /// A button of the navigation group goes there.
     NavTo(Item, NavPlace),
+    /// Status bar only: whether its system counters are currently shown.
+    #[cfg(windows)]
+    StatusSystem(bool),
     /// "Edit layout…".
     Edit,
 }
@@ -60,6 +63,8 @@ impl LayoutAction {
             Self::Reset(_) => Icon::Undo,
             Self::NavTo(_, NavPlace::SidebarTop) => Icon::Sidebar,
             Self::NavTo(..) => Icon::ArrowRight,
+            #[cfg(windows)]
+            Self::StatusSystem(on) => return if *on { Some(Icon::Check) } else { None },
             Self::Edit => Icon::Rename,
             Self::DefaultFolders => Icon::Plus,
             Self::Move { .. } | Self::Show(_) | Self::ShowPlace(_) | Self::Hidden(_) => {
@@ -74,6 +79,8 @@ impl LayoutAction {
             Self::Move { .. } | Self::Hide(_) | Self::DefaultFolders => 0,
             Self::NavTo(..) => 1,
             Self::Hidden(_) | Self::Reset(_) => 2,
+            #[cfg(windows)]
+            Self::StatusSystem(_) => 5,
             Self::Edit => 3,
             Self::Show(_) | Self::ShowPlace(_) => 4,
         }
@@ -294,6 +301,12 @@ impl Workspace {
             LayoutAction::NavTo(item, place) => {
                 SettingsStore::global(cx).update(cx, |s, cx| {
                     s.update(|st| _ = layout::move_nav(st, item, place, None), cx);
+                });
+            }
+            #[cfg(windows)]
+            LayoutAction::StatusSystem(on) => {
+                SettingsStore::global(cx).update(cx, |s, cx| {
+                    s.update(|st| st.status_system = !on, cx);
                 });
             }
             LayoutAction::Edit => self.edit_layout(&EditLayout, window, cx),

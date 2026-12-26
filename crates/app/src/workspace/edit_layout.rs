@@ -89,6 +89,8 @@ pub(in crate::workspace) const fn item_icon(item: Item) -> Icon {
         Item::Compare => Icon::Compare,
         Item::Preview => Icon::Preview,
         Item::Split => Icon::Split,
+        #[cfg(windows)]
+        Item::TaskManager => Icon::KfDesktop,
         Item::Home => Icon::KfHome,
         Item::Favorites => Icon::Pin,
         Item::Shelf => Icon::Shelf,
@@ -388,7 +390,7 @@ fn drawn_among(item: Item, s: &Settings, preview: Preview) -> Vec<Item> {
         };
     }
     let vertical = s.tab_layout == TabLayout::Vertical;
-    layout::order(region, s)
+    layout::order_for(region, s, preview.classic_bar)
         .into_iter()
         .filter(|i| preview.scene.shows(*i) && (*i != Item::Tabs || vertical))
         .collect()
@@ -405,7 +407,7 @@ impl Arrangement {
             sections.push(item);
         }
         let bar = |region| {
-            layout::order(region, s)
+            layout::order_for(region, s, preview.classic_bar)
                 .into_iter()
                 .filter(|i| preview.scene.shows(*i))
                 .collect()

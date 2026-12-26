@@ -298,6 +298,14 @@ impl Workspace {
             ExplorerEvent::ImportSettings(path) => {
                 self.import_settings_from_menu(path.clone(), window, cx);
             }
+            #[cfg(windows)]
+            ExplorerEvent::HoldingProcesses(path) => {
+                self.open_task_manager(Some(path.clone()), window, cx);
+            }
+            #[cfg(windows)]
+            ExplorerEvent::RelatedProcesses(path) => {
+                self.open_related_processes(path.clone(), window, cx);
+            }
             ExplorerEvent::FocusOtherPane => {
                 if let Some(peer) = self.classic_peer(tab_ix) {
                     self.activate(peer, window, cx);

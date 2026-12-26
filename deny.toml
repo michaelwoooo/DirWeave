@@ -30,6 +30,10 @@ allow = [
 ]
 private = { ignore = true }
 
+[[licenses.exceptions]]
+name = "argus-core"
+allow = ["AGPL-3.0-or-later"]
+
 [advisories]
 version = 2
 unmaintained = "workspace"
@@ -43,3 +47,4 @@ allow-wildcard-paths = true
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+allow-git = ["https://github.com/Ray-lea/Argus.git"]

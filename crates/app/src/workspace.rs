@@ -68,6 +68,8 @@ mod tabghost;
 mod tabmove;
 mod tabs;
 mod tabstrip;
+#[cfg(windows)]
+mod taskmgr;
 mod title_bar;
 mod tooltips;
 // The uninstaller is Windows-only (`crate::uninstall`).

@@ -205,6 +205,7 @@ impl Explorer {
             return None;
         }
         let (info, selection) = texts.unwrap_or_default();
+        let system = crate::workspace::Workspace::system_status_enabled(cx);
         Some(
             div()
                 .id("status-row")
@@ -224,17 +225,25 @@ impl Explorer {
                 .when(!info.is_empty(), |d| d.child(self.status_count(info, cx)))
                 .children(selection.map(|selection| {
                     div()
-                        .flex_none()
+                        .when(!system, |d| d.flex_none())
+                        .when(system, |d| d.min_w_0().overflow_hidden())
                         .flex()
                         .items_center()
                         .gap(theme::s_8())
                         .child(
                             div()
+                                .id("status-row-selection")
                                 .debug_selector(|| "status-row-selection".to_owned())
+                                .when(system, |d| {
+                                    d.min_w_0()
+                                        .truncate()
+                                        .tooltip(crate::workspace::tooltip(selection.clone()))
+                                })
                                 .child(selection),
                         )
                         .children(self.status_calculate(cx))
                 }))
+                .map(|row| crate::workspace::Workspace::with_system_status(row, cx))
                 .into_any_element(),
         )
     }

@@ -291,6 +291,16 @@ impl Explorer {
                 }
             }
             C::AddToShelf => self.add_paths_to_shelf(targets.clone(), cx),
+            #[cfg(windows)]
+            C::HoldingProcesses | C::RelatedProcesses => {
+                if let Some((path, executable)) = super::build::process_target(&targets) {
+                    if command == C::HoldingProcesses {
+                        cx.emit(ExplorerEvent::HoldingProcesses(path.to_path_buf()));
+                    } else if executable {
+                        cx.emit(ExplorerEvent::RelatedProcesses(path.to_path_buf()));
+                    }
+                }
+            }
             C::OpenFileLocation => {
                 if let Some((path, false)) = targets.first().cloned() {
                     let shell = Arc::clone(&self.services.shell);

@@ -115,6 +115,12 @@ impl Render for Workspace {
         // nothing of it is built otherwise.
         let editor = self.render_layout_editor(window, cx);
         let root = div().id("workspace").key_context("Workspace");
+        #[cfg(windows)]
+        let root = root.on_action(cx.listener(
+            |this, _: &crate::commands::OpenTaskManager, window, cx| {
+                this.open_task_manager(None, window, cx);
+            },
+        ));
         // Where no place under the pointer takes a drop, the drag card and the cursor of a drag
         // from another program say so.
         crate::explorer::report_nothing(root, crate::explorer::drop_policy::Target::Nothing)

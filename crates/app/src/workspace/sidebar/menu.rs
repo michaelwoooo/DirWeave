@@ -338,6 +338,10 @@ const fn menu_group(action: &SidebarAction) -> u8 {
 
 /// Whether a row shows a check: a setting the row turns off, which is on.
 pub(super) const fn menu_checked(action: &SidebarAction) -> bool {
+    #[cfg(windows)]
+    if let SidebarAction::Layout(super::super::arrange::LayoutAction::StatusSystem(on)) = action {
+        return *on;
+    }
     matches!(
         action,
         SidebarAction::ToggleFollow(true) | SidebarAction::FavoritesAsList(true)

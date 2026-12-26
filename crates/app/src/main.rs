@@ -5,5 +5,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() -> std::process::ExitCode {
+    #[cfg(windows)]
+    if let Some(exit) = arke_taskmgr::scan_helper() {
+        return exit;
+    }
     arke_app::run()
 }

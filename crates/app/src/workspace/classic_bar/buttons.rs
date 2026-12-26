@@ -175,7 +175,15 @@ impl Menu {
                 );
             }
             Self::Tools => {
-                group(&mut rows, [Cmd("command_palette"), Cmd("open_terminal")]);
+                group(
+                    &mut rows,
+                    [
+                        Cmd("command_palette"),
+                        Cmd("open_terminal"),
+                        #[cfg(windows)]
+                        Cmd("open_task_manager"),
+                    ],
+                );
                 group(
                     &mut rows,
                     [
@@ -261,6 +269,8 @@ pub(super) fn toolbar(
                 Item::Compare if split => &[Cmd("plugin_compare")],
                 Item::Preview => &[Preview],
                 Item::Split => &[Split],
+                #[cfg(windows)]
+                Item::TaskManager => &[Cmd("open_task_manager")],
                 _ => &[],
             };
             for &action in actions {
@@ -378,6 +388,8 @@ impl Action {
             Cmd("refresh") => Icon::Refresh,
             Cmd("new_tab") => Icon::TabNew,
             Cmd("open_terminal") => Icon::Terminal,
+            #[cfg(windows)]
+            Cmd("open_task_manager") => edit_layout::item_icon(Item::TaskManager),
             Cmd("new_folder") => Icon::FolderPlus,
             Cmd("copy" | "copy_to_peer") => Icon::Copy,
             Cmd("cut" | "move_to_peer") => Icon::Cut,
@@ -424,6 +436,7 @@ impl Action {
                         | "toggle_sidebar"
                         | "go_back"
                         | "command_palette"
+                        | "open_task_manager"
                         | "edit_layout"
                         | "open_settings"
                         | "open_plugins"

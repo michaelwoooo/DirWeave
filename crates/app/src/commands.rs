@@ -20,6 +20,9 @@ use rust_i18n::t;
 
 use crate::settings::SettingsStore;
 
+#[cfg(windows)]
+gpui::actions!(workspace, [OpenTaskManager]);
+
 /// Where each kind of command is bound.
 const WORKSPACE: &[&str] = &["Workspace"];
 const EXPLORER: &[&str] = &["Explorer"];
@@ -141,6 +144,8 @@ pub(crate) static COMMANDS: &[Command] = &[
         [],
         crate::workspace::OpenTerminal
     ),
+    #[cfg(windows)]
+    command!("open_task_manager", WORKSPACE, [], OpenTaskManager),
     command!(
         "new_window",
         WORKSPACE,

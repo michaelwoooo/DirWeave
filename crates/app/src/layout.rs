@@ -100,6 +100,9 @@ pub(crate) enum Item {
     Compare,
     Preview,
     Split,
+    /// A window tool on the Classic toolbar, not on individual pane bars.
+    #[cfg(windows)]
+    TaskManager,
     Home,
     /// The favorites: their tiles and their list.
     Favorites,
@@ -136,6 +139,8 @@ impl Region {
                 Item::Compare,
                 Item::Preview,
                 Item::Split,
+                #[cfg(windows)]
+                Item::TaskManager,
             ],
             Self::Sidebar => &[
                 Item::Home,
@@ -146,6 +151,15 @@ impl Region {
                 Item::Network,
                 Item::Tabs,
             ],
+        }
+    }
+
+    /// Only the Classic window toolbar includes the trailing window tool.
+    fn items_for(self, classic_bar: bool) -> &'static [Item] {
+        match (classic_bar, self.items()) {
+            #[cfg(windows)]
+            (false, [pane @ .., Item::TaskManager]) => pane,
+            (_, items) => items,
         }
     }
 
@@ -167,11 +181,11 @@ impl Area {
 
     /// The items that can be hidden in it, in their built-in order (the sidebar's button after
     /// the navigation group's).
-    fn hideable(self) -> impl Iterator<Item = Item> {
+    fn hideable(self, classic_bar: bool) -> impl Iterator<Item = Item> {
         let toggle = (self == Self::Nav).then_some(Item::SidebarToggle);
         self.regions()
             .iter()
-            .flat_map(|r| r.items().iter().copied())
+            .flat_map(move |r| r.items_for(classic_bar).iter().copied())
             .chain(toggle)
             .filter(|item| item.hideable())
     }
@@ -197,7 +211,7 @@ impl Area {
 
 impl Item {
     /// Every item.
-    pub(crate) const ALL: [Self; 26] = [
+    pub(crate) const ALL: [Self; 26 + cfg!(windows) as usize] = [
         Self::Back,
         Self::Forward,
         Self::Refresh,
@@ -217,6 +231,8 @@ impl Item {
         Self::Compare,
         Self::Preview,
         Self::Split,
+        #[cfg(windows)]
+        Self::TaskManager,
         Self::Home,
         Self::Favorites,
         Self::RecycleBin,
@@ -248,6 +264,8 @@ impl Item {
             Self::Compare => "compare",
             Self::Preview => "preview",
             Self::Split => "split",
+            #[cfg(windows)]
+            Self::TaskManager => "task_manager",
             Self::Home => "home",
             Self::Favorites => "favorites",
             Self::RecycleBin => "recycle_bin",
@@ -275,6 +293,8 @@ impl Item {
             Self::Sort | Self::View | Self::Sync | Self::Compare | Self::Preview | Self::Split => {
                 Region::PaneTools
             }
+            #[cfg(windows)]
+            Self::TaskManager => Region::PaneTools,
             Self::Home
             | Self::Favorites
             | Self::RecycleBin
@@ -322,6 +342,8 @@ impl Item {
             Self::Compare => t!("compare.compare_tip"),
             Self::Preview => t!("layout.preview"),
             Self::Split => t!("layout.split"),
+            #[cfg(windows)]
+            Self::TaskManager => t!("cmd.open_task_manager"),
             Self::Home => t!("home.title"),
             Self::Favorites => t!("sidebar.favorites"),
             Self::RecycleBin => t!("recycle.title"),
@@ -425,25 +447,31 @@ thread_local! {
     static ORDERS: RefCell<Vec<KnownOrder>> = const { RefCell::new(Vec::new()) };
 }
 
-/// A region, its stored order and the items it works out to.
-type KnownOrder = (Region, Vec<String>, Vec<Item>);
+/// The built-in items (distinct for Classic and pane tools), stored order and resolved order.
+type KnownOrder = (&'static [Item], Vec<String>, Vec<Item>);
 
 /// The items of `region` in the order arranged.
 pub(crate) fn order(region: Region, s: &Settings) -> Vec<Item> {
+    order_for(region, s, s.classic())
+}
+
+/// A Classic profile can still draw a native pane bar, e.g. with tabs in the title bar.
+pub(crate) fn order_for(region: Region, s: &Settings, classic_bar: bool) -> Vec<Item> {
+    let builtin = region.items_for(classic_bar);
     let stored = stored(region, s);
     if stored.is_empty() {
-        return region.items().to_vec();
+        return builtin.to_vec();
     }
     ORDERS.with_borrow_mut(|cache| {
         if let Some((_, _, items)) = cache
             .iter()
-            .find(|(r, seen, _)| *r == region && seen.as_slice() == stored)
+            .find(|(known, seen, _)| *known == builtin && seen.as_slice() == stored)
         {
             return items.clone();
         }
-        let items = resolve(region.items(), stored);
-        cache.retain(|(r, ..)| *r != region);
-        cache.push((region, stored.to_vec(), items.clone()));
+        let items = resolve(builtin, stored);
+        cache.retain(|(known, ..)| *known != builtin);
+        cache.push((builtin, stored.to_vec(), items.clone()));
         items
     })
 }
@@ -467,8 +495,8 @@ fn store(s: &mut Settings, region: Region, order: &[Item]) {
             } else {
                 (self::order(Region::PaneActions, s), order.to_vec())
             };
-            let builtin =
-                actions == Region::PaneActions.items() && tools == Region::PaneTools.items();
+            let builtin = actions == Region::PaneActions.items()
+                && tools == Region::PaneTools.items_for(s.classic());
             s.pane_bar_order = if builtin {
                 Vec::new()
             } else {
@@ -689,7 +717,9 @@ pub(crate) fn hidden_text(item: Item, hidden: bool) -> String {
 
 /// The items of `area` taken off, in their order (the Shelf after the favorites).
 pub(crate) fn hidden_items(area: Area, s: &Settings) -> Vec<Item> {
-    area.hideable().filter(|item| is_hidden(*item, s)).collect()
+    area.hideable(s.classic())
+        .filter(|item| is_hidden(*item, s))
+        .collect()
 }
 
 /// Whether `area` is arranged as built in: nothing moved, nothing hidden.
@@ -869,7 +899,7 @@ impl Bar {
     pub(crate) fn of(s: &Settings) -> Self {
         Self {
             actions: order(Region::PaneActions, s),
-            tools: order(Region::PaneTools, s),
+            tools: order_for(Region::PaneTools, s, false),
             hidden: Item::ALL
                 .into_iter()
                 .filter(|item| !matches!(item.region(), Region::Sidebar) && is_hidden(*item, s))
@@ -990,6 +1020,19 @@ mod tests {
             keys(&order(Region::PaneTools, &s)),
             ["sort", "view", "sync", "compare", "split", "preview"]
         );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn classic_task_manager_order_is_independent_of_native_pane_tools() {
+        let mut s = Settings::fresh_profile();
+        let tools = order(Region::PaneTools, &s);
+        assert_eq!(tools.last(), Some(&Item::TaskManager));
+        assert!(move_to(&mut s, Item::TaskManager, &tools, 0).is_some());
+        assert_eq!(order(Region::PaneTools, &s)[0], Item::TaskManager);
+        // The two bars resolve the same stored order, but must not share a cached result.
+        assert!(!Bar::of(&s).tools.contains(&Item::TaskManager));
+        assert_eq!(order(Region::PaneTools, &s)[0], Item::TaskManager);
     }
 
     /// Shift+Alt with an arrow moves an item past the next one drawn, skipping the ones not drawn

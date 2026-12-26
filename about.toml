@@ -31,3 +31,6 @@ targets = [
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
 private = { ignore = true }
+
+[argus-core]
+accepted = ["AGPL-3.0-or-later"]

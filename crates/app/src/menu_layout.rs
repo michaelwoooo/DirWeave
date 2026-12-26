@@ -24,11 +24,13 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
+const PROCESS_ROWS: usize = if cfg!(windows) { 2 } else { 0 };
+
 /// Arke's own entries: each is a row of the menus (or a few rows that go together). No menu as
 /// built has rows of one in two places, which a layout couldn't draw: `extract` is "Extract to"
 /// and "Extract here" (`archive` is "Compress"), `panes` copying and moving to the other pane,
 /// `target` a link's target and a file's location.
-pub(crate) const ENTRIES: [&str; 28] = [
+pub(crate) const ENTRIES: [&str; 28 + PROCESS_ROWS] = [
     "open",
     "new_tab",
     "folder_sizes",
@@ -50,6 +52,10 @@ pub(crate) const ENTRIES: [&str; 28] = [
     "cloud",
     "copy_path",
     "relative_path",
+    #[cfg(windows)]
+    "holding_processes",
+    #[cfg(windows)]
+    "related_processes",
     "reveal",
     "properties",
     "more_options",
@@ -90,7 +96,7 @@ pub(crate) fn item_of(hidden: &str) -> Option<&str> {
 /// they fit, in groups as there. It draws none of the others just as built; what a layout lacks is
 /// added by it. Only lines every menu with the rows around them has are in it: the one below the
 /// cloud's rows comes with them (`part_cloud_items`).
-pub(crate) const DEFAULT: [&str; 38] = [
+pub(crate) const DEFAULT: [&str; 38 + PROCESS_ROWS] = [
     "icon:cut",
     "icon:copy",
     "icon:rename",
@@ -125,6 +131,10 @@ pub(crate) const DEFAULT: [&str; 38] = [
     "cloud",
     "copy_path",
     "relative_path",
+    #[cfg(windows)]
+    "holding_processes",
+    #[cfg(windows)]
+    "related_processes",
     "reveal",
     "properties",
     LINE,
@@ -846,12 +856,19 @@ mod tests {
     #[test]
     fn a_menu_makes_the_layout_that_draws_it() {
         let layout = of_menu(BACKGROUND.iter().map(slot), &texts(&["A"]));
+        let paths = if cfg!(windows) {
+            "copy_path relative_path holding_processes related_processes"
+        } else {
+            "copy_path relative_path"
+        };
         assert_eq!(
             written(&layout),
-            "icon:cut icon:copy icon:rename icon:delete open new_tab folder_sizes - new search_folder - view \
+            format!(
+                "icon:cut icon:copy icon:rename icon:delete open new_tab folder_sizes - new search_folder - view \
              - extract - set_background - import_settings - archive move_new_folder - panes \
              - new_window target open_with pin terminal shelf cloud \
-             copy_path relative_path reveal properties - pin:A more_options"
+             {paths} reveal properties - pin:A more_options"
+            )
         );
         let built: Vec<&str> = BACKGROUND.iter().map(|(label, _)| *label).collect();
         assert_eq!(arranged(&BACKGROUND, &Plan::of(&layout)), built);

@@ -971,6 +971,10 @@ impl Explorer {
                 C::CopyRelativePath,
             ));
         }
+        #[cfg(windows)]
+        if let Some((_, executable)) = process_target(targets) {
+            add_process_items(&mut entries, executable);
+        }
         // A folder's "New folder…" is a button here too, a click away (#190); the keyboard has it
         // in "New".
         let new_folder = new_in.then(|| {
@@ -1265,6 +1269,42 @@ impl Explorer {
     }
 }
 
+/// The menu's single local target and whether it is an executable. Check the target, not
+/// the pane's folder: a search can include hits from other drives and network shares.
+#[cfg(windows)]
+pub(super) fn process_target(targets: &[(PathBuf, bool)]) -> Option<(&std::path::Path, bool)> {
+    let [(path, is_dir)] = targets else {
+        return None;
+    };
+    if !path.is_absolute()
+        || arke_core::site::off_disk(path)
+        || crate::platform::sys::is_network_path(path)
+    {
+        return None;
+    }
+    let executable = !*is_dir
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"));
+    Some((path, executable))
+}
+
+#[cfg(windows)]
+pub(super) fn add_process_items(entries: &mut Vec<MenuEntry>, executable: bool) {
+    entries.push(item(
+        t!("menu.holding_processes"),
+        None,
+        MenuCommand::HoldingProcesses,
+    ));
+    if executable {
+        entries.push(item(
+            t!("menu.related_processes"),
+            None,
+            MenuCommand::RelatedProcesses,
+        ));
+    }
+}
+
 /// Which "Context menu" setting toggles this entry (`workspace/menuprefs.rs`). Basic entries have
 /// none and can't be hidden.
 fn pref_key(entry: &MenuEntry) -> Option<&'static str> {
@@ -1305,6 +1345,10 @@ fn pref_key(entry: &MenuEntry) -> Option<&'static str> {
             | C::Refresh => Some("view"),
             C::KeepOnDevice | C::FreeUpSpace => Some("cloud"),
             C::AddToShelf => Some("shelf"),
+            #[cfg(windows)]
+            C::HoldingProcesses => Some("holding_processes"),
+            #[cfg(windows)]
+            C::RelatedProcesses => Some("related_processes"),
             C::MoveToNewFolder => Some("move_new_folder"),
             _ => None,
         },
@@ -1388,6 +1432,10 @@ pub(super) fn buttons_as_rows(
 /// Commands that need a file on this PC (Windows shell, other apps, archives, search index).
 const fn local_only(command: &MenuCommand) -> bool {
     use MenuCommand as C;
+    #[cfg(windows)]
+    if matches!(command, C::HoldingProcesses | C::RelatedProcesses) {
+        return true;
+    }
     matches!(
         command,
         C::OpenTerminal
@@ -1695,6 +1743,25 @@ fn is_backdrop_image(name: &str) -> bool {
                 .iter()
                 .any(|known| ext.eq_ignore_ascii_case(known))
         })
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn process_rows_skip_network_and_virtual_targets() {
+    use arke_core::archive_path::ArchivePath;
+    let archive = ArchivePath::new(std::path::Path::new(r"C:\pkg.zip"), "app.exe").unwrap();
+    for path in [
+        PathBuf::from(r"\\server\share\app.exe"),
+        PathBuf::from(r"\\?\UNC\server\share\app.exe"),
+        PathBuf::from("sftp://user@host/app.exe"),
+        PathBuf::from("mtp://phone/Internal/app.exe"),
+        archive.to_path(),
+    ] {
+        assert!(
+            process_target(&[(path.clone(), false)]).is_none(),
+            "{path:?}"
+        );
+    }
 }
 
 #[cfg(test)]

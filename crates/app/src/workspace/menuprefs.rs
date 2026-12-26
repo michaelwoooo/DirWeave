@@ -209,6 +209,14 @@ pub(crate) const MENU_PREFS: &[MenuPref] = &[
         Icon::CopyPath,
         &["menu.copy_relative_path"],
     ),
+    #[cfg(windows)]
+    entry("holding_processes", Icon::Lock, &["menu.holding_processes"]),
+    #[cfg(windows)]
+    entry(
+        "related_processes",
+        Icon::Window,
+        &["menu.related_processes"],
+    ),
     entry("reveal", Icon::Explorer, &[REVEAL]),
     entry("properties", Icon::Info, &["menu.properties"]),
     entry("more_options", Icon::Menu, &["menu.more_options"]),

@@ -170,6 +170,78 @@ fn open_with_opens_choose_another_app_for_one_file(cx: &mut TestAppContext) {
     assert_eq!(shell.chose_app.lock().len(), 1);
 }
 
+/// File-list menus in both profiles route the selected item's path, not its parent folder.
+#[cfg(windows)]
+#[gpui::test]
+fn process_rows_for_one_local_item(cx: &mut TestAppContext) {
+    use crate::settings::{LayoutProfile, SettingsStore};
+    const ROOT: &str = r"C:\processes";
+    let fs = FakeFs::new();
+    fs.insert_dir(
+        ROOT,
+        vec![dir("docs.exe"), file("a.txt", 1), file("tool.ExE", 1)],
+    );
+    let (view, cx) = setup(cx, fs, Arc::default(), ROOT);
+    wait_until(cx, &view, "load", loaded(ROOT));
+
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let received = Arc::clone(&events);
+    let _subscription = cx.update(|window, cx| {
+        view.update(cx, |_, cx| {
+            cx.subscribe_in(&view, window, move |_, _, event: &ExplorerEvent, _, _| {
+                if matches!(
+                    event,
+                    ExplorerEvent::HoldingProcesses(_) | ExplorerEvent::RelatedProcesses(_)
+                ) {
+                    received.lock().push(event.clone());
+                }
+            })
+        })
+    });
+    let holders = t!("menu.holding_processes").into_owned();
+    let related = t!("menu.related_processes").into_owned();
+    let rows = |cx: &mut VisualTestContext, row| {
+        right_click(&view, cx, row);
+        let labels = menu_labels(&view, cx).expect("open menu");
+        (labels.contains(&holders), labels.contains(&related))
+    };
+    for profile in [LayoutProfile::Classic, LayoutProfile::Arke] {
+        cx.update(|window, cx| {
+            SettingsStore::global(cx).update(cx, |s, cx| {
+                s.update(|s| s.select_layout_profile(profile), cx);
+            });
+            let settings = SettingsStore::global(cx).read(cx).settings.clone();
+            crate::theme::set_classic(settings.classic());
+            crate::prefs::apply(&settings, cx);
+            window.refresh();
+        });
+        cx.run_until_parked();
+        assert_eq!(rows(cx, None), (false, false));
+        cx.simulate_keystrokes("escape");
+        assert_eq!(rows(cx, Some(0)), (true, false), "folder named .exe");
+        super::popup_menus::highlight_row(cx, &holders);
+        cx.simulate_keystrokes("enter");
+        assert_eq!(rows(cx, Some(1)), (true, false), "text file");
+        run_command(&view, cx, MenuCommand::HoldingProcesses);
+        assert_eq!(rows(cx, Some(2)), (true, true), "executable");
+        super::popup_menus::highlight_row(cx, &related);
+        cx.simulate_keystrokes("enter");
+        cx.simulate_keystrokes("ctrl-a");
+        assert_eq!(rows(cx, Some(2)), (false, false), "multiple items");
+        run_command(&view, cx, MenuCommand::HoldingProcesses);
+        assert_eq!(
+            *events.lock(),
+            [
+                ExplorerEvent::HoldingProcesses(Path::new(ROOT).join("docs.exe")),
+                ExplorerEvent::HoldingProcesses(Path::new(ROOT).join("a.txt")),
+                ExplorerEvent::RelatedProcesses(Path::new(ROOT).join("tool.ExE")),
+            ],
+            "{profile:?}"
+        );
+        events.lock().clear();
+    }
+}
+
 /// The layout the first change to a kind of menu starts from draws its menus as they are built: a
 /// plain file's, an archive's, a picture's, a settings backup's, several files', and one in a
 /// cloud folder, whose own two rows have a line below them that the others haven't (#1431).
@@ -224,8 +296,16 @@ fn each_files_menu_is_as_built_with_the_layout_stored(cx: &mut TestAppContext) {
     });
     wait_until(cx, &view, "plain folder", loaded(r"C:\plain"));
     let plain = same(cx, MenuKind::File, 0);
-    let below_shelf = after(&plain, "menu.add_to_shelf");
-    assert_eq!(below_shelf, t!("menu.copy_path"), "{plain:?}");
+    assert_eq!(
+        after(&plain, "menu.add_to_shelf"),
+        t!("menu.copy_path"),
+        "{plain:?}"
+    );
+    #[cfg(windows)]
+    assert_eq!(
+        after(&plain, "menu.copy_path"),
+        t!("menu.holding_processes")
+    );
     for row in 1..4 {
         same(cx, MenuKind::File, row);
     }

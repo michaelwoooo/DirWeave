@@ -9,6 +9,7 @@ members = [
     "crates/notes",
     "crates/platform",
     "crates/remote",
+    "crates/taskmgr",
     "crates/ui",
     "crates/video",
     "crates/video-host",

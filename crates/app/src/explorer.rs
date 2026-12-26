@@ -805,6 +805,12 @@ pub(crate) enum ExplorerEvent {
     WindowMenu(gpui::Point<gpui::Pixels>),
     /// "Import Arke settings" on a `.json` (the settings page is owned by Workspace).
     ImportSettings(PathBuf),
+    /// Inspect processes holding a selected local file or folder open.
+    #[cfg(windows)]
+    HoldingProcesses(PathBuf),
+    /// Inspect running instances of a selected executable.
+    #[cfg(windows)]
+    RelatedProcesses(PathBuf),
     /// Dual pane: turn synchronized browsing on or off for this tab.
     ToggleSync,
     /// Dual pane: compare the two folders, or stop comparing.

@@ -1835,11 +1835,23 @@ mod tests {
                 .filter(|kind| labels(*kind, &s) != labels(*kind, &built))
                 .map(|kind| (kind, keys(kind, &s)))
                 .collect();
-            let differ: Vec<(MenuKind, &str)> = differ
+            let expected: Vec<_> = followers(changed)
                 .iter()
-                .map(|(kind, keys)| (*kind, keys.as_str()))
+                .map(|&(kind, keys)| {
+                    let keys = match kind {
+                        MenuKind::File | MenuKind::Search if cfg!(windows) => keys.replace(
+                            "relative_path",
+                            "relative_path holding_processes related_processes",
+                        ),
+                        MenuKind::Folder if cfg!(windows) => {
+                            keys.replace("relative_path", "relative_path holding_processes")
+                        }
+                        _ => keys.to_owned(),
+                    };
+                    (kind, keys)
+                })
                 .collect();
-            assert_eq!(differ, followers(changed), "{changed:?} changed first");
+            assert_eq!(differ, expected, "{changed:?} changed first");
         }
     }
 
