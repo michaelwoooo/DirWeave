@@ -4104,9 +4104,9 @@ settings.single_window:
   pl: Jedno okno
   uk: Одне вікно
 settings.single_window_desc:
-  en: "Folders opened from elsewhere open as tabs, not new windows"
-  zh-TW: "從別處開的資料夾加成分頁，不另開視窗"
-  zh-CN: "从别处打开的文件夹加为标签页，不另开窗口"
+  en: "Open external folders in tabs. Desktop double-clicks also require “Open folders in Arke” (installed edition only)."
+  zh-TW: "從外部開啟的資料夾會加入分頁。桌面雙擊還需啟用「用 Arke 開啟資料夾」（僅安裝版）。"
+  zh-CN: "从外部打开的文件夹会加为标签页。桌面双击还需启用“用 Arke 打开文件夹”（仅安装版）。"
   de: "Von anderswo geöffnete Ordner öffnen als Registerkarte statt in neuen Fenstern"
   es: "Las carpetas abiertas desde otro lugar se abren como pestañas, no en ventanas nuevas"
   pt-BR: "Pastas abertas de outros lugares abrem como guias, não em novas janelas"

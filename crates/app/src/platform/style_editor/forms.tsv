@@ -101,6 +101,7 @@ startup_group	启动	Startup	heading
 cfg_language	界面语言	Language	language	跟随系统	System default
 cfg_start_location	启动位置	Startup location	choice	用户文件夹|上次访问的文件夹|恢复上次会话|主页	User folder|Last folder|Restore last session|Home
 cfg_single_window	使用单窗口模式	Use a single window	check
+single_window_note	要让桌面上的文件夹在新标签页中打开，还需在“外壳集成”中勾选“使用 DirWeave 打开文件夹”（仅安装版）。	For desktop folders to open in tabs, also enable “Open folders in DirWeave” under Shell Integration (installed edition only).	note
 cfg_autostart	登录 Windows 后在后台启动（仅安装版）	Start in the background at sign-in (installed only)	check
 cfg_tray_icon	在通知区域显示图标	Show the notification area icon	check
 cfg_keep_running	关闭最后一个窗口后留在后台	Keep running after the last window closes	check

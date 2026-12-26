@@ -91,10 +91,23 @@ struct Asked {
 static QUEUE: std::sync::OnceLock<flume::Sender<Vec<Asked>>> = std::sync::OnceLock::new();
 
 #[implement(IExecuteCommand, IObjectWithSelection, IInitializeCommand)]
+#[derive(Default)]
 struct FolderOpen {
     selection: Mutex<Option<IShellItemArray>>,
     /// The verb is `NEW_WINDOW_VERB`; every folder verb has this one class.
     new_window: AtomicBool,
+    modified: AtomicBool,
+}
+
+impl FolderOpen {
+    /// The desktop has no folder window of its own to navigate. Its plain activation can
+    /// therefore arrive as `opennewwindow` too. Only there, let the resident's single-window
+    /// setting decide. Keep File Explorer's explicit command (#1528) and modified clicks.
+    fn force_window(&self, foreground_class: &str) -> bool {
+        self.new_window.load(Ordering::Relaxed)
+            && (self.modified.load(Ordering::Relaxed)
+                || !matches!(foreground_class, "Progman" | "WorkerW"))
+    }
 }
 
 impl IInitializeCommand_Impl for FolderOpen_Impl {
@@ -111,7 +124,10 @@ impl IInitializeCommand_Impl for FolderOpen_Impl {
 }
 
 impl IExecuteCommand_Impl for FolderOpen_Impl {
-    fn SetKeyState(&self, _: u32) -> windows::core::Result<()> {
+    fn SetKeyState(&self, keys: u32) -> windows::core::Result<()> {
+        use windows::Win32::System::SystemServices::MK_LBUTTON;
+        self.modified
+            .store(keys & !MK_LBUTTON.0 != 0, Ordering::Relaxed);
         Ok(())
     }
     fn SetParameters(&self, _: &PCWSTR) -> windows::core::Result<()> {
@@ -134,7 +150,13 @@ impl IExecuteCommand_Impl for FolderOpen_Impl {
         let Some(items) = self.selection.lock().clone() else {
             return Err(E_FAIL.into());
         };
-        let new_window = self.new_window.load(Ordering::Relaxed);
+        // Capture the foreground before queuing: opening the first folder can change it.
+        // SAFETY: no arguments; window_class also handles a null foreground window.
+        let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+        let new_window = self.force_window(&super::window_class(front));
+        if !new_window && self.new_window.load(Ordering::Relaxed) {
+            log::info!("folder COM: desktop opennewwindow follows the single-window setting");
+        }
         let folders = asked(&items, new_window);
         log::info!(
             "folder COM: execute for {} items{}",
@@ -226,11 +248,7 @@ impl IClassFactory_Impl for Factory_Impl {
         if outer.is_some() {
             return Err(CLASS_E_NOAGGREGATION.into());
         }
-        let unknown: IUnknown = FolderOpen {
-            selection: Mutex::new(None),
-            new_window: AtomicBool::new(false),
-        }
-        .into();
+        let unknown: IUnknown = FolderOpen::default().into();
         // SAFETY: riid and object come from COM as QueryInterface takes them.
         unsafe { unknown.query(riid, object) }.ok()
     }
@@ -487,10 +505,7 @@ mod tests {
     #[test]
     fn the_verb_says_whether_a_new_window_is_wanted() {
         use windows::core::{ComObject, w};
-        let command = ComObject::new(FolderOpen {
-            selection: Mutex::new(None),
-            new_window: AtomicBool::new(false),
-        });
+        let command = ComObject::new(FolderOpen::default());
         let shell: IInitializeCommand = command.to_interface();
         for (verb, want) in [
             (w!("opennewwindow"), true),
@@ -500,7 +515,27 @@ mod tests {
         ] {
             // SAFETY: a NUL-terminated literal, and an object of this test's own.
             unsafe { shell.Initialize(verb, None) }.unwrap();
-            assert_eq!(command.new_window.load(Ordering::Relaxed), want);
+            assert_eq!(command.force_window("CabinetWClass"), want);
+        }
+    }
+
+    #[test]
+    fn desktop_activation_does_not_force_a_window_for_the_shell_new_window_verb() {
+        use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON, MK_SHIFT};
+        use windows::core::{ComObject, w};
+        let command = ComObject::new(FolderOpen::default());
+        let initialize: IInitializeCommand = command.to_interface();
+        let execute: IExecuteCommand = command.to_interface();
+        // SAFETY: a NUL-terminated literal and the test's own command object.
+        unsafe { initialize.Initialize(w!("opennewwindow"), None) }.unwrap();
+        for keys in [0, MK_LBUTTON.0, MK_SHIFT.0 | MK_LBUTTON.0, MK_CONTROL.0] {
+            // SAFETY: a plain call on the same live object.
+            unsafe { execute.SetKeyState(keys) }.unwrap();
+            let modified = keys & (MK_SHIFT.0 | MK_CONTROL.0) != 0;
+            assert_eq!(command.force_window("Progman"), modified);
+            assert_eq!(command.force_window("WorkerW"), modified);
+            assert!(command.force_window("CabinetWClass"));
+            assert!(command.force_window("none"));
         }
     }
 

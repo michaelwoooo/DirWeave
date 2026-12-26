@@ -243,6 +243,65 @@ fn single_window_mode_opens_what_comes_from_outside_as_tabs(cx: &mut TestAppCont
     );
 }
 
+/// The shell handler passes the request through the resident pipe, even when COM runs in the
+/// resident process. A desktop folder can also arrive via the Explorer window watcher.
+#[gpui::test]
+fn desktop_handler_and_watcher_follow_the_live_single_window_setting(cx: &mut TestAppContext) {
+    use crate::instance::{Request, decode, encode};
+
+    let desktop = r"C:\Users\me\Desktop\Project";
+    let fs = fake_fs();
+    fs.insert_many(desktop, 1);
+    let services = services(&fs);
+    no_window_yet(cx);
+    settings(cx, |s| {
+        s.single_window = true;
+        s.start_location = StartLocation::LastSession;
+    });
+    assert!(cx.update(|cx| crate::app_windows::open_explorer(
+        cx,
+        &services,
+        Some(p(r"C:\a")),
+        None,
+        Instant::now()
+    )));
+    let first = workspaces(cx)[0];
+    let _ = loaded_view(cx, first, r"C:\a");
+    let handler = |cx: &mut TestAppContext, new_window| {
+        let message = encode(&Request::Open(OpenRequest {
+            from_handler: true,
+            ..request(Some(desktop), new_window)
+        }));
+        let Some(Request::Open(open)) = decode(&message) else {
+            panic!("expected a folder request");
+        };
+        let handled =
+            cx.update(|cx| crate::open_request::handle_open(cx, &services, open, Instant::now()));
+        assert!(handled);
+        cx.run_until_parked();
+    };
+    handler(cx, false);
+    assert_eq!(workspaces(cx), [first]);
+    let _ = loaded_view(cx, first, desktop);
+    assert_eq!(tabs_of(first, cx), [Some(p(r"C:\a")), Some(p(desktop))]);
+    assert_eq!(active_tab(first, cx), Some(p(desktop)));
+
+    // A watcher-only open uses the same host, and opening the desktop folder again reuses its tab.
+    let watched = taken_over(r"C:\b", &[], false);
+    assert!(cx.update(|cx| crate::open_request::open_taken_over(cx, &services, &watched)));
+    assert_eq!(active_tab(first, cx), Some(p(r"C:\b")));
+    handler(cx, false);
+    assert_eq!(workspaces(cx), [first]);
+    assert_eq!(tabs_of(first, cx).len(), 3);
+    assert_eq!(active_tab(first, cx), Some(p(desktop)));
+
+    handler(cx, true);
+    assert_eq!(workspaces(cx).len(), 2, "explicit Open in new window");
+    settings(cx, |s| s.single_window = false);
+    handler(cx, false);
+    assert_eq!(workspaces(cx).len(), 3, "single window now off");
+}
+
 /// Single window mode off: as before, each folder from outside gets a window of its own.
 #[gpui::test]
 fn with_single_window_off_each_folder_gets_a_window(cx: &mut TestAppContext) {
