@@ -302,6 +302,44 @@ fn desktop_handler_and_watcher_follow_the_live_single_window_setting(cx: &mut Te
     assert_eq!(workspaces(cx).len(), 3, "single window now off");
 }
 
+/// A browser's "Show in folder" opens the folder first and sends the selection separately.
+#[gpui::test]
+fn showing_downloads_selects_each_file_in_the_same_tab(cx: &mut TestAppContext) {
+    let downloads = r"C:\Users\me\Downloads";
+    let fs = fake_fs();
+    fs.insert_many(downloads, 2);
+    let services = services(&fs);
+    let (_ws, vcx) = setup_workspace(cx, fs, r"C:\a");
+    let cx = &mut vcx.cx;
+    settings(cx, |s| s.single_window = true);
+    let first = workspaces(cx)[0];
+    let _ = loaded_view(cx, first, r"C:\a");
+
+    for name in ["file_000000.txt", "file_000001.txt"] {
+        let open = OpenRequest {
+            from_handler: true,
+            ..request(Some(downloads), false)
+        };
+        assert!(cx.update(|cx| crate::open_request::handle_open(
+            cx,
+            &services,
+            open,
+            Instant::now()
+        )));
+        let folder = p(downloads);
+        assert!(cx.update(|cx| crate::open_request::select_items(
+            cx,
+            &services,
+            &folder,
+            &[folder.join(name)],
+        )));
+        assert_eq!(workspaces(cx), [first]);
+        let view = loaded_view(cx, first, downloads);
+        assert_eq!(tabs_of(first, cx), [Some(p(r"C:\a")), Some(folder)]);
+        assert_eq!(selection(cx, &view), [name]);
+    }
+}
+
 /// Single window mode off: as before, each folder from outside gets a window of its own.
 #[gpui::test]
 fn with_single_window_off_each_folder_gets_a_window(cx: &mut TestAppContext) {

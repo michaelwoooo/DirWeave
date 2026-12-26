@@ -100,13 +100,13 @@ struct FolderOpen {
 }
 
 impl FolderOpen {
-    /// The desktop has no folder window of its own to navigate. Its plain activation can
-    /// therefore arrive as `opennewwindow` too. Only there, let the resident's single-window
-    /// setting decide. Keep File Explorer's explicit command (#1528) and modified clicks.
+    /// The desktop and external callers such as a browser's "Show in folder" can use
+    /// `opennewwindow` without asking for a separate DirWeave window. Only treat the verb
+    /// as explicit in File Explorer (#1528) or on a modified click.
     fn force_window(&self, foreground_class: &str) -> bool {
         self.new_window.load(Ordering::Relaxed)
             && (self.modified.load(Ordering::Relaxed)
-                || !matches!(foreground_class, "Progman" | "WorkerW"))
+                || matches!(foreground_class, "CabinetWClass" | "ExploreWClass"))
     }
 }
 
@@ -153,9 +153,12 @@ impl IExecuteCommand_Impl for FolderOpen_Impl {
         // Capture the foreground before queuing: opening the first folder can change it.
         // SAFETY: no arguments; window_class also handles a null foreground window.
         let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
-        let new_window = self.force_window(&super::window_class(front));
+        let foreground_class = super::window_class(front);
+        let new_window = self.force_window(&foreground_class);
         if !new_window && self.new_window.load(Ordering::Relaxed) {
-            log::info!("folder COM: desktop opennewwindow follows the single-window setting");
+            log::info!(
+                "folder COM: opennewwindow with {foreground_class:?} in front follows the single-window setting"
+            );
         }
         let folders = asked(&items, new_window);
         log::info!(
@@ -520,7 +523,7 @@ mod tests {
     }
 
     #[test]
-    fn desktop_activation_does_not_force_a_window_for_the_shell_new_window_verb() {
+    fn plain_desktop_and_external_opens_follow_the_setting_even_for_opennewwindow() {
         use windows::Win32::System::SystemServices::{MK_CONTROL, MK_LBUTTON, MK_SHIFT};
         use windows::core::{ComObject, w};
         let command = ComObject::new(FolderOpen::default());
@@ -532,10 +535,23 @@ mod tests {
             // SAFETY: a plain call on the same live object.
             unsafe { execute.SetKeyState(keys) }.unwrap();
             let modified = keys & (MK_SHIFT.0 | MK_CONTROL.0) != 0;
-            assert_eq!(command.force_window("Progman"), modified);
-            assert_eq!(command.force_window("WorkerW"), modified);
-            assert!(command.force_window("CabinetWClass"));
-            assert!(command.force_window("none"));
+            for class in [
+                "Progman",
+                "WorkerW",
+                "Chrome_WidgetWin_1",
+                "OtherApp",
+                "none",
+                "",
+            ] {
+                assert_eq!(
+                    command.force_window(class),
+                    modified,
+                    "{class}, keys={keys}"
+                );
+            }
+            for class in ["CabinetWClass", "ExploreWClass"] {
+                assert!(command.force_window(class), "{class}, keys={keys}");
+            }
         }
     }
 
