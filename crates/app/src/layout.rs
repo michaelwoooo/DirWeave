@@ -103,6 +103,8 @@ pub(crate) enum Item {
     /// A window tool on the Classic toolbar, not on individual pane bars.
     #[cfg(windows)]
     TaskManager,
+    #[cfg(windows)]
+    ControlPanel,
     Home,
     /// The favorites: their tiles and their list.
     Favorites,
@@ -141,6 +143,8 @@ impl Region {
                 Item::Split,
                 #[cfg(windows)]
                 Item::TaskManager,
+                #[cfg(windows)]
+                Item::ControlPanel,
             ],
             Self::Sidebar => &[
                 Item::Home,
@@ -154,11 +158,11 @@ impl Region {
         }
     }
 
-    /// Only the Classic window toolbar includes the trailing window tool.
+    /// Only the Classic window toolbar includes the trailing window tools.
     fn items_for(self, classic_bar: bool) -> &'static [Item] {
         match (classic_bar, self.items()) {
             #[cfg(windows)]
-            (false, [pane @ .., Item::TaskManager]) => pane,
+            (false, [pane @ .., Item::TaskManager, Item::ControlPanel]) => pane,
             (_, items) => items,
         }
     }
@@ -211,7 +215,7 @@ impl Area {
 
 impl Item {
     /// Every item.
-    pub(crate) const ALL: [Self; 26 + cfg!(windows) as usize] = [
+    pub(crate) const ALL: [Self; 26 + 2 * cfg!(windows) as usize] = [
         Self::Back,
         Self::Forward,
         Self::Refresh,
@@ -233,6 +237,8 @@ impl Item {
         Self::Split,
         #[cfg(windows)]
         Self::TaskManager,
+        #[cfg(windows)]
+        Self::ControlPanel,
         Self::Home,
         Self::Favorites,
         Self::RecycleBin,
@@ -266,6 +272,8 @@ impl Item {
             Self::Split => "split",
             #[cfg(windows)]
             Self::TaskManager => "task_manager",
+            #[cfg(windows)]
+            Self::ControlPanel => "control_panel",
             Self::Home => "home",
             Self::Favorites => "favorites",
             Self::RecycleBin => "recycle_bin",
@@ -294,7 +302,7 @@ impl Item {
                 Region::PaneTools
             }
             #[cfg(windows)]
-            Self::TaskManager => Region::PaneTools,
+            Self::TaskManager | Self::ControlPanel => Region::PaneTools,
             Self::Home
             | Self::Favorites
             | Self::RecycleBin
@@ -344,6 +352,8 @@ impl Item {
             Self::Split => t!("layout.split"),
             #[cfg(windows)]
             Self::TaskManager => t!("cmd.open_task_manager"),
+            #[cfg(windows)]
+            Self::ControlPanel => t!("cmd.open_control_panel"),
             Self::Home => t!("home.title"),
             Self::Favorites => t!("sidebar.favorites"),
             Self::RecycleBin => t!("recycle.title"),
@@ -508,6 +518,10 @@ fn store(s: &mut Settings, region: Region, order: &[Item]) {
 
 /// Whether `item` was taken off.
 pub(crate) fn is_hidden(item: Item, s: &Settings) -> bool {
+    #[cfg(windows)]
+    if item == Item::ControlPanel {
+        return !s.classic_control_panel;
+    }
     match item.region() {
         Region::Nav => s.nav_hidden.iter().any(|k| k == item.key()),
         Region::PaneActions | Region::PaneTools => {
@@ -621,6 +635,11 @@ pub(crate) fn set_hidden(s: &mut Settings, item: Item, hidden: bool) {
     if hidden && !item.hideable() {
         return;
     }
+    #[cfg(windows)]
+    if item == Item::ControlPanel {
+        s.classic_control_panel = !hidden;
+        return;
+    }
     let list = match item.region() {
         Region::Nav => &mut s.nav_hidden,
         Region::PaneActions | Region::PaneTools => &mut s.pane_bar_hidden,
@@ -728,7 +747,9 @@ pub(crate) fn is_builtin(area: Area, s: &Settings) -> bool {
         Area::Nav => {
             s.nav_hidden.is_empty() && s.nav_sidebar_top.is_empty() && s.nav_pane_bar.is_empty()
         }
-        Area::PaneBar => s.pane_bar_order.is_empty() && s.pane_bar_hidden.is_empty(),
+        Area::PaneBar => {
+            s.pane_bar_order.is_empty() && s.pane_bar_hidden.is_empty() && !s.classic_control_panel
+        }
         Area::Sidebar => {
             s.sidebar_order.is_empty()
                 && s.hidden_sections.is_empty()
@@ -747,6 +768,7 @@ pub(crate) struct Saved {
     /// The navigation group's order at the start of the panes' bars.
     pane: Vec<String>,
     hidden: Vec<String>,
+    classic_control_panel: bool,
     sections: Vec<SidebarSection>,
     /// The sidebar's Recycle Bin is shown (`Settings::recycle_pinned`), a section since 0.13.
     recycle: bool,
@@ -766,6 +788,7 @@ impl Saved {
             Area::PaneBar => {
                 s.pane_bar_order.clone_from(&self.order);
                 s.pane_bar_hidden.clone_from(&self.hidden);
+                s.classic_control_panel = self.classic_control_panel;
             }
             Area::Sidebar => {
                 s.sidebar_order.clone_from(&self.order);
@@ -787,6 +810,7 @@ pub(crate) fn reset(s: &mut Settings, area: Area) -> Saved {
         order: Vec::new(),
         pane: Vec::new(),
         hidden: Vec::new(),
+        classic_control_panel: false,
         sections: Vec::new(),
         recycle: true,
         places: Vec::new(),
@@ -809,6 +833,7 @@ fn save(s: &Settings, area: Area) -> Saved {
         } else {
             Vec::new()
         },
+        classic_control_panel: area == Area::PaneBar && s.classic_control_panel,
         hidden: match area {
             Area::Nav => s.nav_hidden.clone(),
             Area::PaneBar => s.pane_bar_hidden.clone(),
@@ -1024,15 +1049,35 @@ mod tests {
 
     #[cfg(windows)]
     #[test]
-    fn classic_task_manager_order_is_independent_of_native_pane_tools() {
+    fn classic_window_tools_are_independent_of_native_pane_tools() {
         let mut s = Settings::fresh_profile();
         let tools = order(Region::PaneTools, &s);
-        assert_eq!(tools.last(), Some(&Item::TaskManager));
+        assert!(tools.ends_with(&[Item::TaskManager, Item::ControlPanel]));
         assert!(move_to(&mut s, Item::TaskManager, &tools, 0).is_some());
         assert_eq!(order(Region::PaneTools, &s)[0], Item::TaskManager);
         // The two bars resolve the same stored order, but must not share a cached result.
         assert!(!Bar::of(&s).tools.contains(&Item::TaskManager));
+        assert!(!Bar::of(&s).tools.contains(&Item::ControlPanel));
         assert_eq!(order(Region::PaneTools, &s)[0], Item::TaskManager);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn control_panel_visibility_survives_profile_changes_and_reset_undo() {
+        use crate::settings::LayoutProfile;
+        let mut s = Settings::fresh_profile();
+        assert!(hidden_items(Area::PaneBar, &s).contains(&Item::ControlPanel));
+        set_hidden(&mut s, Item::ControlPanel, false);
+        s.select_layout_profile(LayoutProfile::Arke);
+        assert!(!order(Region::PaneTools, &s).contains(&Item::ControlPanel));
+        s.select_layout_profile(LayoutProfile::Classic);
+        assert!(!is_hidden(Item::ControlPanel, &s));
+        let before = reset(&mut s, Area::PaneBar);
+        assert!(is_hidden(Item::ControlPanel, &s));
+        before.restore(&mut s);
+        assert!(!is_hidden(Item::ControlPanel, &s));
+        set_hidden(&mut s, Item::ControlPanel, true);
+        assert!(is_all_builtin(&s));
     }
 
     /// Shift+Alt with an arrow moves an item past the next one drawn, skipping the ones not drawn

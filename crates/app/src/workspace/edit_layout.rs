@@ -91,6 +91,8 @@ pub(in crate::workspace) const fn item_icon(item: Item) -> Icon {
         Item::Split => Icon::Split,
         #[cfg(windows)]
         Item::TaskManager => Icon::KfDesktop,
+        #[cfg(windows)]
+        Item::ControlPanel => Icon::ControlPanel,
         Item::Home => Icon::KfHome,
         Item::Favorites => Icon::Pin,
         Item::Shelf => Icon::Shelf,

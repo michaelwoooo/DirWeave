@@ -18,10 +18,10 @@ Keep your source folder on the left and the destination on the right. Each pane 
 
 DirWeave supports **Windows 10 version 1809 or later and Windows 11 (x64)**. Choose one executable under **Assets** on the [DirWeave releases page](https://github.com/michaelwoooo/DirWeave/releases).
 
-| Edition | File for 1.4.0 | How to use it |
+| Edition | File for 1.4.1 | How to use it |
 | --- | --- | --- |
-| **Installer (recommended)** | `DirWeave-1.4.0-x64-Setup.exe` | Choose an empty local folder for your account. Repairs and upgrades reuse the installed path. |
-| **Portable** | `DirWeave-1.4.0-x64-Portable.exe` | Run it in its own writable folder. Take the adjacent `DirWeave.data` folder with you when moving it. |
+| **Installer (recommended)** | `DirWeave-1.4.1-x64-Setup.exe` | Choose an empty local folder for your account. Repairs and upgrades reuse the installed path. |
+| **Portable** | `DirWeave-1.4.1-x64-Portable.exe` | Run it in its own writable folder. Take the adjacent `DirWeave.data` folder with you when moving it. |
 
 The two editions store settings separately. Windows File Explorer remains the default unless you opt in.
 
@@ -36,6 +36,7 @@ The two editions store settings separately. Windows File Explorer remains the de
 - **Navigation:** Press `Ctrl+L` to enter a path, `Ctrl+J` to filter the current list, or `Ctrl+F` to search by scope, type, date or size.
 - **Previews:** Hover for half a second to preview supported local text files, images or the first page of a PDF. Press Space for Quick Look and `Esc` to close it.
 - **Layout:** Drag toolbar buttons in the layout editor. In Classic, press `F9` or `Ctrl+,` to search 30 configuration pages in eight groups, switch layouts or turn hover previews off.
+- **Control Panel:** Choose Tools → Windows Control Panel or press `Ctrl+Shift+P` and search for Control Panel. For one-click access, enable its toolbar button in Edit layout.
 - **Nested groups:** Right-click This PC to create a group, then right-click the group to add subgroups or folders. Home links to the same groups. Removing a group leaves its folders on disk.
 
 ## Quick menu (Alt+Q)

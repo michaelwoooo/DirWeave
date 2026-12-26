@@ -66,6 +66,7 @@ icons![
     ViewFlow => "view-flow",
     Split => "split",
     Density => "density",
+    ControlPanel => "control-panel",
     Preview => "preview",
     Cloud => "cloud",
     CloudLocal => "cloud-local",

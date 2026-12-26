@@ -182,6 +182,8 @@ impl Menu {
                         Cmd("open_terminal"),
                         #[cfg(windows)]
                         Cmd("open_task_manager"),
+                        #[cfg(windows)]
+                        Cmd("open_control_panel"),
                     ],
                 );
                 group(
@@ -271,6 +273,8 @@ pub(super) fn toolbar(
                 Item::Split => &[Split],
                 #[cfg(windows)]
                 Item::TaskManager => &[Cmd("open_task_manager")],
+                #[cfg(windows)]
+                Item::ControlPanel => &[Cmd("open_control_panel")],
                 _ => &[],
             };
             for &action in actions {
@@ -390,6 +394,8 @@ impl Action {
             Cmd("open_terminal") => Icon::Terminal,
             #[cfg(windows)]
             Cmd("open_task_manager") => edit_layout::item_icon(Item::TaskManager),
+            #[cfg(windows)]
+            Cmd("open_control_panel") => edit_layout::item_icon(Item::ControlPanel),
             Cmd("new_folder") => Icon::FolderPlus,
             Cmd("copy" | "copy_to_peer") => Icon::Copy,
             Cmd("cut" | "move_to_peer") => Icon::Cut,
@@ -437,6 +443,7 @@ impl Action {
                         | "go_back"
                         | "command_palette"
                         | "open_task_manager"
+                        | "open_control_panel"
                         | "edit_layout"
                         | "open_settings"
                         | "open_plugins"

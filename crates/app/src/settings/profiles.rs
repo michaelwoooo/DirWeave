@@ -182,6 +182,7 @@ profile_values! {
     sidebar_order: Vec<String>,
     pane_bar_order: Vec<String>,
     pane_bar_hidden: Vec<String>,
+    classic_control_panel: bool,
     nav_hidden: Vec<String>,
     nav_sidebar_top: Vec<String>,
     nav_pane_bar: Vec<String>,

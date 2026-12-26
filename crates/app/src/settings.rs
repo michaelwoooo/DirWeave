@@ -1123,6 +1123,8 @@ pub(crate) struct Settings {
     /// The pane bar's buttons taken off it (`layout.rs` keys): their keys, menus and commands
     /// still work.
     pub(crate) pane_bar_hidden: Vec<String>,
+    /// Opt-in, so existing toolbars keep their buttons when upgraded.
+    pub(crate) classic_control_panel: bool,
     /// The navigation group's buttons taken off it (`refresh`, `edit_layout`); Back and Forward
     /// always show.
     pub(crate) nav_hidden: Vec<String>,
@@ -1475,6 +1477,7 @@ impl Default for Settings {
             sidebar_order: Vec::new(),
             pane_bar_order: Vec::new(),
             pane_bar_hidden: Vec::new(),
+            classic_control_panel: false,
             nav_hidden: Vec::new(),
             nav_sidebar_top: Vec::new(),
             nav_pane_bar: Vec::new(),
@@ -3334,10 +3337,11 @@ mod tests {
         assert!(old.sidebar_order.is_empty() && old.pane_bar_order.is_empty());
         assert!(old.pane_bar_hidden.is_empty() && old.nav_hidden.is_empty());
         assert_eq!(old.hidden_sections, vec![SidebarSection::Network]);
+        assert!(!old.classic_control_panel);
 
         let arranged = read(
             br#"{"sidebar_order": ["tabs", "home", "someday"], "pane_bar_order": ["delete"],
-                "pane_bar_hidden": ["cut"], "nav_hidden": ["refresh"]}"#,
+                "pane_bar_hidden": ["cut"], "classic_control_panel": true, "nav_hidden": ["refresh"]}"#,
         );
         assert_eq!(arranged.sidebar_order, ["tabs", "home", "someday"]);
         assert_eq!(arranged.pane_bar_order, ["delete"]);
@@ -3345,6 +3349,7 @@ mod tests {
         assert_eq!(arranged.nav_hidden, ["refresh"]);
         let json = serde_json::to_string(&arranged).unwrap();
         assert!(json.contains(r#""pane_bar_hidden":["cut"]"#), "{json}");
+        assert!(read(json.as_bytes()).classic_control_panel);
 
         let odd = read(
             br#"{"show_hidden": true, "sidebar_order": "tabs", "pane_bar_hidden": ["cut", 3, null]}"#,

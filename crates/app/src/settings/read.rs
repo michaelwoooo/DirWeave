@@ -97,7 +97,7 @@ settings! {
     plain:
         pinned favorites quick_access_seen recycle_pinned recent one_tab_per_folder
         layout_profiles classic_chrome classic_menu classic_toolbar classic_numbers classic_dividers
-        classic_hover classic_tab_switch double_click_closes_tab preview_pane
+        classic_hover classic_tab_switch classic_control_panel double_click_closes_tab preview_pane
         plugins_enabled compare_enabled plugins
         external_preview external_preview_switch global_search search_everything search_skip_build_dirs
         search_history remember_folders remember_commands home_recent_files search_network

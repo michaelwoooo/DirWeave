@@ -15,10 +15,17 @@ fn change(cx: &mut VisualTestContext, edit: impl FnOnce(&mut Settings) + 'static
 }
 
 fn open(cx: &mut TestAppContext) -> (Entity<Workspace>, &mut VisualTestContext) {
+    open_with_shell(cx, Arc::new(FakeShell::default()))
+}
+
+fn open_with_shell(
+    cx: &mut TestAppContext,
+    shell: Arc<FakeShell>,
+) -> (Entity<Workspace>, &mut VisualTestContext) {
     let fs = FakeFs::new();
     fs.insert_dir(HERE, vec![file("one.txt", 1), file("two.txt", 2)]);
     fs.insert_many(THERE, 3);
-    let (ws, cx) = setup_workspace(cx, fs, HERE);
+    let (ws, cx) = setup_workspace_with(cx, fs, shell, HERE);
     let view = ws.update(cx, |ws, _| ws.active_view().clone());
     wait_until(cx, &view, "first folder", loaded(HERE));
     cx.simulate_resize(size(px(1440.), px(800.)));
@@ -458,6 +465,59 @@ fn classic_task_manager_is_a_windows_tool_and_a_customizable_command(cx: &mut Te
         click_drawn(cx, "layout-piece-task_manager");
         click_drawn(cx, "layout-done");
         assert!(cx.debug_bounds(button).is_some());
+    }
+    change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
+}
+
+#[gpui::test]
+fn control_panel_is_in_tools_and_optional_on_the_classic_toolbar(cx: &mut TestAppContext) {
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = open_with_shell(cx, Arc::clone(&shell));
+    let button = "classic-tool-open_control_panel";
+    let row = r#"classic-command-Command("open_control_panel")"#;
+    assert!(cx.debug_bounds(button).is_none());
+    click_drawn(cx, "classic-tool-Drop(Tools)");
+    assert_eq!(cx.debug_bounds(row).is_some(), cfg!(windows));
+    let command = crate::commands::find("open_control_panel");
+    assert_eq!(command.is_some(), cfg!(windows));
+    if let Some(command) = command {
+        let task = cx
+            .debug_bounds(r#"classic-command-Command("open_task_manager")"#)
+            .unwrap();
+        assert!(task.top() < cx.debug_bounds(row).unwrap().top());
+        assert_eq!(command.label(), "Windows Control Panel");
+        let views = |cx: &mut VisualTestContext| {
+            ws.update(cx, |w, _| {
+                w.tab_views().map(|v| v.entity_id()).collect::<Vec<_>>()
+            })
+        };
+        let before = views(cx);
+        let windows = cx.update(|_, cx| cx.windows().len());
+        click_drawn(cx, row);
+        wait_shell("Control Panel from menu", || {
+            !shell.namespace_opened.lock().is_empty()
+        });
+        click_drawn(cx, "classic-tool-edit_layout");
+        cx.update(|window, _| window.refresh());
+        click_drawn(cx, "layout-piece-control_panel");
+        click_drawn(cx, "layout-done");
+        click_drawn(cx, button);
+        wait_shell("Control Panel from toolbar", || {
+            shell.namespace_opened.lock().len() >= 2
+        });
+        cx.simulate_keystrokes("ctrl-shift-p");
+        cx.run_until_parked();
+        cx.simulate_input("control panel");
+        cx.run_until_parked();
+        cx.simulate_keystrokes("enter");
+        cx.run_until_parked();
+        wait_shell("Control Panel from palette", || {
+            shell.namespace_opened.lock().len() >= 3
+        });
+        let panel = "shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}";
+        assert_eq!(*shell.namespace_opened.lock(), [panel; 3]);
+        assert_eq!(views(cx), before);
+        assert_eq!(cx.update(|_, cx| cx.windows().len()), windows);
     }
     change(cx, |s| s.select_layout_profile(LayoutProfile::Arke));
 }

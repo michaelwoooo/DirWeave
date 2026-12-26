@@ -64,6 +64,22 @@ classic_bar.tools:
   it: Strumenti
   pl: Narzędzia
   uk: Інструменти
+classic_bar.open_control_panel:
+  en: Open Windows Control Panel
+  zh-TW: 開啟 Windows 控制台
+  zh-CN: 打开 Windows 控制面板
+  de: Windows-Systemsteuerung öffnen
+  es: Abrir el Panel de control de Windows
+  pt-BR: Abrir o Painel de Controle do Windows
+  ja: Windows コントロール パネルを開く
+  ru: Открыть панель управления Windows
+  fr: Ouvrir le Panneau de configuration Windows
+  ko: Windows 제어판 열기
+  th: เปิดแผงควบคุม Windows
+  vi: Mở Bảng điều khiển Windows
+  it: Apri il Pannello di controllo di Windows
+  pl: Otwórz Panel sterowania systemu Windows
+  uk: Відкрити панель керування Windows
 classic_bar.filter:
   en: Quick filter
   zh-TW: 快速篩選

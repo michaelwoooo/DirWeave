@@ -425,16 +425,22 @@ impl Bar {
                     },
                 );
         } else {
+            let tip_label = match action {
+                Action::Command("open_control_panel") => {
+                    t!("classic_bar.open_control_panel").into_owned()
+                }
+                _ => label,
+            };
             let tip = match action.key(cx) {
-                Some(key) => t!("key.with", label = label, shortcut = key).into_owned(),
-                None => label,
+                Some(key) => t!("key.with", label = tip_label, shortcut = key).into_owned(),
+                None => tip_label,
             };
             let color = match action {
                 _ if !enabled && !(editing && piece.is_some()) => theme::text_disabled(),
                 Action::Command("delete") => theme::danger(),
-                Action::Command("go_back" | "go_forward" | "go_up" | "new_folder") => {
-                    theme::signal()
-                }
+                Action::Command(
+                    "go_back" | "go_forward" | "go_up" | "new_folder" | "open_control_panel",
+                ) => theme::signal(),
                 _ if checked => theme::signal(),
                 _ => theme::text(),
             };

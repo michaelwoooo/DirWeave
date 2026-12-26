@@ -2133,6 +2133,22 @@ cmd.open_task_manager:
   en: Task Manager
   zh-TW: 工作管理員
   zh-CN: 任务管理器
+cmd.open_control_panel:
+  en: Windows Control Panel
+  zh-TW: Windows 控制台
+  zh-CN: Windows 控制面板
+  de: Windows-Systemsteuerung
+  es: Panel de control de Windows
+  pt-BR: Painel de Controle do Windows
+  ja: Windows コントロール パネル
+  ru: Панель управления Windows
+  fr: Panneau de configuration Windows
+  ko: Windows 제어판
+  th: แผงควบคุม Windows
+  vi: Bảng điều khiển Windows
+  it: Pannello di controllo di Windows
+  pl: Panel sterowania systemu Windows
+  uk: Панель керування Windows
 cmd.new_window:
   en: New window
   zh-TW: 新增視窗

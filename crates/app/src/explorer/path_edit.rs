@@ -258,6 +258,12 @@ impl Explorer {
                 .is_some_and(|m| m.entries.iter().any(|e| e.name.eq_ignore_ascii_case(first)))
     }
 
+    #[cfg(windows)]
+    pub(crate) fn open_control_panel(&mut self, cx: &mut Context<Self>) {
+        // The Control Panel root, not the “All Control Panel Items” subfolder.
+        self.open_namespace("shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}".into(), cx);
+    }
+
     /// Hands a `shell:` or `::{CLSID}` place to File Explorer (#504), off the UI thread.
     fn open_namespace(&mut self, target: String, cx: &mut Context<Self>) {
         let shell = Arc::clone(&self.services.shell);
