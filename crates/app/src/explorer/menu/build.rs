@@ -335,8 +335,21 @@ impl Explorer {
         }
         // With synchronized browsing and compare folded into it: they come along, checked while
         // on, as the buttons show them (#474).
-        if row.is_some_and(|row| row.toggles_folded()) && self.pane.pair_toggles {
-            add_rows(&mut entries, self.dual_toggle_items());
+        if row.is_some_and(|row| row.toggles_folded()) {
+            if self.pane.pair_toggles {
+                add_rows(&mut entries, self.dual_toggle_items());
+            }
+            #[cfg(windows)]
+            {
+                let mut tools = vec![MenuEntry::Separator];
+                tools.extend(self.window_tools().map(|(button, tool)| {
+                    item(button.name(), KEYED, MenuCommand::WindowTool(tool))
+                }));
+                if tools.len() > 1 {
+                    decorate(&mut tools);
+                    add_rows(&mut entries, tools);
+                }
+            }
         }
         let mut menu = ContextMenu::new(position, entries, cx.focus_handle(), targets, Some(&**cx));
         // Shift held, as File Explorer: the Windows menu includes commands registered to show

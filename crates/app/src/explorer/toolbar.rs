@@ -32,6 +32,44 @@ use super::{Explorer, ViewMode};
 use crate::key_reorder::KeyMove;
 use crate::settings::{Density, Settings};
 
+#[cfg(windows)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct WindowTool {
+    pub(super) id: &'static str,
+    pub(super) icon: crate::assets::Icon,
+}
+
+#[cfg(windows)]
+impl WindowTool {
+    pub(super) fn for_item(item: crate::layout::Item) -> Option<Self> {
+        use crate::assets::Icon;
+        use crate::layout::Item;
+        let (id, icon) = match item {
+            Item::TaskManager => ("open_task_manager", Icon::KfDesktop),
+            Item::ControlPanel => ("open_control_panel", Icon::ControlPanel),
+            _ => return None,
+        };
+        Some(Self { id, icon })
+    }
+
+    pub(super) fn dispatch(self, window: &mut Window, cx: &mut App) {
+        if let Some(command) = crate::commands::find(self.id) {
+            window.dispatch_action(command.action(), cx);
+        }
+    }
+}
+
+#[cfg(windows)]
+impl Explorer {
+    pub(super) fn window_tools(&self) -> impl Iterator<Item = (crate::layout::Item, WindowTool)> {
+        let bar = &self.display.bar;
+        bar.tools.iter().copied().filter_map(|item| {
+            let tool = WindowTool::for_item(item)?;
+            bar.shows(item).then_some((item, tool))
+        })
+    }
+}
+
 /// What pressing a button does: its click.
 type Press = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 

@@ -967,6 +967,61 @@ fn view_tools_at(
     (switcher, sort)
 }
 
+#[cfg(windows)]
+#[gpui::test]
+fn modern_window_tools_follow_the_pane_bar_into_more(cx: &mut TestAppContext) {
+    use crate::layout::{Item, set_hidden};
+    use crate::settings::SettingsStore;
+
+    let fs = FakeFs::new();
+    fs.insert_many(DEEP, 3);
+    let shell = Arc::new(FakeShell::default());
+    let (ws, cx) = setup_workspace_with(cx, fs, Arc::clone(&shell), DEEP);
+    let view = ws.update(cx, |ws, _| ws.active_view().clone());
+    wait_until(cx, &view, "load", loaded(DEEP));
+    cx.simulate_resize(size(px(1600.), px(800.)));
+    settle(cx);
+    let task = "open_task_manager";
+    let panel = "open_control_panel";
+    assert!(bounds(cx, task).right() <= bounds(cx, panel).left());
+    assert!(
+        cx.update(|window, cx| window.is_action_available(&crate::commands::OpenTaskManager, cx))
+    );
+    click_drawn(cx, panel);
+    wait_shell("modern toolbar", || {
+        !shell.namespace_opened.lock().is_empty()
+    });
+
+    cx.simulate_resize(size(px(540.), px(800.)));
+    settle(cx);
+    assert!(cx.debug_bounds(task).is_none() && cx.debug_bounds(panel).is_none());
+    let labels = |cx: &mut VisualTestContext| {
+        press_row_more(cx);
+        view.update(cx, |v, _| v.context_menu.open.as_ref().unwrap().labels())
+    };
+    let task_label = Item::TaskManager.name().into_owned();
+    let panel_label = Item::ControlPanel.name().into_owned();
+    assert!(labels(cx).contains(&task_label));
+    super::popup_menus::highlight_row(cx, &panel_label);
+    cx.simulate_keystrokes("enter");
+    settle(cx);
+    wait_shell("modern toolbar overflow", || {
+        shell.namespace_opened.lock().len() == 2
+    });
+    assert_eq!(
+        *shell.namespace_opened.lock(),
+        ["shell:::{26EE0668-A00A-44D7-9371-BEB064C98683}"; 2]
+    );
+
+    cx.update(|_, cx| {
+        SettingsStore::global(cx).update(cx, |s, cx| {
+            s.update(|s| set_hidden(s, Item::TaskManager, true), cx);
+        });
+    });
+    let menu = labels(cx);
+    assert!(!menu.contains(&task_label) && menu.contains(&panel_label));
+}
+
 /// #474: Sort folded into "⋯" is in its menu, with the current column and direction checked,
 /// and in reach from the keyboard: F6 to the pane row, the arrows to "⋯", Enter.
 #[gpui::test]

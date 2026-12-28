@@ -100,7 +100,6 @@ pub(crate) enum Item {
     Compare,
     Preview,
     Split,
-    /// A window tool on the Classic toolbar, not on individual pane bars.
     #[cfg(windows)]
     TaskManager,
     #[cfg(windows)]
@@ -158,15 +157,6 @@ impl Region {
         }
     }
 
-    /// Only the Classic window toolbar includes the trailing window tools.
-    fn items_for(self, classic_bar: bool) -> &'static [Item] {
-        match (classic_bar, self.items()) {
-            #[cfg(windows)]
-            (false, [pane @ .., Item::TaskManager, Item::ControlPanel]) => pane,
-            (_, items) => items,
-        }
-    }
-
     /// Whether its items sit side by side (moved left and right) rather than one above another.
     pub(crate) const fn across(self) -> bool {
         !matches!(self, Self::Sidebar)
@@ -185,11 +175,11 @@ impl Area {
 
     /// The items that can be hidden in it, in their built-in order (the sidebar's button after
     /// the navigation group's).
-    fn hideable(self, classic_bar: bool) -> impl Iterator<Item = Item> {
+    fn hideable(self) -> impl Iterator<Item = Item> {
         let toggle = (self == Self::Nav).then_some(Item::SidebarToggle);
         self.regions()
             .iter()
-            .flat_map(move |r| r.items_for(classic_bar).iter().copied())
+            .flat_map(|r| r.items().iter().copied())
             .chain(toggle)
             .filter(|item| item.hideable())
     }
@@ -413,6 +403,10 @@ impl Item {
             "toggle-compare" => Self::Compare,
             "toggle-preview" => Self::Preview,
             "toggle-split" => Self::Split,
+            #[cfg(windows)]
+            "open_task_manager" => Self::TaskManager,
+            #[cfg(windows)]
+            "open_control_panel" => Self::ControlPanel,
             _ => return None,
         })
     }
@@ -467,7 +461,11 @@ pub(crate) fn order(region: Region, s: &Settings) -> Vec<Item> {
 
 /// A Classic profile can still draw a native pane bar, e.g. with tabs in the title bar.
 pub(crate) fn order_for(region: Region, s: &Settings, classic_bar: bool) -> Vec<Item> {
-    let builtin = region.items_for(classic_bar);
+    let builtin = match (s.classic() && !classic_bar, region.items()) {
+        #[cfg(windows)]
+        (true, [pane @ .., Item::TaskManager, Item::ControlPanel]) => pane,
+        (_, items) => items,
+    };
     let stored = stored(region, s);
     if stored.is_empty() {
         return builtin.to_vec();
@@ -505,8 +503,8 @@ fn store(s: &mut Settings, region: Region, order: &[Item]) {
             } else {
                 (self::order(Region::PaneActions, s), order.to_vec())
             };
-            let builtin = actions == Region::PaneActions.items()
-                && tools == Region::PaneTools.items_for(s.classic());
+            let builtin =
+                actions == Region::PaneActions.items() && tools == Region::PaneTools.items();
             s.pane_bar_order = if builtin {
                 Vec::new()
             } else {
@@ -519,7 +517,7 @@ fn store(s: &mut Settings, region: Region, order: &[Item]) {
 /// Whether `item` was taken off.
 pub(crate) fn is_hidden(item: Item, s: &Settings) -> bool {
     #[cfg(windows)]
-    if item == Item::ControlPanel {
+    if item == Item::ControlPanel && s.classic() {
         return !s.classic_control_panel;
     }
     match item.region() {
@@ -636,7 +634,7 @@ pub(crate) fn set_hidden(s: &mut Settings, item: Item, hidden: bool) {
         return;
     }
     #[cfg(windows)]
-    if item == Item::ControlPanel {
+    if item == Item::ControlPanel && s.classic() {
         s.classic_control_panel = !hidden;
         return;
     }
@@ -736,9 +734,7 @@ pub(crate) fn hidden_text(item: Item, hidden: bool) -> String {
 
 /// The items of `area` taken off, in their order (the Shelf after the favorites).
 pub(crate) fn hidden_items(area: Area, s: &Settings) -> Vec<Item> {
-    area.hideable(s.classic())
-        .filter(|item| is_hidden(*item, s))
-        .collect()
+    area.hideable().filter(|item| is_hidden(*item, s)).collect()
 }
 
 /// Whether `area` is arranged as built in: nothing moved, nothing hidden.
@@ -1043,7 +1039,18 @@ mod tests {
         );
         assert_eq!(
             keys(&order(Region::PaneTools, &s)),
-            ["sort", "view", "sync", "compare", "split", "preview"]
+            [
+                "sort",
+                "view",
+                "sync",
+                "compare",
+                "split",
+                #[cfg(windows)]
+                "task_manager",
+                #[cfg(windows)]
+                "control_panel",
+                "preview",
+            ]
         );
     }
 
@@ -1069,7 +1076,14 @@ mod tests {
         assert!(hidden_items(Area::PaneBar, &s).contains(&Item::ControlPanel));
         set_hidden(&mut s, Item::ControlPanel, false);
         s.select_layout_profile(LayoutProfile::Arke);
-        assert!(!order(Region::PaneTools, &s).contains(&Item::ControlPanel));
+        assert!(
+            Bar::of(&s)
+                .tools
+                .ends_with(&[Item::TaskManager, Item::ControlPanel])
+        );
+        assert!(!is_hidden(Item::ControlPanel, &s));
+        set_hidden(&mut s, Item::ControlPanel, true);
+        assert!(hidden_items(Area::PaneBar, &s).contains(&Item::ControlPanel));
         s.select_layout_profile(LayoutProfile::Classic);
         assert!(!is_hidden(Item::ControlPanel, &s));
         let before = reset(&mut s, Area::PaneBar);
@@ -1078,6 +1092,10 @@ mod tests {
         assert!(!is_hidden(Item::ControlPanel, &s));
         set_hidden(&mut s, Item::ControlPanel, true);
         assert!(is_all_builtin(&s));
+        s.select_layout_profile(LayoutProfile::Arke);
+        assert!(is_hidden(Item::ControlPanel, &s));
+        reset(&mut s, Area::PaneBar);
+        assert!(!is_hidden(Item::ControlPanel, &s));
     }
 
     /// Shift+Alt with an arrow moves an item past the next one drawn, skipping the ones not drawn
@@ -1240,7 +1258,18 @@ mod tests {
         move_among(&mut s, Item::NewFolder, &actions, KeyMove::Earlier);
         assert_eq!(
             keys(&order(Region::PaneTools, &s)),
-            ["split", "sort", "view", "sync", "compare", "preview"]
+            [
+                "split",
+                "sort",
+                "view",
+                "sync",
+                "compare",
+                "preview",
+                #[cfg(windows)]
+                "task_manager",
+                #[cfg(windows)]
+                "control_panel",
+            ]
         );
         assert_eq!(
             keys(&order(Region::PaneActions, &s))[..2],

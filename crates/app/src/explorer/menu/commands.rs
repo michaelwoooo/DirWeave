@@ -378,6 +378,8 @@ impl Explorer {
                 }
             }
             // The same as the buttons in the pane row.
+            #[cfg(windows)]
+            C::WindowTool(tool) => tool.dispatch(window, cx),
             C::ToggleSync => cx.emit(ExplorerEvent::ToggleSync),
             C::ToggleCompare => cx.emit(ExplorerEvent::ToggleCompare),
             C::SetBackground => {

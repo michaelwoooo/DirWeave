@@ -170,8 +170,7 @@ pub(super) struct RowParts {
     pub(super) view: f32,
     /// Sort, with the gap after it (zero: there is none, while searching).
     pub(super) sort: f32,
-    /// Synchronized browsing and compare, with the gap before them (zero: there are none, but in
-    /// a split tab's last pane).
+    /// Synchronized browsing, compare and Windows tools fold together, including their gaps.
     pub(super) toggles: f32,
     /// "⋯" among the view tools, with the gap after it, where nothing is selected to hold it.
     pub(super) more: f32,

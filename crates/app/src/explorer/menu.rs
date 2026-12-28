@@ -302,6 +302,8 @@ pub(crate) enum MenuCommand {
     HoldingProcesses,
     #[cfg(windows)]
     RelatedProcesses,
+    #[cfg(windows)]
+    WindowTool(super::toolbar::WindowTool),
     /// Split view, from the pane row's "⋯": synchronized browsing on or off.
     ToggleSync,
     /// Split view, from the pane row's "⋯": compare the two folders, or stop.
@@ -387,6 +389,8 @@ pub(crate) const fn glyph_for(command: MenuCommand) -> Option<Icon> {
         C::HoldingProcesses => Icon::Lock,
         #[cfg(windows)]
         C::RelatedProcesses => Icon::Window,
+        #[cfg(windows)]
+        C::WindowTool(tool) => tool.icon,
         C::ToggleSync => Icon::Link,
         C::ToggleCompare => Icon::Compare,
         _ => return None,
@@ -432,6 +436,8 @@ pub(crate) const fn command_id(command: MenuCommand) -> Option<&'static str> {
         C::ViewDetails => "view_details",
         C::ViewList => "view_list",
         C::ViewPhotos => "view_photos",
+        #[cfg(windows)]
+        C::WindowTool(tool) => tool.id,
         C::ToggleSync => "toggle_sync_browsing",
         C::ToggleCompare => "compare_folders",
         C::Paste => "paste",

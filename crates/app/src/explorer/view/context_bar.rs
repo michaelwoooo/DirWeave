@@ -356,8 +356,8 @@ impl Explorer {
 
     /// View tools: sort, details/icons/columns with the view options flyout, synchronized
     /// browsing and compare (split view), preview pane, split, in the order arranged and without
-    /// the hidden ones (`layout.rs`). Sort, the switcher and the dual pane toggles fold as `fold`
-    /// says (#474): the switcher gives way to the view options button alone, Sort and the toggles
+    /// the hidden ones (`layout.rs`). Sort, the switcher, the dual pane toggles and Windows tools
+    /// fold as `fold` says (#474): the switcher gives way to the view options button alone, others
     /// move into "⋯" (the selection's, or one here with nothing selected), which stays first. The
     /// preview and split toggles never fold; they are measured with the rest
     /// ([`Self::row_layout`] counts them in).
@@ -415,6 +415,21 @@ impl Explorer {
                         }),
                     );
                     tools.push(self.bar_item(Item::Split, split, cx));
+                }
+                #[cfg(windows)]
+                _ if shown
+                    && !fold.toggles_folded()
+                    && let Some(tool) = super::super::toolbar::WindowTool::for_item(*item) =>
+                {
+                    let button = action_button(
+                        tool.id,
+                        tool.icon,
+                        crate::commands::with_key(item.name(), tool.id, cx),
+                        Tone::Normal,
+                        true,
+                        move |_, window, cx| tool.dispatch(window, cx),
+                    );
+                    tools.push(self.bar_item(*item, button, cx));
                 }
                 _ => {}
             }
@@ -738,6 +753,9 @@ impl Explorer {
         } else {
             px(0.)
         };
+        #[cfg(windows)]
+        let toggles =
+            toggles + (theme::h_ctl_sm() + theme::s_4()) * self.window_tools().count() as f32;
         // The preview and split toggles, which never fold, unless hidden.
         let fixed = toggle
             * f32::from(u8::from(bar.shows(Item::Preview)) + u8::from(bar.shows(Item::Split)));

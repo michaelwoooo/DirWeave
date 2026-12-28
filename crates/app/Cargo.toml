@@ -2,7 +2,7 @@
 name = "arke-app"
 authors = ["Mr.聽風"]
 description = "DirWeave: a Windows file manager based on Arke"
-version = "1.4.2"
+version = "1.4.3"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
