@@ -331,6 +331,8 @@ fn every_page_is_searched(cx: &mut TestAppContext) {
             9,
             &[
                 "settings.takeover",
+                #[cfg(all(windows, feature = "standalone"))]
+                "settings.this_pc",
                 "settings.win_e",
                 START_MENU,
                 "settings.external_preview",

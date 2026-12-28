@@ -141,6 +141,19 @@ pub enum Route {
     Explorer(String),
 }
 
+/// Only the This PC root, never a phone or another child under it.
+pub fn is_this_pc(arg: &str) -> bool {
+    let name = arg.trim().trim_matches('"').trim_end_matches('\\');
+    let root = name.get(..6).filter(|p| p.eq_ignore_ascii_case("shell:"));
+    match root {
+        Some(_) => {
+            name[6..].eq_ignore_ascii_case(THIS_PC)
+                || name[6..].eq_ignore_ascii_case("MyComputerFolder")
+        }
+        None => name.eq_ignore_ascii_case(THIS_PC),
+    }
+}
+
 /// Decides, before anything is initialized, where a folder argument goes. The shell passes `%1` for
 /// every folder it opens, virtual ones included (`::{CLSID}` for Control Panel, This PC, ...).
 /// Home, This PC, Quick access, the Recycle Bin and listable paths stay; Control Panel, search

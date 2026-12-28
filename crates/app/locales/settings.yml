@@ -4119,6 +4119,38 @@ settings.single_window_desc:
   it: Le cartelle aperte da altrove si aprono come schede, non in nuove finestre
   pl: Foldery otwierane z innych miejsc otwierają się jako karty, a nie nowe okna
   uk: Папки, відкриті ззовні, відкриваються як вкладки, а не нові вікна
+settings.this_pc:
+  en: "Open the desktop This PC icon in DirWeave"
+  zh-TW: "用 DirWeave 開啟桌面上的「本機」"
+  zh-CN: "接管桌面「此电脑」"
+  de: "Desktopsymbol „Dieser PC“ in DirWeave öffnen"
+  es: "Abrir el icono de escritorio Este equipo en DirWeave"
+  pt-BR: "Abrir o ícone Este Computador da área de trabalho no DirWeave"
+  ja: "デスクトップの「PC」を DirWeave で開く"
+  ru: "Открывать значок «Этот компьютер» на рабочем столе в DirWeave"
+  fr: "Ouvrir l’icône Ce PC du bureau dans DirWeave"
+  ko: "바탕 화면의 내 PC를 DirWeave로 열기"
+  th: "เปิดไอคอนพีซีเครื่องนี้บนเดสก์ท็อปใน DirWeave"
+  vi: "Mở biểu tượng This PC trên màn hình nền bằng DirWeave"
+  it: "Apri l’icona Questo PC del desktop in DirWeave"
+  pl: "Otwieraj ikonę Ten komputer z pulpitu w DirWeave"
+  uk: "Відкривати піктограму «Цей ПК» на робочому столі в DirWeave"
+settings.this_pc_desc:
+  en: "Also enables folder handling and background mode. Win+E is separate."
+  zh-TW: "會一併開啟資料夾接管和背景執行，不影響 Win+E。"
+  zh-CN: "同时开启文件夹接管和后台运行，不影响 Win+E。"
+  de: "Aktiviert auch die Ordnerübernahme und den Hintergrundbetrieb. Win+E bleibt unabhängig."
+  es: "También activa la apertura de carpetas y la ejecución en segundo plano. Win+E es independiente."
+  pt-BR: "Também ativa a abertura de pastas e a execução em segundo plano. Win+E é independente."
+  ja: "フォルダーの関連付けとバックグラウンド実行も有効になります。Win+E は別設定です。"
+  ru: "Также включает открытие папок и фоновый режим. Win+E настраивается отдельно."
+  fr: "Active aussi l’ouverture des dossiers et l’exécution en arrière-plan. Win+E est indépendant."
+  ko: "폴더 열기와 백그라운드 실행도 켭니다. Win+E는 별도로 설정합니다."
+  th: "เปิดการจัดการโฟลเดอร์และการทำงานเบื้องหลังด้วย แยกจาก Win+E"
+  vi: "Đồng thời bật mở thư mục và chạy nền. Win+E được đặt riêng."
+  it: "Abilita anche l’apertura delle cartelle e l’esecuzione in background. Win+E è indipendente."
+  pl: "Włącza też otwieranie folderów i pracę w tle. Win+E ustawia się osobno."
+  uk: "Також вмикає відкриття папок і роботу у фоновому режимі. Win+E налаштовується окремо."
 settings.win_e:
   en: "Win+E and the File Explorer icon open Arke too"
   zh-TW: "Win+E 和檔案總管圖示也開 Arke"

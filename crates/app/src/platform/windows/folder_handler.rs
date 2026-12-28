@@ -7,7 +7,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use arke_core::folder_handler::{self, BackupStore, FileBackup, Registry, VerbMode};
+use arke_core::folder_handler::{
+    self, BackupStore, DirWeaveFolders, FileBackup, Registry, VerbMode,
+};
 use gpui::{App, Entity};
 
 use super::machine_class;
@@ -303,7 +305,7 @@ pub(crate) fn follow_registration(store: &Entity<SettingsStore>, resident: bool,
 
 const DIRWEAVE_BACKUP: &str = "dirweave-shell.json";
 
-fn sync_folders(wanted: Option<bool>) -> bool {
+fn sync_folders(wanted: Option<DirWeaveFolders>) -> bool {
     let (Ok(exe), Some(dir)) = (std::env::current_exe(), settings_dir()) else {
         return false;
     };
@@ -318,7 +320,14 @@ fn sync_folders(wanted: Option<bool>) -> bool {
         wanted,
         &super::folder_com::works,
     ) {
-        Ok(()) => true,
+        Ok(changed) => {
+            if changed {
+                use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
+                // SAFETY: SHCNE_ASSOCCHANGED takes no item pointers.
+                unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+            }
+            true
+        }
         Err(err) => {
             log::warn!("DirWeave folder integration: {err}");
             false
@@ -340,14 +349,17 @@ pub(crate) fn remove_integration(uninstall: bool) -> bool {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Integration {
     startup: bool,
-    folders: Option<bool>,
+    folders: Option<DirWeaveFolders>,
 }
 
 impl Integration {
     fn of(s: &crate::settings::Settings) -> Self {
         Self {
             startup: s.autostart,
-            folders: (s.keep_running && s.open_folders_in_arke).then_some(s.win_e_opens_arke),
+            folders: (s.keep_running && s.open_folders_in_arke).then_some(DirWeaveFolders {
+                win_e: s.win_e_opens_arke,
+                this_pc: s.this_pc_opens_dirweave,
+            }),
         }
     }
 }
@@ -360,7 +372,7 @@ fn follow_dirweave(store: &Entity<SettingsStore>, cx: &mut App) {
 fn follow_integration(
     store: &Entity<SettingsStore>,
     startup: impl Fn(bool) -> Result<(), crate::shell::ShellError> + Send + 'static,
-    folders: impl Fn(Option<bool>) -> bool + Send + 'static,
+    folders: impl Fn(Option<DirWeaveFolders>) -> bool + Send + 'static,
     cx: &mut App,
 ) {
     let (tx, rx) = flume::unbounded::<Option<Integration>>();
@@ -427,7 +439,9 @@ fn follow_integration(
                             s.autostart = actual.startup;
                         } else if !startup && Integration::of(s).folders == wanted.folders {
                             s.open_folders_in_arke = actual.folders.is_some();
-                            s.win_e_opens_arke = actual.folders == Some(true);
+                            let options = actual.folders.unwrap_or_default();
+                            s.win_e_opens_arke = options.win_e;
+                            s.this_pc_opens_dirweave = options.this_pc;
                             s.keep_running |= s.open_folders_in_arke;
                         }
                     },
@@ -591,20 +605,23 @@ mod tests {
             s.toggle_folder_handler();
             s.autostart = true;
         });
-        assert_eq!(next(), Some(false));
+        let options = |win_e, this_pc| Some(DirWeaveFolders { win_e, this_pc });
+        assert_eq!(next(), options(false, false));
         assert!(logged.recv().unwrap());
         assert_eq!(
             reg.text(DIR_CMD, "DelegateExecute").as_deref(),
             Some(folder_handler::DIRWEAVE_CLSID)
         );
+        set(cx, |s| s.this_pc_opens_dirweave = true);
         set(cx, |s| s.win_e_opens_arke = true);
         set(cx, |s| s.win_e_opens_arke = false);
         set(cx, |s| {
             s.toggle_folder_handler();
             s.autostart = false;
         });
-        assert_eq!(next(), Some(true));
-        assert_eq!(next(), Some(false));
+        assert_eq!(next(), options(false, true));
+        assert_eq!(next(), options(true, true));
+        assert_eq!(next(), options(false, true));
         assert_eq!(next(), None);
         assert!(!logged.recv().unwrap());
         assert_eq!(reg.snapshot(), before);
@@ -627,6 +644,7 @@ mod tests {
                     |st| {
                         st.toggle_folder_handler();
                         st.win_e_opens_arke = true;
+                        st.this_pc_opens_dirweave = true;
                     },
                     cx,
                 );
@@ -642,7 +660,7 @@ mod tests {
         }
         cx.update(|cx| {
             let s = &store.read(cx).settings;
-            assert!(!s.open_folders_in_arke && !s.win_e_opens_arke);
+            assert!(!s.open_folders_in_arke && !s.win_e_opens_arke && !s.this_pc_opens_dirweave);
         });
     }
 

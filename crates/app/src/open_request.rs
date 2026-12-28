@@ -69,6 +69,7 @@ fn open_line(
 ) -> String {
     let what = match (page, path) {
         (Some(Page::Home), _) => "Home".to_owned(),
+        (Some(Page::ThisPc), _) => "This PC".to_owned(),
         (Some(Page::RecycleBin), _) => "the Recycle Bin".to_owned(),
         (None, Some(path)) => path.display().to_string(),
         (None, None) => "no folder".to_owned(),
@@ -393,10 +394,7 @@ fn open_target_in(
     {
         return Some(host);
     }
-    // Win+E (File Explorer's Home) with no window open: Arke starting, as "New windows open to"
-    // says (the last session, say).
-    let asked =
-        (target != Target::Home || last_window(cx).is_some()).then_some(Asked { target, select });
+    let asked = Some(Asked { target, select });
     let window = open_explorer_window(cx, services, asked, None, Instant::now(), received)?;
     let shown = window.update(cx, |_, window, _| {
         bring_to_front(window, explorer_thread);
@@ -480,7 +478,14 @@ pub(crate) fn handle_open(
     if let Some(page) = open.page {
         // A request that keeps coming back opens nothing more; it counts as handled, or the
         // sender would open a window itself.
-        !act_on(cx, &page.target()) || open_target(cx, services, page.target(), &[], None)
+        if !act_on(cx, &page.target()) {
+            return true;
+        }
+        // Older Win+E requests restore the startup location. Explicit This PC requests don't.
+        if page == Page::Home && last_window(cx).is_none() {
+            return open_fresh(cx, services, received);
+        }
+        open_target(cx, services, page.target(), &[], None)
     } else if bench.is_some() || open.new_window {
         open_in_front(cx, services, open.path, bench, started_at, received)
     } else if let Some(path) = open.path {

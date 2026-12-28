@@ -1188,6 +1188,8 @@ pub(crate) struct Settings {
     /// With `open_folders_in_arke`, Win+E and File Explorer started from the taskbar or Start
     /// (the same verb) open Arke too. Off: File Explorer started on purpose stays File Explorer.
     pub(crate) win_e_opens_arke: bool,
+    /// Open the This PC shell root on Home, independently of the Win+E startup location.
+    pub(crate) this_pc_opens_dirweave: bool,
     /// One window: folders from other programs (#11), Win+E and Arke started again open as a tab
     /// in the window used last instead of a window of their own. "Open in new window" still opens
     /// one. Before 0.7 `open_external_in_tab` (see [`Settings::migrate_single_window`]).
@@ -1503,6 +1505,7 @@ impl Default for Settings {
             dirweave_integration: false,
             open_folders_in_arke: false,
             win_e_opens_arke: false,
+            this_pc_opens_dirweave: false,
             single_window: true,
             nav_scope: NavScope::AcrossTabs,
             swipe_nav: true,
@@ -2319,6 +2322,7 @@ pub(crate) fn turn_off_takeover(path: &Path) -> bool {
     }
     settings.open_folders_in_arke = false;
     settings.win_e_opens_arke = false;
+    settings.this_pc_opens_dirweave = false;
     settings.dirweave_integration = settings.autostart;
     save(path, &settings).is_ok()
 }
@@ -2331,24 +2335,48 @@ pub(crate) fn clear_dirweave_integration(path: &Path, uninstall: bool) -> bool {
     let Some(mut s) = load(path) else {
         return false;
     };
-    if !s.open_folders_in_arke && !s.win_e_opens_arke && !(uninstall && s.autostart) {
+    if !s.open_folders_in_arke
+        && !s.win_e_opens_arke
+        && !s.this_pc_opens_dirweave
+        && !(uninstall && s.autostart)
+    {
         return true;
     }
     s.open_folders_in_arke = false;
     s.win_e_opens_arke = false;
+    s.this_pc_opens_dirweave = false;
     s.autostart &= !uninstall;
     s.dirweave_integration = s.autostart;
     save(path, &s).is_ok()
 }
 
-/// The "Win+E and the File Explorer icon open Arke too" switch, read straight from the settings
-/// file before anything else starts (the folder handler deciding where Home goes). Off when the
-/// file is missing or unreadable; nothing is written.
-pub(crate) fn home_opens_arke() -> bool {
-    file_switch("win_e_opens_arke")
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ShellHome {
+    Explorer,
+    Startup,
+    ThisPc,
 }
 
-/// `redirection_guard_by_policy`, read straight from the settings file like [`home_opens_arke`]:
+/// COM and a cold command-line launch both run before UI settings are available.
+pub(crate) fn shell_home(name: &str) -> ShellHome {
+    shell_home_with(name, cfg!(feature = "standalone"), file_switch)
+}
+
+fn shell_home_with(name: &str, dirweave: bool, enabled: impl Fn(&str) -> bool) -> ShellHome {
+    if dirweave && arke_core::takeover::is_this_pc(name) {
+        if enabled("this_pc_opens_dirweave") {
+            ShellHome::ThisPc
+        } else {
+            ShellHome::Explorer
+        }
+    } else if enabled("win_e_opens_arke") {
+        ShellHome::Startup
+    } else {
+        ShellHome::Explorer
+    }
+}
+
+/// `redirection_guard_by_policy`, read straight from the settings file like [`shell_home`]:
 /// startup decides with it before the settings are loaded, and only when RedirectionGuard is on.
 pub(crate) fn redirection_guard_by_policy() -> bool {
     file_switch("redirection_guard_by_policy")
@@ -2898,6 +2926,15 @@ impl Settings {
             self.keep_running = true;
         } else {
             self.win_e_opens_arke = false;
+            self.this_pc_opens_dirweave = false;
+        }
+    }
+
+    pub(crate) fn toggle_this_pc(&mut self) {
+        self.this_pc_opens_dirweave = !(self.this_pc_opens_dirweave && self.open_folders_in_arke);
+        if self.this_pc_opens_dirweave {
+            self.open_folders_in_arke = true;
+            self.keep_running = true;
         }
     }
 
@@ -2909,6 +2946,7 @@ impl Settings {
         }
         self.open_folders_in_arke &= self.keep_running;
         self.win_e_opens_arke &= self.open_folders_in_arke;
+        self.this_pc_opens_dirweave &= self.open_folders_in_arke;
         self.dirweave_integration = self.open_folders_in_arke || self.autostart;
     }
 
@@ -2949,6 +2987,7 @@ impl Settings {
             from.dirweave_integration = self.dirweave_integration;
             from.open_folders_in_arke = self.open_folders_in_arke;
             from.win_e_opens_arke = self.win_e_opens_arke;
+            from.this_pc_opens_dirweave = self.this_pc_opens_dirweave;
             from.autostart = self.autostart;
             from.keep_running |= self.open_folders_in_arke;
             from.start_menu = false;
@@ -2984,20 +3023,77 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dirweave_this_pc_is_opt_in_and_round_trips() {
+        let mut s = decode(br#"{"keep_running":false}"#).unwrap();
+        assert!(!s.this_pc_opens_dirweave);
+        s.toggle_this_pc();
+        assert!(s.this_pc_opens_dirweave && s.open_folders_in_arke && s.keep_running);
+        assert!(!s.win_e_opens_arke);
+        s.dirweave_integration = true;
+        let mut saved = decode(&serde_json::to_vec(&s).unwrap()).unwrap();
+        saved.normalize_integration(true);
+        assert!(saved.this_pc_opens_dirweave);
+        saved.win_e_opens_arke = true;
+        saved.toggle_this_pc();
+        assert!(saved.win_e_opens_arke && !saved.this_pc_opens_dirweave);
+        saved.toggle_this_pc();
+        saved.toggle_folder_handler();
+        assert!(
+            !saved.open_folders_in_arke && !saved.this_pc_opens_dirweave && !saved.win_e_opens_arke
+        );
+    }
+
+    #[test]
+    fn dirweave_shell_home_separates_this_pc_from_startup() {
+        use ShellHome::{Explorer, Startup, ThisPc};
+        for win_e in [false, true] {
+            for this_pc in [false, true] {
+                let enabled = |key: &str| match key {
+                    "win_e_opens_arke" => win_e,
+                    "this_pc_opens_dirweave" => this_pc,
+                    _ => panic!("unexpected key: {key}"),
+                };
+                for name in [
+                    "shell:MyComputerFolder",
+                    "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+                    r"Shell:::{20d04fe0-3aea-1069-a2d8-08002b30309d}\",
+                ] {
+                    assert_eq!(
+                        shell_home_with(name, true, enabled),
+                        if this_pc { ThisPc } else { Explorer }
+                    );
+                    assert_eq!(
+                        shell_home_with(name, false, enabled),
+                        if win_e { Startup } else { Explorer }
+                    );
+                }
+                assert_eq!(
+                    shell_home_with("shell:HomeFolder", true, enabled),
+                    if win_e { Startup } else { Explorer }
+                );
+            }
+        }
+    }
+
+    #[test]
     fn dirweave_requires_new_consent_and_a_fixed_install() {
         let mut s = Settings {
             open_folders_in_arke: true,
             win_e_opens_arke: true,
+            this_pc_opens_dirweave: true,
             autostart: true,
             ..Settings::default()
         };
         let mut old = s.clone();
         old.normalize_integration(true);
         assert!(!old.open_folders_in_arke && !old.win_e_opens_arke && !old.autostart);
+        assert!(!old.this_pc_opens_dirweave);
         s.dirweave_integration = true;
         s.normalize_integration(true);
         assert!(s.open_folders_in_arke && s.win_e_opens_arke && s.autostart);
+        assert!(s.this_pc_opens_dirweave);
         s.normalize_integration(false);
+        assert!(!s.this_pc_opens_dirweave);
         assert!(!s.open_folders_in_arke && !s.win_e_opens_arke && !s.autostart);
         assert!(s.keep_running && s.tray_icon);
     }

@@ -936,6 +936,35 @@ fn with_single_window_off_the_folder_opens_in_front_of_the_last_session(cx: &mut
     assert_eq!(saved_firsts(cx), [p(r"C:\d"), p(r"C:\a"), p(r"C:\c")]);
 }
 
+#[gpui::test]
+fn this_pc_opens_home_instead_of_the_start_folder_and_reuses_it(cx: &mut TestAppContext) {
+    let fs = fake_fs();
+    no_window_yet(cx);
+    settings(cx, |s| {
+        s.start_location = StartLocation::Home;
+        s.single_window = true;
+    });
+    let services = services(&fs);
+    for _ in 0..2 {
+        let open = OpenRequest {
+            page: Some(crate::instance::Page::ThisPc),
+            from_handler: true,
+            ..request(None, false)
+        };
+        assert!(cx.update(|cx| crate::open_request::handle_open(
+            cx,
+            &services,
+            open,
+            Instant::now()
+        )));
+        settle(cx);
+        let windows = workspaces(cx);
+        assert_eq!(windows.len(), 1);
+        assert_eq!(tabs_of(windows[0], cx).len(), 1);
+        assert_eq!(page_of(windows[0], cx), Some(t!("home.title").into_owned()));
+    }
+}
+
 /// Win+E (File Explorer's Home) with no window open is Arke starting: the last session, without
 /// a Home tab beside it.
 #[gpui::test]

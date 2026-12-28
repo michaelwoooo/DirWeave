@@ -104,6 +104,7 @@ const SWITCHES: &[Binding] = switches![
     double_click_closes_tab,
     open_folders_in_arke,
     win_e_opens_arke,
+    this_pc_opens_dirweave,
     plugins_enabled,
     compare_enabled,
 ];
@@ -389,17 +390,18 @@ impl Draft {
         }
         if changed("cfg_keep_running") && !s.keep_running {
             s.open_folders_in_arke = false;
-            s.win_e_opens_arke = false;
-        }
-        if installed && changed("cfg_win_e_opens_arke") && s.win_e_opens_arke {
-            s.open_folders_in_arke = true;
-        }
-        if !s.open_folders_in_arke && changed("cfg_open_folders_in_arke") {
-            s.win_e_opens_arke = false;
-        } else if s.open_folders_in_arke
-            && (changed("cfg_open_folders_in_arke") || changed("cfg_win_e_opens_arke"))
+        } else if installed
+            && ((changed("cfg_win_e_opens_arke") && s.win_e_opens_arke)
+                || (changed("cfg_this_pc_opens_dirweave") && s.this_pc_opens_dirweave))
         {
+            s.open_folders_in_arke = true;
             s.keep_running = true;
+        } else if changed("cfg_open_folders_in_arke") && s.open_folders_in_arke {
+            s.keep_running = true;
+        }
+        if !s.open_folders_in_arke {
+            s.win_e_opens_arke = false;
+            s.this_pc_opens_dirweave = false;
         }
     }
 }
@@ -407,7 +409,10 @@ impl Draft {
 pub(super) fn installed_only(key: &str) -> bool {
     matches!(
         key,
-        "cfg_autostart" | "cfg_open_folders_in_arke" | "cfg_win_e_opens_arke"
+        "cfg_autostart"
+            | "cfg_open_folders_in_arke"
+            | "cfg_win_e_opens_arke"
+            | "cfg_this_pc_opens_dirweave"
     )
 }
 

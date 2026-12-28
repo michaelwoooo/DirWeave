@@ -44,7 +44,7 @@ pub(crate) struct OpenRequest {
     pub(crate) bench_out: Option<PathBuf>,
     /// Sender start time in Unix ms, so measurements start from the moment of launch
     pub(crate) launched_unix_ms: u64,
-    /// Open a page instead of a folder (the Recycle Bin; "home" from older versions' Win+E)
+    /// Open a page instead of a folder ("home" is older versions' Win+E).
     pub(crate) page: Option<Page>,
     /// A window of its own even in single window mode ("Open in new window", the jump list's
     /// New window)
@@ -58,13 +58,14 @@ pub(crate) struct OpenRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Page {
     Home,
+    ThisPc,
     RecycleBin,
 }
 
 impl Page {
     pub(crate) const fn target(self) -> arke_core::takeover::Target {
         match self {
-            Self::Home => arke_core::takeover::Target::Home,
+            Self::Home | Self::ThisPc => arke_core::takeover::Target::Home,
             Self::RecycleBin => arke_core::takeover::Target::RecycleBin,
         }
     }
@@ -181,6 +182,7 @@ pub(crate) fn encode(req: &Request) -> Vec<u8> {
             let page = match open.page {
                 None => "",
                 Some(Page::Home) => "home",
+                Some(Page::ThisPc) => "this-pc",
                 Some(Page::RecycleBin) => "recycle",
             };
             push_field(&mut w, &utf16(page));
@@ -222,6 +224,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Option<Request> {
             // Absent when an older Arke sent it.
             let page = match fields.next().and_then(as_string).as_deref() {
                 Some("home") => Some(Page::Home),
+                Some("this-pc") => Some(Page::ThisPc),
                 Some("recycle") => Some(Page::RecycleBin),
                 _ => None,
             };
@@ -351,6 +354,15 @@ mod tests {
     fn protocol_round_trip() {
         let reqs = [
             Request::Quit,
+            Request::Open(OpenRequest {
+                path: None,
+                bench: None,
+                bench_out: None,
+                launched_unix_ms: 0,
+                page: Some(Page::ThisPc),
+                new_window: false,
+                from_handler: true,
+            }),
             Request::Open(OpenRequest {
                 // Non-ASCII and a space, to cover the encoding.
                 path: Some(PathBuf::from(r"C:\Users\測試\報告 2026")),

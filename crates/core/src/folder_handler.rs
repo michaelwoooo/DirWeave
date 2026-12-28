@@ -67,11 +67,12 @@ const FOLDER_VERBS: [(&str, &str); 3] = [
     ("explore", OPEN_ARGS),
     (NEW_WINDOW_VERB, NEW_WINDOW_ARGS),
 ];
+const THIS_PC_CLSID: &str = "{20D04FE0-3AEA-1069-A2D8-08002B30309D}";
 /// The places Win+E opens: Quick access (Windows 10), Home (Windows 11) and This PC.
 const HOME_CLSIDS: [&str; 3] = [
     "{679f85cb-0220-4080-b29b-5540cc05aab6}",
     "{f874310e-b6b7-47dc-bc84-b9e6b38f5903}",
-    "{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+    THIS_PC_CLSID,
 ];
 /// The shell's own handler of the folder verbs.
 const STOCK_CLSID: &str = "{11dbb47c-a525-400b-9e80-a54615a090c0}";
@@ -321,36 +322,39 @@ fn specs(exe: &Path, win_e: bool, mode: VerbMode) -> Vec<Spec> {
     // Before the `Folder` verb that they keep Win+E from.
     let mut out: Vec<Spec> = HOME_CLSIDS.iter().flat_map(|id| home_specs(id)).collect();
     for (verb, args) in FOLDER_VERBS {
-        let key = verb_key(verb);
-        let command = Spec {
-            key: key.clone(),
-            value: "",
-            data: format!(r#""{}"{args}"#, exe.display()),
-            pattern: Pattern::Command(args.into()),
-            stock: false,
-        };
-        // Empty: the shell runs the default value instead of the stock handler. Arke's class id:
-        // the shell calls Arke over COM; the command stays for callers that ignore it.
-        let delegate = Spec {
-            key,
-            value: "DelegateExecute",
-            data: match mode {
-                VerbMode::Com => ARKE_CLSID.to_owned(),
-                VerbMode::Command => String::new(),
-            },
-            pattern: Pattern::Delegate,
-            stock: false,
-        };
-        match mode {
-            VerbMode::Com => out.extend([delegate, command]),
-            VerbMode::Command => out.extend([command, delegate]),
-        }
+        out.extend(verb_specs(exe, verb_key(verb), args, mode));
     }
     out.push(com_class_spec(exe));
     if win_e {
         out.extend(win_e_specs(exe));
     }
     out
+}
+
+fn verb_specs(exe: &Path, key: String, args: &str, mode: VerbMode) -> [Spec; 2] {
+    let command = Spec {
+        key: key.clone(),
+        value: "",
+        data: format!(r#""{}"{args}"#, exe.display()),
+        pattern: Pattern::Command(args.into()),
+        stock: false,
+    };
+    // Empty: the shell runs the default value instead of the stock handler. Arke's class id:
+    // the shell calls Arke over COM; the command stays for callers that ignore it.
+    let delegate = Spec {
+        key,
+        value: "DelegateExecute",
+        data: match mode {
+            VerbMode::Com => ARKE_CLSID.to_owned(),
+            VerbMode::Command => String::new(),
+        },
+        pattern: Pattern::Delegate,
+        stock: false,
+    };
+    match mode {
+        VerbMode::Com => [delegate, command],
+        VerbMode::Command => [command, delegate],
+    }
 }
 
 /// "Open in new window" of a place of [`HOME_CLSIDS`], as Windows has it under `Folder` (the same
@@ -555,8 +559,39 @@ fn dirweave_class() -> String {
     classes_key(&format!(r"CLSID\{DIRWEAVE_CLSID}\LocalServer32"))
 }
 
-fn dirweave_specs(exe: &Path, win_e: bool) -> Vec<Spec> {
-    let mut list = specs(exe, win_e, VerbMode::Com);
+/// Optional entry points in addition to the installed folder handler.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DirWeaveFolders {
+    /// Win+E and launchers using the same shell verb.
+    pub win_e: bool,
+    /// The default action of the This PC namespace root.
+    pub this_pc: bool,
+}
+
+fn this_pc_shell() -> String {
+    classes_key(&format!(r"CLSID\{THIS_PC_CLSID}\shell"))
+}
+
+fn dirweave_specs(exe: &Path, options: DirWeaveFolders) -> Vec<Spec> {
+    let mut list = specs(exe, options.win_e, VerbMode::Com);
+    if options.this_pc {
+        // This PC's default verb can be "none". Publish the default only after its command
+        // exists; leave opennewwindow (the taskbar and Win+E path) and Manage alone.
+        let shell = this_pc_shell();
+        list.extend(verb_specs(
+            exe,
+            format!(r"{shell}\open\command"),
+            OPEN_ARGS,
+            VerbMode::Com,
+        ));
+        list.push(Spec {
+            key: shell,
+            value: "",
+            data: "open".into(),
+            pattern: Pattern::Literal("open".into()),
+            stock: true,
+        });
+    }
     let class = com_class_key();
     for spec in &mut list {
         if spec.key == class {
@@ -576,7 +611,8 @@ fn dirweave_specs(exe: &Path, win_e: bool) -> Vec<Spec> {
 }
 
 /// Apply only a verified per-user COM handler. A missing backup never authorizes
-/// removing shared shell defaults. `None` restores, `Some` selects Win+E as well.
+/// removing shared shell defaults. `None` restores the entire integration. Returns whether
+/// associations changed, so the shell does not have to refresh on every startup.
 ///
 /// # Errors
 /// Returns the registration, verification or recovery failure. A failed write
@@ -585,10 +621,16 @@ pub fn sync_dirweave(
     reg: &dyn Registry,
     store: &dyn BackupStore,
     exe: &Path,
-    wanted: Option<bool>,
+    wanted: Option<DirWeaveFolders>,
     check: &dyn Fn() -> bool,
-) -> Result<(), Error> {
-    let all = dirweave_specs(exe, true);
+) -> Result<bool, Error> {
+    let all = dirweave_specs(
+        exe,
+        DirWeaveFolders {
+            win_e: true,
+            this_pc: true,
+        },
+    );
     let saved = store.load()?;
     if let Some(b) = &saved {
         if b.version != 1
@@ -605,17 +647,13 @@ pub fn sync_dirweave(
     } else if handled_by(reg, exe) {
         return Err(Error::Backup("missing DirWeave shell backup".into()));
     }
-    let Some(win_e) = wanted else {
+    let Some(options) = wanted else {
         if saved.is_some() {
-            restore(reg, store)?;
+            return Ok(restore(reg, store)?.values > 0);
         }
-        return Ok(());
+        return Ok(false);
     };
-    let mut entries = if win_e {
-        all
-    } else {
-        dirweave_specs(exe, false)
-    };
+    let mut entries = dirweave_specs(exe, options);
     let class = dirweave_class();
     let server = entries.remove(
         entries
@@ -623,24 +661,31 @@ pub fn sync_dirweave(
             .position(|s| s.key == class)
             .expect("COM class"),
     );
-    let install = || -> Result<(), Error> {
+    let install = || -> Result<bool, Error> {
         apply_specs(reg, store, std::slice::from_ref(&server))?;
         if !check() {
             return Err(Error::Registry("DirWeave COM activation failed".into()));
         }
-        apply_specs(reg, store, &entries)?;
-        if !win_e {
-            drop_win_e(reg, store)?;
+        let mut changes = apply_specs(reg, store, &entries)?.written;
+        if !options.win_e {
+            changes += drop_win_e(reg, store)?;
         }
-        Ok(())
+        if !options.this_pc {
+            let shell = this_pc_shell();
+            let open = format!(r"{shell}\open");
+            let command = format!(r"{open}\command");
+            changes += drop_matching(reg, store, |key| {
+                key == shell || key == open || key == command
+            })?;
+        }
+        Ok(changes > 0)
     };
-    if let Err(err) = install() {
+    install().or_else(|err| {
         if store.load()?.is_some() {
             restore(reg, store)?;
         }
-        return Err(err);
-    }
-    Ok(())
+        Err(err)
+    })
 }
 
 /// Registers only Arke's COM class (for the exe at `exe`), with its backup entry, and leaves the
@@ -802,23 +847,30 @@ fn apply_specs(
 
 /// Puts back the Win+E values Arke wrote and forgets them in the backup; the folder verbs stay.
 fn drop_win_e(reg: &dyn Registry, store: &dyn BackupStore) -> Result<usize, Error> {
+    let class = classes_key(&format!(r"CLSID\{WIN_E_CLSID}"));
+    drop_matching(reg, store, |key| {
+        key.get(..class.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(&class))
+    })
+}
+
+fn drop_matching(
+    reg: &dyn Registry,
+    store: &dyn BackupStore,
+    under: impl Fn(&str) -> bool,
+) -> Result<usize, Error> {
     let Some(mut backup) = store.load()? else {
         return Ok(0);
     };
-    let class = classes_key(&format!(r"CLSID\{WIN_E_CLSID}"));
-    let under = |key: &str| {
-        key.get(..class.len())
-            .is_some_and(|head| head.eq_ignore_ascii_case(&class))
-    };
-    let (mut win_e, rest): (Vec<BackupEntry>, Vec<BackupEntry>) =
+    let (mut removed, rest): (Vec<BackupEntry>, Vec<BackupEntry>) =
         backup.entries.drain(..).partition(|e| under(&e.key));
-    in_put_back_order(&mut win_e);
-    if win_e.is_empty() {
+    in_put_back_order(&mut removed);
+    if removed.is_empty() {
         backup.entries = rest;
         return Ok(0);
     }
     let mut done = 0;
-    for entry in &win_e {
+    for entry in &removed {
         check_allowed(&entry.key)?;
         if put_back(reg, entry)? == PutBack::Changed {
             done += 1;
@@ -826,7 +878,7 @@ fn drop_win_e(reg: &dyn Registry, store: &dyn BackupStore) -> Result<usize, Erro
     }
     let (mut drop_keys, keep_keys): (Vec<String>, Vec<String>) =
         backup.created_keys.drain(..).partition(|k| under(k));
-    drop_keys.extend(win_e.iter().flat_map(|e| managed_chain(&e.key)));
+    drop_keys.extend(removed.iter().flat_map(|e| managed_chain(&e.key)));
     delete_empty(reg, drop_keys)?;
     backup.entries = rest;
     backup.created_keys = keep_keys;
@@ -937,6 +989,10 @@ pub fn handled_by(reg: &dyn Registry, exe: &Path) -> bool {
     FOLDER_VERBS
         .iter()
         .map(|(verb, _)| verb_key(verb))
+        .chain(std::iter::once(format!(
+            r"{}\open\command",
+            this_pc_shell()
+        )))
         .chain(std::iter::once(classes_key(&format!(
             r"CLSID\{WIN_E_CLSID}\shell\opennewwindow\command"
         ))))
@@ -1322,7 +1378,13 @@ mod tests {
         reg.put(&home, "", "other --home");
         reg.put(&home, "DelegateExecute", "");
         let before = reg.snapshot();
-        let sync = |on, works| sync_dirweave(&reg, &backup, exe, on, &|| works);
+        let sync = |on: Option<bool>, works| {
+            let options = on.map(|win_e| DirWeaveFolders {
+                win_e,
+                this_pc: false,
+            });
+            sync_dirweave(&reg, &backup, exe, options, &|| works)
+        };
         sync(None, false).unwrap();
         assert_eq!(reg.snapshot(), before);
         assert!(sync(Some(true), false).is_err());
@@ -1346,6 +1408,68 @@ mod tests {
         sync(None, false).unwrap();
         assert_eq!(reg.text(&key, "").as_deref(), Some("another manager"));
         assert!(backup.load().unwrap().is_none());
+    }
+
+    #[test]
+    fn dirweave_this_pc_and_win_e_restore_independently() {
+        let reg = MemoryRegistry::default();
+        let backup = MemoryBackup::default();
+        let exe = Path::new(r"C:\My Apps\DirWeave.exe");
+        let shell = this_pc_shell();
+        let command = format!(r"{shell}\open\command");
+        let new_window = format!(r"{shell}\opennewwindow\command");
+        let win_key = win_e_specs(exe)[0].key.clone();
+        reg.put(&shell, "", "none");
+        reg.put(&command, "", "previous");
+        reg.put(&command, "DelegateExecute", "previous class");
+        reg.put(&format!(r"{shell}\Manage\command"), "", "management");
+        let before = reg.snapshot();
+        let sync = |win_e, this_pc| {
+            let options = DirWeaveFolders { win_e, this_pc };
+            assert!(sync_dirweave(&reg, &backup, exe, Some(options), &|| true).unwrap());
+            assert!(!sync_dirweave(&reg, &backup, exe, Some(options), &|| true).unwrap());
+        };
+        for (win_e, this_pc) in [
+            (false, false),
+            (false, true),
+            (true, true),
+            (true, false),
+            (false, true),
+        ] {
+            sync(win_e, this_pc);
+            assert_eq!(reg.text(&win_key, "").is_some(), win_e);
+            assert_eq!(
+                reg.text(&shell, "").unwrap(),
+                if this_pc { "open" } else { "none" }
+            );
+            assert_eq!(
+                reg.text(&command, "DelegateExecute").unwrap(),
+                if this_pc {
+                    DIRWEAVE_CLSID
+                } else {
+                    "previous class"
+                }
+            );
+            assert_eq!(
+                reg.text(&command, "").unwrap(),
+                if this_pc {
+                    r#""C:\My Apps\DirWeave.exe" "%1""#
+                } else {
+                    "previous"
+                }
+            );
+            assert_eq!(
+                reg.text(&new_window, "DelegateExecute").as_deref(),
+                Some(STOCK_CLSID)
+            );
+        }
+        sync_dirweave(&reg, &backup, exe, None, &|| false).unwrap();
+        assert_eq!(reg.snapshot(), before);
+        sync(false, true);
+        reg.put(&shell, "", "another manager");
+        sync(false, false);
+        assert_eq!(reg.text(&shell, "").as_deref(), Some("another manager"));
+        assert_eq!(reg.text(&command, "").as_deref(), Some("previous"));
     }
 
     const EXE: &str = r"C:\Apps\Arke\arke.exe";

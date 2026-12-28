@@ -276,16 +276,15 @@ pub fn run() -> std::process::ExitCode {
                 hand_to_explorer(&target);
                 return std::process::ExitCode::SUCCESS;
             }
-            // Home, This PC and Quick access are where File Explorer starts from Start or the
-            // taskbar: File Explorer started on purpose stays File Explorer unless Win+E is meant to
-            // open Arke too.
-            arke_core::takeover::Route::Arke(Target::Home) if !settings::home_opens_arke() => {
-                hand_to_explorer(target);
-                return std::process::ExitCode::SUCCESS;
-            }
-            // Win+E, Start or the taskbar meant "open the file explorer": start like Arke itself
-            // does, where Settings › "New windows open to" says (last tabs included) (#73).
             arke_core::takeover::Route::Arke(Target::Home) => {
+                args.page = match settings::shell_home(target) {
+                    settings::ShellHome::Explorer => {
+                        hand_to_explorer(target);
+                        return std::process::ExitCode::SUCCESS;
+                    }
+                    settings::ShellHome::Startup => None,
+                    settings::ShellHome::ThisPc => Some(Page::ThisPc),
+                };
                 args.path = None;
             }
             arke_core::takeover::Route::Arke(Target::RecycleBin) => {

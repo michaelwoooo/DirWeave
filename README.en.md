@@ -18,10 +18,10 @@ Keep your source folder on the left and the destination on the right. Each pane 
 
 DirWeave supports **Windows 10 version 1809 or later and Windows 11 (x64)**. Choose one executable under **Assets** on the [DirWeave releases page](https://github.com/michaelwoooo/DirWeave/releases).
 
-| Edition | File for 1.4.3 | How to use it |
+| Edition | File for 1.4.4 | How to use it |
 | --- | --- | --- |
-| **Installer (recommended)** | `DirWeave-1.4.3-x64-Setup.exe` | Choose an empty local folder for your account. Repairs and upgrades reuse the installed path. |
-| **Portable** | `DirWeave-1.4.3-x64-Portable.exe` | Run it in its own writable folder. Take the adjacent `DirWeave.data` folder with you when moving it. |
+| **Installer (recommended)** | `DirWeave-1.4.4-x64-Setup.exe` | Choose an empty local folder for your account. Repairs and upgrades reuse the installed path. |
+| **Portable** | `DirWeave-1.4.4-x64-Portable.exe` | Run it in its own writable folder. Take the adjacent `DirWeave.data` folder with you when moving it. |
 
 The two editions store settings separately. Windows File Explorer remains the default unless you opt in.
 
@@ -68,7 +68,7 @@ This page also controls the built-in Everything search plugin. Third-party [API 
 
 Both editions support the Windows tray. Control the icon and background operation separately in F9 → Startup & Exit. Click the icon to restore a window. Right-click to open, create a new window, go to Settings or quit. Quit via the tray before manually upgrading or uninstalling.
 
-In the **installed edition**, select folder handling and `Win+E` under F9 → Shell Integration. Enabling `Win+E` also enables folder handling and background operation. Some Windows taskbar shortcuts still open Explorer directly. Sign-in startup is available in F9 → Startup & Exit and opens no window. These options apply to the current account and are off by default, including after an upgrade from builds that saved inactive choices.
+In the **installed edition**, go to F9 → Shell Integration to choose whether DirWeave opens folders, the desktop **This PC** icon or `Win+E`. Double-clicking **This PC** opens DirWeave Home and respects single-window mode. **This PC** and `Win+E` have separate switches; either enables folder handling and background operation. Some Windows taskbar shortcuts still open Explorer directly. Sign-in startup is available in F9 → Startup & Exit and opens no window. These options apply to the current account and are off by default, including after an upgrade from builds that saved inactive choices.
 
 The **portable edition** does not register those features. To move an installation, quit via the tray, uninstall and reinstall in a different directory. Uninstall restores folder handling and removes the app’s login shortcut while retaining your profile.
 

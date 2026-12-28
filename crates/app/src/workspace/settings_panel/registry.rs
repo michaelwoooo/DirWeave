@@ -1483,6 +1483,16 @@ pub(super) static ROWS: &[Row] = &[
     .windows()
     .holds(on_off!(open_folders_in_arke)),
     Row::new(
+        (P::Integration, G::WindowsShell, 15),
+        "this-pc",
+        "settings.this_pc",
+        startup::this_pc,
+    )
+    .sub()
+    .windows()
+    .when(|_| cfg!(all(windows, feature = "standalone")))
+    .holds(on_off!(this_pc_opens_dirweave)),
+    Row::new(
         (P::Integration, G::WindowsShell, 20),
         "win-e",
         "settings.win_e",
@@ -1953,6 +1963,7 @@ mod tests {
         let s = Settings {
             open_folders_in_arke: !defaults.open_folders_in_arke,
             win_e_opens_arke: !defaults.win_e_opens_arke,
+            this_pc_opens_dirweave: !defaults.this_pc_opens_dirweave,
             start_menu: !defaults.start_menu,
             autostart: !defaults.autostart,
             keep_running: !defaults.keep_running,
@@ -1963,7 +1974,7 @@ mod tests {
         assert_eq!(keys(changed(&s, None)), ["show-hidden"]);
         assert_eq!(
             keys(changed(&s, Some(PageId::Integration))),
-            ["takeover", "win-e", "start-menu"]
+            ["takeover", "this-pc", "win-e", "start-menu"]
         );
     }
 

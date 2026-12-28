@@ -238,9 +238,10 @@ more_compare	选择对比程序和管理插件…	Choose comparison tool and man
 shell_integration	外壳集成	Shell Integration	page
 shell_title	Windows 集成	Windows integration	heading
 cfg_open_folders_in_arke	使用 DirWeave 打开文件夹	Open folders in DirWeave	check
+cfg_this_pc_opens_dirweave	接管桌面「此电脑」	Open the desktop This PC icon in DirWeave	check
 cfg_win_e_opens_arke	使用 Win+E 打开 DirWeave	Use Win+E for DirWeave	check
 cfg_autostart	登录 Windows 后在后台启动（仅安装版）	Start in the background at sign-in (installed only)	check
-shell_note	以上功能仅限安装版，接管文件夹需要在后台运行。取消接管也会关闭 Win+E。	Installed edition only. Folder handling requires background mode. Turning it off also disables Win+E.	note
+shell_note	仅限安装版。「此电脑」和 Win+E 可分别开启，都会同时开启文件夹接管和后台运行。	Installed only. This PC and Win+E are independent. Each enables folder handling and background mode.	note
 more_shell	集成详情和外部程序…	Integration and external tools…	Integration
 features	功能	Features	page
 features_title	插件	Plugins	heading

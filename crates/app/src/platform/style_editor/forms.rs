@@ -194,12 +194,12 @@ impl Editor {
             }
         };
         match (f.key, on) {
-            ("cfg_keep_running", false) => {
+            ("cfg_keep_running" | "cfg_open_folders_in_arke", false) => {
                 set("cfg_win_e_opens_arke", false);
+                set("cfg_this_pc_opens_dirweave", false);
                 set("cfg_open_folders_in_arke", false);
             }
-            ("cfg_open_folders_in_arke", false) => set("cfg_win_e_opens_arke", false),
-            ("cfg_win_e_opens_arke", true) => {
+            ("cfg_win_e_opens_arke" | "cfg_this_pc_opens_dirweave", true) => {
                 set("cfg_open_folders_in_arke", true);
                 set("cfg_keep_running", true);
             }

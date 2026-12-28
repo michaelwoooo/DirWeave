@@ -87,6 +87,7 @@ pub(super) fn keep_running(p: &Page<'_>, cx: &mut Context<SettingsPanel>) -> Any
             if !st.keep_running {
                 st.open_folders_in_arke = false;
                 st.win_e_opens_arke = false;
+                st.this_pc_opens_dirweave = false;
             }
         }),
     )
@@ -206,6 +207,18 @@ fn admin_line(row: AnyElement, on: bool, cx: &App) -> AnyElement {
         .child(row)
         .child(sub_row(t!("settings.takeover_admin"), fix))
         .into_any_element()
+}
+
+pub(super) fn this_pc(p: &Page<'_>, _: &mut Context<SettingsPanel>) -> AnyElement {
+    unless_portable(sub_row_with(
+        t!("settings.this_pc"),
+        Some(t!("settings.this_pc_desc")),
+        integration_switch(
+            "this-pc",
+            p.s.this_pc_opens_dirweave && p.s.open_folders_in_arke,
+            Settings::toggle_this_pc,
+        ),
+    ))
 }
 
 /// Win+E too: a line of "Open folders in Arke", which it turns on.

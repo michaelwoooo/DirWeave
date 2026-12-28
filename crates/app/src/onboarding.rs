@@ -456,6 +456,7 @@ impl Connect {
     pub(crate) const fn apply(&self, s: &mut Settings) {
         s.keep_running = self.background();
         s.open_folders_in_arke = self.takeover.needs_background();
+        s.this_pc_opens_dirweave &= s.open_folders_in_arke;
         s.win_e_opens_arke = matches!(self.takeover, Takeover::FoldersAndWinE);
         if let Some(start_menu) = self.start_menu {
             s.start_menu = start_menu;

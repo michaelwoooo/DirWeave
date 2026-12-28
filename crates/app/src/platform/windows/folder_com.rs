@@ -365,11 +365,14 @@ fn open(
             hand_to_explorer(&target, id);
             return;
         }
-        Route::Arke(Target::Home) if !crate::settings::home_opens_arke() => {
-            hand_to_explorer(name, id);
-            return;
-        }
-        Route::Arke(Target::Home) => (None, None),
+        Route::Arke(Target::Home) => match crate::settings::shell_home(name) {
+            crate::settings::ShellHome::Explorer => {
+                hand_to_explorer(name, id);
+                return;
+            }
+            crate::settings::ShellHome::Startup => (None, None),
+            crate::settings::ShellHome::ThisPc => (None, Some(Page::ThisPc)),
+        },
         Route::Arke(Target::RecycleBin) => (None, Some(Page::RecycleBin)),
         // A drive Arke handed to File Explorer (a blank disc it burns, #470) stays there.
         Route::Arke(Target::Folder(path))
@@ -492,6 +495,29 @@ fn clsid_text() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_pc_shell_selection_identifies_the_root_without_opening_it() {
+        use windows::Win32::UI::Shell::{
+            FOLDERID_ComputerFolder, IShellItem, KF_FLAG_DEFAULT,
+            SHCreateShellItemArrayFromShellItem, SHGetKnownFolderItem,
+        };
+        let _com = crate::platform::windows::fileops::Com::init().unwrap();
+        // SAFETY: COM is initialized; the known folder and its selection live on this thread.
+        let items: IShellItemArray = unsafe {
+            let pc: IShellItem =
+                SHGetKnownFolderItem(&FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, None).unwrap();
+            SHCreateShellItemArrayFromShellItem(&pc).unwrap()
+        };
+        let selected = asked(&items, false);
+        assert_eq!(selected.len(), 1);
+        let name = &selected[0].name;
+        assert!(arke_core::takeover::is_this_pc(name), "{name}");
+        assert_eq!(
+            arke_core::takeover::route_argument(name),
+            Route::Arke(Target::Home)
+        );
+    }
 
     #[test]
     fn the_class_id_is_the_one_the_folder_verbs_name() {
